@@ -1,0 +1,395 @@
+package com.omik.myapplication.ui.components
+
+import android.net.Uri
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
+import androidx.compose.material.icons.filled.RemoveCircleOutline
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.omik.myapplication.ui.theme.KintanaBlanc
+import com.omik.myapplication.ui.theme.KintanaGrisTexte
+import com.omik.myapplication.ui.theme.KintanaNoirSurface
+import com.omik.myapplication.ui.theme.KintanaOr
+import coil.compose.AsyncImage
+
+/**
+ * Menu d'actions commun aux morceaux (bibliothèque, playlists, lecteur).
+ */
+@Composable
+fun SongOptionsMenu(
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    onLireEnsuite: () -> Unit,
+    onAjouterFile: () -> Unit,
+    onAjouterPlaylist: () -> Unit,
+    onModifierMetadonnees: () -> Unit,
+    onParoles: () -> Unit,
+    onVoirAlbum: (() -> Unit)? = null,
+    onVoirArtiste: (() -> Unit)? = null,
+    onRetirerPlaylist: (() -> Unit)? = null
+) {
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        modifier = Modifier.background(KintanaNoirSurface)
+    ) {
+        OptionMenu("Lire ensuite", Icons.AutoMirrored.Filled.PlaylistPlay, onLireEnsuite, onDismiss)
+        OptionMenu("Ajouter à la file d'attente", Icons.AutoMirrored.Filled.QueueMusic, onAjouterFile, onDismiss)
+        OptionMenu("Ajouter à une playlist", Icons.AutoMirrored.Filled.PlaylistAdd, onAjouterPlaylist, onDismiss)
+        OptionMenu("Modifier les métadonnées", Icons.Default.Edit, onModifierMetadonnees, onDismiss)
+        OptionMenu("Paroles", Icons.Default.Description, onParoles, onDismiss)
+        onVoirAlbum?.let { action ->
+            OptionMenu("Voir l'album", Icons.Default.Album, action, onDismiss)
+        }
+        onVoirArtiste?.let { action ->
+            OptionMenu("Voir l'artiste", Icons.Default.Person, action, onDismiss)
+        }
+        onRetirerPlaylist?.let { action ->
+            OptionMenu(
+                "Retirer de la playlist",
+                Icons.Default.RemoveCircleOutline,
+                action,
+                onDismiss,
+                couleur = KintanaGrisTexte
+            )
+        }
+    }
+}
+
+@Composable
+private fun OptionMenu(
+    libelle: String,
+    icone: ImageVector,
+    action: () -> Unit,
+    onDismiss: () -> Unit,
+    couleur: androidx.compose.ui.graphics.Color = KintanaBlanc
+) {
+    DropdownMenuItem(
+        text = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = icone,
+                    contentDescription = null,
+                    tint = if (couleur == KintanaBlanc) KintanaOr else couleur,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Text(text = libelle, color = couleur, fontSize = 14.sp)
+            }
+        },
+        onClick = {
+            onDismiss()
+            action()
+        }
+    )
+}
+
+/* =========================================================================
+ * DIALOGUES
+ * ========================================================================= */
+
+@Composable
+fun MetadataEditDialog(
+    titreInitial: String,
+    artisteInitial: String,
+    albumInitial: String,
+    genreInitial: String,
+    existingArtworkUri: Uri? = null,
+    selectedArtworkUri: Uri? = null,
+    onPickArtwork: () -> Unit = {},
+    onDismiss: () -> Unit,
+    onSave: (String, String, String, String, Uri?) -> Unit,
+    onReset: (() -> Unit)? = null
+) {
+    var titre by remember(titreInitial) { mutableStateOf(titreInitial) }
+    var artiste by remember(artisteInitial) { mutableStateOf(artisteInitial) }
+    var album by remember(albumInitial) { mutableStateOf(albumInitial) }
+    var genre by remember(genreInitial) { mutableStateOf(genreInitial) }
+
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = KintanaNoirSurface,
+        title = {
+            Text(
+                text = "Modifier les métadonnées",
+                color = KintanaOr,
+                fontWeight = FontWeight.Bold,
+                fontSize = 18.sp
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 500.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                Text(
+                    text = "Les métadonnées et la pochette sont conservées dans KINTANA. L'original n'est pas remplacé lorsque son emplacement ne permet pas une écriture sûre.",
+                    color = KintanaGrisTexte,
+                    fontSize = 12.sp
+                )
+                Spacer(modifier = Modifier.padding(top = 10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    AsyncImage(
+                        model = selectedArtworkUri ?: existingArtworkUri,
+                        contentDescription = "Pochette du morceau",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(64.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(KintanaNoirSurface)
+                    )
+                    TextButton(onClick = onPickArtwork) {
+                        Text(
+                            text = if (selectedArtworkUri == null) "Choisir une pochette" else "Remplacer la pochette",
+                            color = KintanaOr
+                        )
+                    }
+                }
+                if (selectedArtworkUri != null) {
+                    Text(
+                        text = "Nouvelle image sélectionnée; elle sera copiée dans le stockage privé de KINTANA.",
+                        color = KintanaGrisTexte,
+                        fontSize = 11.sp
+                    )
+                }
+                ChampMetadonnee("Titre", titre) { titre = it }
+                ChampMetadonnee("Artiste", artiste) { artiste = it }
+                ChampMetadonnee("Album", album) { album = it }
+                ChampMetadonnee("Genre", genre) { genre = it }
+                if (onReset != null) {
+                    androidx.compose.material3.TextButton(
+                        onClick = {
+                            onReset()
+                            onDismiss()
+                        }
+                    ) {
+                        Text("Réinitialiser les métadonnées d'origine", color = KintanaGrisTexte, fontSize = 12.sp)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(
+                onClick = {
+                    onSave(titre, artiste, album, genre, selectedArtworkUri)
+                    onDismiss()
+                }
+            ) {
+                Text("Enregistrer", color = KintanaOr, fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            androidx.compose.material3.TextButton(onClick = onDismiss) {
+                Text("Annuler", color = KintanaGrisTexte)
+            }
+        }
+    )
+}
+
+@Composable
+private fun ChampMetadonnee(
+    libelle: String,
+    valeur: String,
+    onValueChange: (String) -> Unit
+) {
+    androidx.compose.material3.OutlinedTextField(
+        value = valeur,
+        onValueChange = onValueChange,
+        label = { Text(libelle) },
+        singleLine = true,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp)
+    )
+}
+
+@Composable
+fun AddToPlaylistDialog(
+    playlists: List<com.omik.myapplication.data.model.Playlist>,
+    onDismiss: () -> Unit,
+    onSelect: (com.omik.myapplication.data.model.Playlist) -> Unit,
+    onCreer: (String) -> Unit
+) {
+    var nouveauNom by remember { mutableStateOf("") }
+
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = KintanaNoirSurface,
+        title = {
+            Text(
+                text = "Ajouter à une playlist",
+                color = KintanaOr,
+                fontWeight = FontWeight.Bold,
+                fontSize = 18.sp
+            )
+        },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                if (playlists.isEmpty()) {
+                    Text(
+                        text = "Aucune playlist pour le moment. Créez-en une ci-dessous.",
+                        color = KintanaGrisTexte,
+                        fontSize = 13.sp
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .size(width = 320.dp, height = 220.dp)
+                    ) {
+                        items(playlists, key = { it.id }) { playlist ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 4.dp)
+                                    .background(KintanaNoirSurface)
+                                    .padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.QueueMusic,
+                                    contentDescription = null,
+                                    tint = KintanaOr,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(playlist.name, color = KintanaBlanc, fontSize = 14.sp)
+                                    Text(
+                                        "${playlist.songCount} titre(s)",
+                                        color = KintanaGrisTexte,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                                androidx.compose.material3.TextButton(onClick = { onSelect(playlist) }) {
+                                    Text("Ajouter", color = KintanaOr, fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.padding(top = 8.dp))
+                androidx.compose.material3.OutlinedTextField(
+                    value = nouveauNom,
+                    onValueChange = { nouveauNom = it },
+                    label = { Text("Nouvelle playlist") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp)
+                )
+                androidx.compose.material3.TextButton(
+                    onClick = {
+                        if (nouveauNom.isNotBlank()) {
+                            onCreer(nouveauNom)
+                            nouveauNom = ""
+                        }
+                    },
+                    enabled = nouveauNom.isNotBlank()
+                ) {
+                    Text("Créer et ajouter", color = if (nouveauNom.isNotBlank()) KintanaOr else KintanaGrisTexte)
+                }
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(onClick = onDismiss) {
+                Text("Fermer", color = KintanaOr, fontWeight = FontWeight.Bold)
+            }
+        }
+    )
+}
+
+@Composable
+fun LyricsEditDialog(
+    titreMorceau: String,
+    contenuInitial: String,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit
+) {
+    var contenu by remember(contenuInitial) { mutableStateOf(contenuInitial) }
+
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = KintanaNoirSurface,
+        title = {
+            Text(
+                text = "Paroles — $titreMorceau",
+                color = KintanaOr,
+                fontWeight = FontWeight.Bold,
+                fontSize = 17.sp
+            )
+        },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = "Collez les paroles. Le format LRC ([mm:ss.xx] ligne) est reconnu et synchronisé automatiquement.",
+                    color = KintanaGrisTexte,
+                    fontSize = 12.sp
+                )
+                androidx.compose.material3.OutlinedTextField(
+                    value = contenu,
+                    onValueChange = { contenu = it },
+                    minLines = 8,
+                    maxLines = 12,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp)
+                )
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(
+                onClick = {
+                    onSave(contenu)
+                    onDismiss()
+                }
+            ) {
+                Text("Enregistrer", color = KintanaOr, fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            androidx.compose.material3.TextButton(onClick = onDismiss) {
+                Text("Annuler", color = KintanaGrisTexte)
+            }
+        }
+    )
+}

@@ -1,0 +1,481 @@
+package com.omik.myapplication.data.db
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import com.omik.myapplication.data.model.Playlist
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/**
+ * Base de données locale SQLite de KINTANA.
+ * Gère les notes, les statistiques d'écoute, l'historique anti-répétition,
+ * la file d'insistance, les playlists, les métadonnées modifiées et les paroles.
+ */
+class KintanaDb private constructor(context: Context) :
+    SQLiteOpenHelper(context.applicationContext, DB_NAME, null, DB_VERSION) {
+
+    /** Surcharges locales des métadonnées (sans modifier le fichier audio). */
+    data class MetadataOverride(
+        val title: String? = null,
+        val artist: String? = null,
+        val album: String? = null,
+        val genre: String? = null,
+        val coverPath: String? = null
+    )
+
+    companion object {
+        private const val DB_NAME = "kintana_player.db"
+        private const val DB_VERSION = 3
+
+        @Volatile
+        private var instance: KintanaDb? = null
+
+        fun getInstance(context: Context): KintanaDb =
+            instance ?: synchronized(this) {
+                instance ?: KintanaDb(context).also { instance = it }
+            }
+    }
+
+    override fun onCreate(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE notes (
+                song_id INTEGER PRIMARY KEY,
+                rating REAL NOT NULL,
+                timestamp INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+
+        db.execSQL(
+            """
+            CREATE TABLE stats (
+                song_id INTEGER PRIMARY KEY,
+                play_count INTEGER NOT NULL DEFAULT 0,
+                last_played INTEGER NOT NULL DEFAULT 0
+            )
+            """.trimIndent()
+        )
+
+        db.execSQL(
+            """
+            CREATE TABLE playlists (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                created_at INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+
+        db.execSQL(
+            """
+            CREATE TABLE playlist_tracks (
+                playlist_id INTEGER NOT NULL,
+                song_id INTEGER NOT NULL,
+                position INTEGER NOT NULL,
+                PRIMARY KEY (playlist_id, song_id),
+                FOREIGN KEY (playlist_id) REFERENCES playlists (id) ON DELETE CASCADE
+            )
+            """.trimIndent()
+        )
+
+        db.execSQL(
+            """
+            CREATE TABLE historique (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                song_id INTEGER NOT NULL,
+                artist TEXT NOT NULL,
+                played_at INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+
+        db.execSQL(
+            """
+            CREATE TABLE insistance (
+                song_id INTEGER PRIMARY KEY,
+                added_at INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+
+        creerTablesSupplementaires(db)
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) {
+            creerTablesSupplementaires(db)
+        }
+        if (oldVersion == 2) {
+            db.execSQL("ALTER TABLE metadata_overrides ADD COLUMN cover_path TEXT")
+        }
+    }
+
+    private fun creerTablesSupplementaires(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS metadata_overrides (song_id INTEGER PRIMARY KEY, title TEXT, artist TEXT, album TEXT, genre TEXT, cover_path TEXT, updated_at INTEGER NOT NULL)")
+        db.execSQL("CREATE TABLE IF NOT EXISTS lyrics (song_id INTEGER PRIMARY KEY, content TEXT NOT NULL, updated_at INTEGER NOT NULL)")
+    }
+
+    /* =========================================================================
+     * NOTES (0.0 non noté, 0.5 à 5.0)
+     * ========================================================================= */
+
+    suspend fun setRating(songId: Long, rating: Float): Unit = withContext(Dispatchers.IO) {
+        val db = writableDatabase
+        if (rating <= 0.0f) {
+            db.delete("notes", "song_id = ?", arrayOf(songId.toString()))
+        } else {
+            val cv = ContentValues().apply {
+                put("song_id", songId)
+                put("rating", rating)
+                put("timestamp", System.currentTimeMillis())
+            }
+            db.insertWithOnConflict("notes", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+            // Si la chanson était en insistance, l'attribution d'une note la retire immédiatement.
+            retirerInsistance(songId)
+        }
+    }
+
+    suspend fun getRating(songId: Long): Float = withContext(Dispatchers.IO) {
+        val db = readableDatabase
+        db.rawQuery("SELECT rating FROM notes WHERE song_id = ?", arrayOf(songId.toString())).use { cursor ->
+            if (cursor.moveToFirst()) cursor.getFloat(0) else 0.0f
+        }
+    }
+
+    suspend fun getAllRatings(): Map<Long, Float> = withContext(Dispatchers.IO) {
+        val map = mutableMapOf<Long, Float>()
+        val db = readableDatabase
+        db.rawQuery("SELECT song_id, rating FROM notes", null).use { cursor ->
+            val idCol = cursor.getColumnIndexOrThrow("song_id")
+            val ratingCol = cursor.getColumnIndexOrThrow("rating")
+            while (cursor.moveToNext()) {
+                map[cursor.getLong(idCol)] = cursor.getFloat(ratingCol)
+            }
+        }
+        map
+    }
+
+    /* =========================================================================
+     * STATISTIQUES D'ÉCOUTE
+     * ========================================================================= */
+
+    suspend fun recordPlay(songId: Long): Unit = withContext(Dispatchers.IO) {
+        val db = writableDatabase
+        val now = System.currentTimeMillis()
+        val current = db.rawQuery("SELECT play_count FROM stats WHERE song_id = ?", arrayOf(songId.toString())).use { cursor ->
+            if (cursor.moveToFirst()) cursor.getInt(0) else 0
+        }
+        val cv = ContentValues().apply {
+            put("song_id", songId)
+            put("play_count", current + 1)
+            put("last_played", now)
+        }
+        db.insertWithOnConflict("stats", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    suspend fun getAllStats(): Map<Long, Pair<Int, Long>> = withContext(Dispatchers.IO) {
+        val map = mutableMapOf<Long, Pair<Int, Long>>()
+        val db = readableDatabase
+        db.rawQuery("SELECT song_id, play_count, last_played FROM stats", null).use { cursor ->
+            val idCol = cursor.getColumnIndexOrThrow("song_id")
+            val countCol = cursor.getColumnIndexOrThrow("play_count")
+            val lastCol = cursor.getColumnIndexOrThrow("last_played")
+            while (cursor.moveToNext()) {
+                map[cursor.getLong(idCol)] = Pair(cursor.getInt(countCol), cursor.getLong(lastCol))
+            }
+        }
+        map
+    }
+
+    /* =========================================================================
+     * INSISTANCE (les morceaux non notés gagnent un peu de poids)
+     * ========================================================================= */
+
+    suspend fun ajouterInsistance(songId: Long): Unit = withContext(Dispatchers.IO) {
+        val db = writableDatabase
+        val cv = ContentValues().apply {
+            put("song_id", songId)
+            put("added_at", System.currentTimeMillis())
+        }
+        db.insertWithOnConflict("insistance", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    suspend fun retirerInsistance(songId: Long): Unit = withContext(Dispatchers.IO) {
+        val db = writableDatabase
+        db.delete("insistance", "song_id = ?", arrayOf(songId.toString()))
+    }
+
+    suspend fun getToutesInsistances(): List<Long> = withContext(Dispatchers.IO) {
+        val list = mutableListOf<Long>()
+        val db = readableDatabase
+        db.rawQuery("SELECT song_id FROM insistance ORDER BY added_at ASC", null).use { cursor ->
+            while (cursor.moveToNext()) {
+                list.add(cursor.getLong(0))
+            }
+        }
+        list
+    }
+
+    /* =========================================================================
+     * HISTORIQUE (Anti-répétition)
+     * ========================================================================= */
+
+    suspend fun ajouterHistorique(songId: Long, artist: String): Unit = withContext(Dispatchers.IO) {
+        val db = writableDatabase
+        val cv = ContentValues().apply {
+            put("song_id", songId)
+            put("artist", artist)
+            put("played_at", System.currentTimeMillis())
+        }
+        db.insert("historique", null, cv)
+
+        // Purge automatique des anciens tirages au-delà de 200 entrées.
+        db.execSQL(
+            """
+            DELETE FROM historique WHERE id NOT IN (
+                SELECT id FROM historique ORDER BY id DESC LIMIT 200
+            )
+            """.trimIndent()
+        )
+    }
+
+    suspend fun getRecentSongIds(limit: Int): List<Long> = withContext(Dispatchers.IO) {
+        val list = mutableListOf<Long>()
+        val db = readableDatabase
+        db.rawQuery("SELECT song_id FROM historique ORDER BY id DESC LIMIT ?", arrayOf(limit.toString())).use { cursor ->
+            while (cursor.moveToNext()) {
+                list.add(cursor.getLong(0))
+            }
+        }
+        list
+    }
+
+    suspend fun getRecentArtists(limit: Int): List<String> = withContext(Dispatchers.IO) {
+        val list = mutableListOf<String>()
+        val db = readableDatabase
+        db.rawQuery("SELECT artist FROM historique ORDER BY id DESC LIMIT ?", arrayOf(limit.toString())).use { cursor ->
+            while (cursor.moveToNext()) {
+                list.add(cursor.getString(0))
+            }
+        }
+        list
+    }
+
+    /* =========================================================================
+     * PLAYLISTS
+     * ========================================================================= */
+
+    suspend fun creerPlaylist(name: String): Long = withContext(Dispatchers.IO) {
+        val db = writableDatabase
+        val cv = ContentValues().apply {
+            put("name", name)
+            put("created_at", System.currentTimeMillis())
+        }
+        db.insert("playlists", null, cv)
+    }
+
+    suspend fun renommerPlaylist(playlistId: Long, nouveauNom: String): Unit = withContext(Dispatchers.IO) {
+        val cv = ContentValues().apply { put("name", nouveauNom) }
+        writableDatabase.update("playlists", cv, "id = ?", arrayOf(playlistId.toString()))
+    }
+
+    suspend fun supprimerPlaylist(playlistId: Long): Unit = withContext(Dispatchers.IO) {
+        val db = writableDatabase
+        db.delete("playlist_tracks", "playlist_id = ?", arrayOf(playlistId.toString()))
+        db.delete("playlists", "id = ?", arrayOf(playlistId.toString()))
+    }
+
+    suspend fun ajouterChansonPlaylist(playlistId: Long, songId: Long): Unit = withContext(Dispatchers.IO) {
+        val db = writableDatabase
+        val nextPos = db.rawQuery(
+            "SELECT COALESCE(MAX(position), -1) + 1 FROM playlist_tracks WHERE playlist_id = ?",
+            arrayOf(playlistId.toString())
+        ).use { cursor ->
+            if (cursor.moveToFirst()) cursor.getInt(0) else 0
+        }
+
+        val cv = ContentValues().apply {
+            put("playlist_id", playlistId)
+            put("song_id", songId)
+            put("position", nextPos)
+        }
+        db.insertWithOnConflict("playlist_tracks", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    suspend fun retirerChansonPlaylist(playlistId: Long, songId: Long): Unit = withContext(Dispatchers.IO) {
+        writableDatabase.delete(
+            "playlist_tracks",
+            "playlist_id = ? AND song_id = ?",
+            arrayOf(playlistId.toString(), songId.toString())
+        )
+    }
+
+    suspend fun getPlaylists(): List<Pair<Long, String>> = withContext(Dispatchers.IO) {
+        val list = mutableListOf<Pair<Long, String>>()
+        val db = readableDatabase
+        db.rawQuery("SELECT id, name FROM playlists ORDER BY created_at DESC", null).use { cursor ->
+            val idCol = cursor.getColumnIndexOrThrow("id")
+            val nameCol = cursor.getColumnIndexOrThrow("name")
+            while (cursor.moveToNext()) {
+                list.add(Pair(cursor.getLong(idCol), cursor.getString(nameCol)))
+            }
+        }
+        list
+    }
+
+    suspend fun getPlaylistsAvecCompte(): List<Playlist> = withContext(Dispatchers.IO) {
+        val list = mutableListOf<Playlist>()
+        val db = readableDatabase
+        db.rawQuery(
+            """
+            SELECT p.id, p.name, p.created_at, COUNT(t.song_id) AS total
+            FROM playlists p
+            LEFT JOIN playlist_tracks t ON t.playlist_id = p.id
+            GROUP BY p.id, p.name, p.created_at
+            ORDER BY p.created_at DESC
+            """.trimIndent(),
+            null
+        ).use { cursor ->
+            val idCol = cursor.getColumnIndexOrThrow("id")
+            val nameCol = cursor.getColumnIndexOrThrow("name")
+            val createdCol = cursor.getColumnIndexOrThrow("created_at")
+            val totalCol = cursor.getColumnIndexOrThrow("total")
+            while (cursor.moveToNext()) {
+                list.add(
+                    Playlist(
+                        id = cursor.getLong(idCol),
+                        name = cursor.getString(nameCol),
+                        songCount = cursor.getInt(totalCol),
+                        createdAt = cursor.getLong(createdCol)
+                    )
+                )
+            }
+        }
+        list
+    }
+
+    suspend fun getPlaylist(playlistId: Long): Playlist? = withContext(Dispatchers.IO) {
+        val db = readableDatabase
+        db.rawQuery(
+            """
+            SELECT p.id, p.name, p.created_at, COUNT(t.song_id) AS total
+            FROM playlists p
+            LEFT JOIN playlist_tracks t ON t.playlist_id = p.id
+            WHERE p.id = ?
+            GROUP BY p.id, p.name, p.created_at
+            """.trimIndent(),
+            arrayOf(playlistId.toString())
+        ).use { cursor ->
+            if (cursor.moveToFirst()) {
+                Playlist(
+                    id = cursor.getLong(0),
+                    name = cursor.getString(1),
+                    createdAt = cursor.getLong(2),
+                    songCount = cursor.getInt(3)
+                )
+            } else null
+        }
+    }
+
+    suspend fun getChansonsPlaylist(playlistId: Long): List<Long> = withContext(Dispatchers.IO) {
+        val list = mutableListOf<Long>()
+        val db = readableDatabase
+        db.rawQuery(
+            "SELECT song_id FROM playlist_tracks WHERE playlist_id = ? ORDER BY position ASC",
+            arrayOf(playlistId.toString())
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                list.add(cursor.getLong(0))
+            }
+        }
+        list
+    }
+
+    /* =========================================================================
+     * MÉTADONNÉES MODIFIÉES LOCALEMENT
+     * ========================================================================= */
+
+    suspend fun getAllMetadataOverrides(): Map<Long, MetadataOverride> = withContext(Dispatchers.IO) {
+        val map = mutableMapOf<Long, MetadataOverride>()
+        val db = readableDatabase
+        db.rawQuery("SELECT song_id, title, artist, album, genre, cover_path FROM metadata_overrides", null).use { cursor ->
+            while (cursor.moveToNext()) {
+                map[cursor.getLong(0)] = MetadataOverride(
+                    title = cursor.getStringOrNull(1),
+                    artist = cursor.getStringOrNull(2),
+                    album = cursor.getStringOrNull(3),
+                    genre = cursor.getStringOrNull(4),
+                    coverPath = cursor.getStringOrNull(5)
+                )
+            }
+        }
+        map
+    }
+
+    suspend fun setMetadataOverride(
+        songId: Long,
+        title: String?,
+        artist: String?,
+        album: String?,
+        genre: String?,
+        coverPath: String? = null
+    ): Unit = withContext(Dispatchers.IO) {
+        val cv = ContentValues().apply {
+            put("song_id", songId)
+            put("title", title)
+            put("artist", artist)
+            put("album", album)
+            put("genre", genre)
+            put("cover_path", coverPath)
+            put("updated_at", System.currentTimeMillis())
+        }
+        writableDatabase.insertWithOnConflict(
+            "metadata_overrides", null, cv, SQLiteDatabase.CONFLICT_REPLACE
+        )
+    }
+
+    suspend fun clearMetadataOverride(songId: Long): Unit = withContext(Dispatchers.IO) {
+        writableDatabase.delete("metadata_overrides", "song_id = ?", arrayOf(songId.toString()))
+    }
+
+    /* =========================================================================
+     * PAROLES MANUELLES
+     * ========================================================================= */
+
+    suspend fun getAllLyrics(): Map<Long, String> = withContext(Dispatchers.IO) {
+        val map = mutableMapOf<Long, String>()
+        val db = readableDatabase
+        db.rawQuery("SELECT song_id, content FROM lyrics", null).use { cursor ->
+            while (cursor.moveToNext()) {
+                map[cursor.getLong(0)] = cursor.getString(1)
+            }
+        }
+        map
+    }
+
+    suspend fun getLyrics(songId: Long): String? = withContext(Dispatchers.IO) {
+        val db = readableDatabase
+        db.rawQuery("SELECT content FROM lyrics WHERE song_id = ?", arrayOf(songId.toString())).use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+    }
+
+    suspend fun setLyrics(songId: Long, contenu: String): Unit = withContext(Dispatchers.IO) {
+        val cv = ContentValues().apply {
+            put("song_id", songId)
+            put("content", contenu)
+            put("updated_at", System.currentTimeMillis())
+        }
+        writableDatabase.insertWithOnConflict("lyrics", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    suspend fun supprimerLyrics(songId: Long): Unit = withContext(Dispatchers.IO) {
+        writableDatabase.delete("lyrics", "song_id = ?", arrayOf(songId.toString()))
+    }
+}
+
+private fun android.database.Cursor.getStringOrNull(index: Int): String? =
+    if (isNull(index)) null else getString(index)

@@ -1,0 +1,648 @@
+package com.omik.myapplication.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.automirrored.filled.CompareArrows
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.outlined.Repeat
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import com.omik.myapplication.data.model.LyricsUiState
+import java.util.Locale
+import com.omik.myapplication.data.model.ModeLecture
+import com.omik.myapplication.data.model.ModeRepetition
+import com.omik.myapplication.data.model.Song
+import com.omik.myapplication.ui.components.RatingBar
+import com.omik.myapplication.ui.components.SongOptionsMenu
+import com.omik.myapplication.ui.theme.KintanaBlanc
+import com.omik.myapplication.ui.theme.KintanaGrisPiste
+import com.omik.myapplication.ui.theme.KintanaGrisTexte
+import com.omik.myapplication.ui.theme.KintanaNoirBordure
+import com.omik.myapplication.ui.theme.KintanaNoirFond
+import com.omik.myapplication.ui.theme.KintanaNoirSurface
+import com.omik.myapplication.ui.theme.KintanaNoirSurfaceElevee
+import com.omik.myapplication.ui.theme.KintanaOr
+import com.omik.myapplication.ui.theme.KintanaOrSombre
+import kotlinx.coroutines.launch
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun EcranEnCours(
+    song: Song?,
+    isPlaying: Boolean,
+    currentPositionMs: Long,
+    durationMs: Long,
+    modeLecture: ModeLecture,
+    modeRepetition: ModeRepetition,
+    paroles: LyricsUiState,
+    nombreFile: Int,
+    onCloseClick: () -> Unit,
+    onPlayPauseClick: () -> Unit,
+    onPreviousClick: () -> Unit,
+    onNextClick: () -> Unit,
+    onSeekTo: (Long) -> Unit,
+    onRatingChange: (Float) -> Unit,
+    onModeLectureChange: (ModeLecture) -> Unit,
+    onCycleRepetition: () -> Unit,
+    onQueueClick: () -> Unit,
+    onLireEnsuite: (Song) -> Unit,
+    onAjouterFile: (Song) -> Unit,
+    onAjouterPlaylist: (Song) -> Unit,
+    onModifierMetadonnees: (Song) -> Unit,
+    onModifierParoles: (Song) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (song == null) return
+
+    BackHandler(enabled = true) { onCloseClick() }
+
+    val scrollState = rememberScrollState()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
+
+    var isDragging by remember { mutableStateOf(false) }
+    var dragPositionRatio by remember { mutableFloatStateOf(0f) }
+    var onglet by remember { mutableIntStateOf(0) } // 0 : Lecture, 1 : Paroles
+    var menuOuvert by remember(song.id) { mutableStateOf(false) }
+
+    val progressRatio = if (durationMs > 0) {
+        if (isDragging) dragPositionRatio else (currentPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+    } else 0f
+
+    Box(modifier = modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(KintanaNoirFond)
+                .padding(horizontal = 24.dp)
+                .verticalScroll(scrollState),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+        Spacer(modifier = Modifier.height(16.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = onCloseClick) {
+                Icon(
+                    imageVector = Icons.Default.KeyboardArrowDown,
+                    contentDescription = "Réduire",
+                    tint = KintanaBlanc,
+                    modifier = Modifier.size(28.dp)
+                )
+            }
+
+            Text(
+                text = "EN COURS",
+                color = KintanaOr,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 2.sp
+            )
+
+            Box {
+                IconButton(onClick = { menuOuvert = true }) {
+                    Icon(
+                        imageVector = Icons.Default.MoreVert,
+                        contentDescription = "Options du morceau",
+                        tint = KintanaBlanc
+                    )
+                }
+                SongOptionsMenu(
+                    expanded = menuOuvert,
+                    onDismiss = { menuOuvert = false },
+                    onLireEnsuite = { onLireEnsuite(song) },
+                    onAjouterFile = { onAjouterFile(song) },
+                    onAjouterPlaylist = { onAjouterPlaylist(song) },
+                    onModifierMetadonnees = { onModifierMetadonnees(song) },
+                    onParoles = { onModifierParoles(song) }
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(24.dp))
+                .background(KintanaNoirSurface)
+                .border(1.dp, KintanaNoirBordure, RoundedCornerShape(24.dp))
+                .padding(4.dp)
+        ) {
+            Onglet(
+                libelle = "Lecture",
+                selectionne = onglet == 0,
+                modifier = Modifier.weight(1f)
+            ) { onglet = 0 }
+            Onglet(
+                libelle = "Paroles",
+                selectionne = onglet == 1,
+                modifier = Modifier.weight(1f)
+            ) { onglet = 1 }
+        }
+
+        Spacer(modifier = Modifier.height(18.dp))
+
+        if (onglet == 0) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.82f)
+                    .aspectRatio(1f)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(KintanaNoirSurfaceElevee),
+                contentAlignment = Alignment.Center
+            ) {
+                if (song.albumArtUri != null) {
+                    AsyncImage(
+                        model = song.albumArtUri,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Default.MusicNote,
+                        contentDescription = null,
+                        tint = KintanaOr,
+                        modifier = Modifier.size(96.dp)
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(if (onglet == 0) 22.dp else 0.dp))
+
+        Text(
+            text = song.title,
+            color = KintanaBlanc,
+            fontSize = if (onglet == 0) 24.sp else 20.sp,
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Spacer(modifier = Modifier.height(4.dp))
+
+        Text(
+            text = "${song.artist} · ${song.album}",
+            color = KintanaGrisTexte,
+            fontSize = 14.sp,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        if (onglet == 0) {
+            Spacer(modifier = Modifier.height(16.dp))
+
+            RatingBar(
+                rating = song.rating,
+                onRatingChange = onRatingChange,
+                starSize = 34.dp,
+                activeColor = KintanaOr,
+                inactiveColor = KintanaOrSombre
+            )
+
+            Spacer(modifier = Modifier.height(5.dp))
+
+            val noteAffichee = if (song.isRated) {
+                val noteString = String.format(Locale.US, "%.1f", song.rating).replace('.', ',')
+                "$noteString / 5"
+            } else {
+                "Non noté"
+            }
+            Text(
+                text = noteAffichee,
+                color = if (song.isRated) KintanaOr else KintanaGrisTexte,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium
+            )
+        } else {
+            Spacer(modifier = Modifier.height(14.dp))
+            PanneauParoles(
+                paroles = paroles,
+                positionMs = currentPositionMs,
+                onModifier = { onModifierParoles(song) }
+            )
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        Slider(
+            value = progressRatio,
+            onValueChange = {
+                isDragging = true
+                dragPositionRatio = it
+            },
+            onValueChangeFinished = {
+                val newPos = (dragPositionRatio * durationMs).toLong()
+                onSeekTo(newPos)
+                isDragging = false
+            },
+            colors = SliderDefaults.colors(
+                thumbColor = KintanaOr,
+                activeTrackColor = KintanaOr,
+                inactiveTrackColor = KintanaGrisPiste
+            ),
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        val tempsEcoule = if (isDragging) {
+            (dragPositionRatio * durationMs).toLong()
+        } else currentPositionMs
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(text = formatDuree(tempsEcoule), color = KintanaGrisTexte, fontSize = 12.sp)
+            Text(text = formatDuree(durationMs), color = KintanaGrisTexte, fontSize = 12.sp)
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box {
+                IconButton(
+                    onClick = {
+                        val modeSuivant = modeRepetition.suivant()
+                        onCycleRepetition()
+                        coroutineScope.launch {
+                            snackbarHostState.showSnackbar(
+                                "Répétition : ${modeSuivant.label}",
+                                duration = SnackbarDuration.Short
+                            )
+                        }
+                    }
+                ) {
+                    Icon(
+                        imageVector = when (modeRepetition) {
+                            ModeRepetition.DESACTIVEE -> Icons.Outlined.Repeat
+                            ModeRepetition.REPETER_MORCEAU,
+                            ModeRepetition.REPETER_FILE -> Icons.Default.Repeat
+                        },
+                        contentDescription = "Répétition : ${modeRepetition.label}",
+                        tint = if (modeRepetition == ModeRepetition.DESACTIVEE) KintanaGrisTexte else KintanaOr,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+                if (modeRepetition == ModeRepetition.REPETER_MORCEAU) {
+                    Text(
+                        text = "1",
+                        color = KintanaNoirFond,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 3.dp, end = 5.dp)
+                            .background(KintanaOr, CircleShape)
+                            .padding(horizontal = 3.dp)
+                    )
+                }
+            }
+
+            IconButton(onClick = onPreviousClick) {
+                Icon(
+                    imageVector = Icons.Default.SkipPrevious,
+                    contentDescription = "Précédent",
+                    tint = KintanaBlanc,
+                    modifier = Modifier.size(36.dp)
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(68.dp)
+                    .clip(CircleShape)
+                    .background(KintanaNoirSurface)
+                    .border(2.dp, KintanaOr, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                IconButton(
+                    onClick = onPlayPauseClick,
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    Icon(
+                        imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        contentDescription = if (isPlaying) "Pause" else "Lecture",
+                        tint = KintanaBlanc,
+                        modifier = Modifier.size(36.dp)
+                    )
+                }
+            }
+
+            IconButton(onClick = onNextClick) {
+                Icon(
+                    imageVector = Icons.Default.SkipNext,
+                    contentDescription = "Suivant",
+                    tint = KintanaBlanc,
+                    modifier = Modifier.size(36.dp)
+                )
+            }
+
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Box {
+                    IconButton(onClick = onQueueClick) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.QueueMusic,
+                            contentDescription = "Ouvrir la file d'attente",
+                            tint = if (nombreFile > 0) KintanaOr else KintanaGrisTexte,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                    if (nombreFile > 0) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .size(15.dp)
+                                .clip(CircleShape)
+                                .background(KintanaOr),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = if (nombreFile > 99) "99" else nombreFile.toString(),
+                                color = KintanaNoirFond,
+                                fontSize = 8.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = "File",
+                    color = if (nombreFile > 0) KintanaOr else KintanaGrisTexte,
+                    fontSize = 9.sp
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box {
+                IconButton(
+                    onClick = {
+                        val modeSuivant = modeLecture.suivant()
+                        onModeLectureChange(modeSuivant)
+                        coroutineScope.launch {
+                            snackbarHostState.showSnackbar(
+                                modeSuivant.label,
+                                duration = SnackbarDuration.Short
+                            )
+                        }
+                    }
+                ) {
+                    Icon(
+                        imageVector = if (modeLecture == ModeLecture.DANS_LORDRE) {
+                            Icons.AutoMirrored.Filled.CompareArrows
+                        } else {
+                            Icons.Default.Shuffle
+                        },
+                        contentDescription = "Mode de lecture : ${modeLecture.label}",
+                        tint = KintanaOr,
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
+                if (modeLecture == ModeLecture.SELON_MES_NOTES) {
+                    Icon(
+                        imageVector = Icons.Default.Star,
+                        contentDescription = "Lecture intelligente selon les notes",
+                        tint = KintanaOr,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .size(14.dp)
+                            .background(KintanaNoirFond, CircleShape)
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(28.dp))
+        }
+
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 28.dp)
+        )
+    }
+}
+
+@Composable
+private fun Onglet(
+    libelle: String,
+    selectionne: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(20.dp))
+            .background(if (selectionne) KintanaOr else Color.Transparent)
+            .clickable { onClick() }
+            .padding(vertical = 9.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = libelle,
+            color = if (selectionne) KintanaNoirFond else KintanaBlanc,
+            fontSize = 13.sp,
+            fontWeight = if (selectionne) FontWeight.Bold else FontWeight.Medium
+        )
+    }
+}
+
+@Composable
+private fun PanneauParoles(
+    paroles: LyricsUiState,
+    positionMs: Long,
+    onModifier: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(360.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(KintanaNoirSurface)
+            .border(1.dp, KintanaNoirBordure, RoundedCornerShape(16.dp))
+            .padding(14.dp)
+    ) {
+        when (paroles) {
+            LyricsUiState.Chargement -> {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = KintanaOr, strokeWidth = 2.dp)
+                }
+            }
+
+            LyricsUiState.Vide -> {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Description,
+                        contentDescription = null,
+                        tint = KintanaGrisTexte,
+                        modifier = Modifier.size(42.dp)
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = "Paroles non disponibles",
+                        color = KintanaBlanc,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Placez un fichier .lrc ou .txt à côté du morceau, ou ajoutez les paroles manuellement.",
+                        color = KintanaGrisTexte,
+                        fontSize = 12.sp,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    TextButton(onClick = onModifier) {
+                        Text("Ajouter des paroles", color = KintanaOr, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            is LyricsUiState.Disponible -> {
+                val lignes = paroles.lignes
+                val indexCourant = if (paroles.synchronisees) {
+                    lignes.indexOfLast { it.timeMs >= 0 && it.timeMs <= positionMs }
+                } else -1
+                val listState = rememberLazyListState()
+
+                LaunchedEffect(indexCourant) {
+                    if (indexCourant >= 0) {
+                        listState.animateScrollToItem(indexCourant)
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (paroles.synchronisees) "Paroles synchronisées" else "Paroles",
+                        color = KintanaOr,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = onModifier) {
+                        Text("Modifier", color = KintanaGrisTexte, fontSize = 11.sp)
+                    }
+                }
+
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                ) {
+                    itemsIndexed(lignes) { index, ligne ->
+                        val actif = index == indexCourant
+                        Text(
+                            text = ligne.text,
+                            color = if (actif) KintanaOr else KintanaBlanc,
+                            fontSize = if (actif) 16.sp else 14.sp,
+                            fontWeight = if (actif) FontWeight.Bold else FontWeight.Normal,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 5.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun formatDuree(ms: Long): String {
+    val totalSeconds = (ms / 1000).coerceAtLeast(0)
+    val minutes = totalSeconds / 60
+    val seconds = totalSeconds % 60
+    return String.format(Locale.US, "%d:%02d", minutes, seconds)
+}
