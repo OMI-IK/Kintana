@@ -14,8 +14,20 @@ import kotlinx.coroutines.flow.asStateFlow
  */
 class PreferencesKintana(context: Context) {
 
+    data class Snapshot(
+        val themeMode: ThemeMode,
+        val crossfadeActif: Boolean,
+        val crossfadeDureeSec: Int,
+        val ponderationNotes: Float,
+        val antiRepetition: Boolean,
+        val decouvertePrioritaire: Boolean
+    )
+
     private val prefs = context.applicationContext
         .getSharedPreferences(NOM_FICHIER, Context.MODE_PRIVATE)
+
+    private val _googleAccountEmail = MutableStateFlow(prefs.getString(CLE_COMPTE_GOOGLE, null))
+    val googleAccountEmail: StateFlow<String?> = _googleAccountEmail.asStateFlow()
 
     private val _themeMode = MutableStateFlow(
         ThemeMode.entries.firstOrNull { it.name == prefs.getString(CLE_THEME, null) }
@@ -43,6 +55,60 @@ class PreferencesKintana(context: Context) {
         prefs.getBoolean(CLE_DECOUVERTE, true)
     )
     val decouvertePrioritaire: StateFlow<Boolean> = _decouvertePrioritaire.asStateFlow()
+
+    // Le consentement réseau reste propre à cet appareil et n'est pas inclus dans la sauvegarde.
+    private val _identificationAuto = MutableStateFlow(prefs.getBoolean(CLE_IDENTIFICATION_AUTO, false))
+    val identificationAuto: StateFlow<Boolean> = _identificationAuto.asStateFlow()
+
+    // Ce consentement séparé autorise l'envoi explicite d'audio à Gemini; il n'est pas synchronisé.
+    private val _geminiAudioActif = MutableStateFlow(prefs.getBoolean(CLE_GEMINI_AUDIO_ACTIF, false))
+    val geminiAudioActif: StateFlow<Boolean> = _geminiAudioActif.asStateFlow()
+
+    fun snapshot(): Snapshot = Snapshot(
+        themeMode = _themeMode.value,
+        crossfadeActif = _crossfadeActif.value,
+        crossfadeDureeSec = _crossfadeDureeSec.value,
+        ponderationNotes = _ponderationNotes.value,
+        antiRepetition = _antiRepetition.value,
+        decouvertePrioritaire = _decouvertePrioritaire.value
+    )
+
+    /** Seule l'identité affichable est conservée; aucun jeton ni donnée OAuth n'est stocké. */
+    fun setGoogleAccountEmail(email: String?) {
+        val normalized = email?.trim()?.takeIf { it.isNotEmpty() }
+        prefs.edit().apply {
+            if (normalized == null) remove(CLE_COMPTE_GOOGLE) else putString(CLE_COMPTE_GOOGLE, normalized)
+        }.apply()
+        _googleAccountEmail.value = normalized
+    }
+
+    /**
+     * Remplace toutes les préférences uniquement si l'appelant confirme explicitement
+     * que l'utilisateur a demandé ce remplacement. Retourne false sans effet sinon.
+     */
+    fun restore(snapshot: Snapshot, replaceCurrentWithUserApproval: Boolean): Boolean {
+        if (!replaceCurrentWithUserApproval) return false
+        require(snapshot.crossfadeDureeSec in DUREE_CROSSFADE_MIN..DUREE_CROSSFADE_MAX)
+        require(snapshot.ponderationNotes.isFinite() && snapshot.ponderationNotes in 0f..2f)
+
+        val committed = prefs.edit()
+            .putString(CLE_THEME, snapshot.themeMode.name)
+            .putBoolean(CLE_CROSSFADE, snapshot.crossfadeActif)
+            .putInt(CLE_CROSSFADE_DUREE, snapshot.crossfadeDureeSec)
+            .putFloat(CLE_PONDERATION, snapshot.ponderationNotes)
+            .putBoolean(CLE_ANTI_REPETITION, snapshot.antiRepetition)
+            .putBoolean(CLE_DECOUVERTE, snapshot.decouvertePrioritaire)
+            .commit()
+        if (!committed) return false
+
+        _themeMode.value = snapshot.themeMode
+        _crossfadeActif.value = snapshot.crossfadeActif
+        _crossfadeDureeSec.value = snapshot.crossfadeDureeSec
+        _ponderationNotes.value = snapshot.ponderationNotes
+        _antiRepetition.value = snapshot.antiRepetition
+        _decouvertePrioritaire.value = snapshot.decouvertePrioritaire
+        return true
+    }
 
     fun setThemeMode(mode: ThemeMode) {
         prefs.edit().putString(CLE_THEME, mode.name).apply()
@@ -76,6 +142,16 @@ class PreferencesKintana(context: Context) {
         _decouvertePrioritaire.value = actif
     }
 
+    fun setIdentificationAuto(actif: Boolean) {
+        prefs.edit().putBoolean(CLE_IDENTIFICATION_AUTO, actif).apply()
+        _identificationAuto.value = actif
+    }
+
+    fun setGeminiAudioActif(actif: Boolean) {
+        prefs.edit().putBoolean(CLE_GEMINI_AUDIO_ACTIF, actif).apply()
+        _geminiAudioActif.value = actif
+    }
+
     companion object {
         private const val NOM_FICHIER = "kintana_settings"
 
@@ -85,6 +161,9 @@ class PreferencesKintana(context: Context) {
         private const val CLE_PONDERATION = "ponderation_notes"
         private const val CLE_ANTI_REPETITION = "anti_repetition"
         private const val CLE_DECOUVERTE = "decouverte_prioritaire"
+        private const val CLE_COMPTE_GOOGLE = "google_account_email"
+        private const val CLE_IDENTIFICATION_AUTO = "identification_auto_wifi"
+        private const val CLE_GEMINI_AUDIO_ACTIF = "gemini_audio_actif"
 
         const val DUREE_CROSSFADE_DEFAUT = 4
         const val DUREE_CROSSFADE_MIN = 2

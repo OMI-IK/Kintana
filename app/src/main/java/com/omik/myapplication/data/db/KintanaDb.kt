@@ -25,6 +25,12 @@ class KintanaDb private constructor(context: Context) :
         val coverPath: String? = null
     )
 
+    /** Note locale et date de sa dernière modification. */
+    data class RatingRecord(val songId: Long, val rating: Float, val timestamp: Long)
+
+    /** Résultat d'une restauration additive de notes. */
+    data class RatingImportCounts(val inserted: Int, val alreadyPresent: Int)
+
     companion object {
         private const val DB_NAME = "kintana_player.db"
         private const val DB_VERSION = 3
@@ -157,6 +163,46 @@ class KintanaDb private constructor(context: Context) :
         }
         map
     }
+
+    /** Lecture complète utilisée par l'export local, timestamp compris. */
+    suspend fun getAllRatingRecords(): List<RatingRecord> = withContext(Dispatchers.IO) {
+        val records = mutableListOf<RatingRecord>()
+        readableDatabase.rawQuery(
+            "SELECT song_id, rating, timestamp FROM notes ORDER BY song_id",
+            null
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                records += RatingRecord(cursor.getLong(0), cursor.getFloat(1), cursor.getLong(2))
+            }
+        }
+        records
+    }
+
+    /** Les notes locales existantes sont conservées; insertions exécutées en transaction. */
+    suspend fun importRatingRecordsIfAbsent(records: List<RatingRecord>): RatingImportCounts =
+        withContext(Dispatchers.IO) {
+            val db = writableDatabase
+            var inserted = 0
+            var alreadyPresent = 0
+            db.beginTransaction()
+            try {
+                for (record in records) {
+                    val values = ContentValues().apply {
+                        put("song_id", record.songId)
+                        put("rating", record.rating)
+                        put("timestamp", record.timestamp)
+                    }
+                    val result = db.insertWithOnConflict(
+                        "notes", null, values, SQLiteDatabase.CONFLICT_IGNORE
+                    )
+                    if (result == -1L) alreadyPresent++ else inserted++
+                }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+            RatingImportCounts(inserted, alreadyPresent)
+        }
 
     /* =========================================================================
      * STATISTIQUES D'ÉCOUTE

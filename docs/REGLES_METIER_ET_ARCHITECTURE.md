@@ -63,15 +63,14 @@ Le moteur ne rejoue donc **jamais immédiatement** le même titre lorsque d'autr
 
 ---
 
-## 3. Examen Mensuel des 0,5 Étoile
+## 3. Révision des morceaux notés 0,5 étoile
 
-- **Fréquence** : Vérification mensuelle (tous les 30 jours calendaires).
-- **Cible** : Isole l'ensemble des chansons ayant la note minimale $0,5\star$ ($n = 1$).
-- **Interface dédiée** :
-  - Liste de révision avec écoute rapide (play/pause instantané).
-  - Deux choix offerts pour chaque titre :
-    1. **Réévaluer** : changer la note (ex: 1★ ou plus) $\to$ le morceau réintègre le mélange normal.
-    2. **Retirer de la liste** : remettre la note à 0 (non noté), ce qui le sort de l'examen mensuel sans supprimer le fichier audio.
+- **Cible** : les chansons ayant la note minimale $0,5\star$ ($n = 1$).
+- **Comportement actuellement implémenté** : l'écran de révision apparaît lorsque de tels morceaux existent; il n'attend pas une échéance de 30 jours.
+- **Actions** :
+  1. **Réévaluer** : changer la note; le morceau réintègre alors le mélange correspondant à sa nouvelle note.
+  2. **Retirer de la liste** : remettre la note à 0 (non noté). Cette action ne supprime pas le fichier audio.
+- **À terminer si la règle mensuelle est retenue** : mémoriser la date de la dernière révision et n'afficher le rappel qu'après 30 jours calendaires. Cette périodicité n'est pas encore appliquée par le code actuel.
 
 ---
 
@@ -79,7 +78,7 @@ Le moteur ne rejoue donc **jamais immédiatement** le même titre lorsque d'autr
 
 - **UI** : Jetpack Compose, Material 3. Thème sombre historique (noir `#000000` et or `#E2B34C`) ou thème clair, sélectionnable dans les réglages.
 - **Audio & Lecture** : Jetpack Media3 (ExoPlayer + `MediaSessionService` en avant-plan pour la persistance de lecture écran éteint).
-- **Base de données** : SQLite locale (`KintanaDb`, version 2) pour les notes, statistiques d'écoute (`playCount`, `lastPlayed`), historique anti-répétition, playlists, métadonnées modifiées et paroles manuelles.
+- **Base de données** : SQLite locale (`KintanaDb`, version 3) pour les notes, statistiques d'écoute (`playCount`, `lastPlayed`), historique anti-répétition, playlists, métadonnées modifiées et paroles manuelles.
 - **Tirage & Algorithme** :
   - `MoteurTirageDeuxTemps` : poids individuel par morceau, prise en compte des non notés, fenêtres anti-répétition morceau/artiste et relâchement progressif.
   - `GestionnaireInsistance` : bonus de poids pour les morceaux non notés déjà entendus.
@@ -91,8 +90,8 @@ Le moteur ne rejoue donc **jamais immédiatement** le même titre lorsque d'autr
 - **Menu ⋮ des morceaux** : lire ensuite, ajouter à la file, ajouter à une playlist, modifier les métadonnées (titre, artiste, album, genre), consulter/modifier les paroles, voir l'album ou l'artiste, retirer d'une playlist.
 - **Métadonnées** : les modifications sont stockées dans `metadata_overrides` et appliquées au prochain scan, sans modifier les fichiers audio d'origine.
 - **Lecture en cours** : notes par demi-étoiles dessinées au Canvas, progression, modes de lecture, répétition à trois états (désactivée / morceau / file), accès à la file d'attente et onglet Paroles.
-- **Paroles** : fichier `.lrc` ou `.txt` placé à côté du morceau, ou saisie manuelle. Le format LRC `[mm:ss.xx]` est synchronisé avec la lecture ; un état vide explicite invite à ajouter les paroles.
-- **File d'attente** : feuille dédiée listant la file, permettant de sélectionner un titre ou de vider la file.
+- **Paroles** : fichier `.lrc` ou `.txt` placé à côté du morceau, saisie manuelle ou recherche LRCLIB à la demande. Le format LRC `[mm:ss.xx]` est synchronisé avec la lecture; les paroles trouvées en ligne ne sont enregistrées localement qu'après action explicite.
+- **File d'attente** : feuille dédiée listant la file, permettant de sélectionner un titre, de réordonner les morceaux, d'en retirer un par balayage à gauche ou à droite avec annulation, ou de vider la file.
 - **Vidéos** : lecture réelle via un `ExoPlayer` et un `PlayerView` séparés, mode plein écran, navigation précédent/suivant et message explicite en cas de format ou de fichier non pris en charge.
-- **Réglages persistants** (SharedPreferences) : thème, fondu enchaîné et sa durée, pondération des étoiles, anti-répétition, priorité aux nouveautés, ainsi que les statistiques de la bibliothèque.
+- **Réglages persistants** : préférences stockées localement pour le thème, le fondu enchaîné, l'identification et les paramètres du moteur de sélection. L'écran Réglages expose notamment le thème et le fondu; les paramètres de pondération, d'anti-répétition et de nouveauté ne sont pas actuellement réglables par l'utilisateur et sont présentés comme une règle fixe. Les statistiques affichées sont calculées à partir de la bibliothèque.
 

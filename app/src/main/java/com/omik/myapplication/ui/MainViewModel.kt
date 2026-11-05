@@ -1,13 +1,21 @@
 package com.omik.myapplication.ui
 
 import android.app.Application
+import android.app.Activity
 import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.os.IBinder
 import android.media.MediaScannerConnection
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.net.Uri
+import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.media3.common.AudioAttributes
-import androidx.media3.common.C
+import androidx.activity.result.IntentSenderRequest
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
@@ -16,9 +24,18 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
-import com.google.common.util.concurrent.MoreExecutors
 import com.omik.myapplication.data.db.KintanaDb
+import com.omik.myapplication.data.backup.KintanaLocalBackup
+import com.omik.myapplication.data.cloud.DriveAppDataBackupRepository
+import com.omik.myapplication.data.cloud.DriveAuthorizationManager
+import com.omik.myapplication.data.cloud.DriveAuthorizationOutcome
+import com.omik.myapplication.data.cloud.GoogleSignInGateway
+import com.omik.myapplication.data.cloud.GoogleSignInOutcome
+import com.omik.myapplication.data.cloud.GoogleUser
+import com.omik.myapplication.data.cloud.MAX_DRIVE_BACKUP_BYTES
 import com.omik.myapplication.data.lyrics.LyricsRepository
+import com.omik.myapplication.data.lyrics.RemoteLyricsLookup
+import com.omik.myapplication.data.lyrics.RemoteLyricsRepository
 import com.omik.myapplication.data.metadata.AudioTagWriter
 import com.omik.myapplication.data.model.LyricsUiState
 import com.omik.myapplication.data.model.ModeLecture
@@ -26,9 +43,24 @@ import com.omik.myapplication.data.model.ModeRepetition
 import com.omik.myapplication.data.model.Playlist
 import com.omik.myapplication.data.model.Song
 import com.omik.myapplication.data.model.Video
+import com.omik.myapplication.data.recognition.AcoustIdClientConfig
+import com.omik.myapplication.data.recognition.AcoustIdLookupClient
+import com.omik.myapplication.data.recognition.AcoustIdLookupResult
+import com.omik.myapplication.data.recognition.AcoustIdSuggestion
+import com.omik.myapplication.data.recognition.GeminiAudioAnalyzer
+import com.omik.myapplication.data.recognition.GeminiAudioResult
+import com.omik.myapplication.data.recognition.GeminiKeyVault
+import com.omik.myapplication.data.recognition.LocalChromaprintFingerprinter
+import com.omik.myapplication.data.recognition.MetadataQuality
+import com.omik.myapplication.data.recognition.MusicBrainzLookupClient
+import com.omik.myapplication.data.recognition.MusicBrainzResult
 import com.omik.myapplication.data.scanner.MediaStoreScanner
 import com.omik.myapplication.data.settings.PreferencesKintana
 import com.omik.myapplication.engine.OrchestrateurLecture
+import com.omik.myapplication.engine.CrossfadeGuard
+import com.omik.myapplication.engine.FadeProgress
+import com.omik.myapplication.engine.QueuePlayback
+import com.omik.myapplication.engine.QueuePlaybackState
 import com.omik.myapplication.player.PlaybackService
 import com.omik.myapplication.ui.theme.ThemeMode
 import java.io.File
@@ -36,15 +68,32 @@ import java.io.FileOutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.UUID
+import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+
+data class PropositionIdentification(
+    val songId: Long,
+    val titreActuel: String,
+    val suggestions: List<AcoustIdSuggestion>,
+    val sourceLabel: String = "AcoustID",
+    val explication: String = "Correspondance par empreinte audio."
+)
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -52,6 +101,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val scanner = MediaStoreScanner(application)
     private val orchestrateur = OrchestrateurLecture(application)
     private val preferences = PreferencesKintana(application)
+    private val localBackup = KintanaLocalBackup(db, preferences)
+    private val acoustId = AcoustIdLookupClient(application)
+    private val geminiVault = GeminiKeyVault(application)
+    private val geminiAnalyzer = GeminiAudioAnalyzer(application)
+    private val musicBrainz = MusicBrainzLookupClient(application)
+    private val _geminiKeyConfigured = MutableStateFlow(geminiVault.hasKey())
+    val geminiKeyConfigured = _geminiKeyConfigured.asStateFlow()
+    private val connectivity = application.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+    private val wifiValide = MutableStateFlow(acoustId.hasValidatedWifi())
+    private var wifiCallbackInscrit = false
+    private val wifiCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) { wifiValide.value = acoustId.hasValidatedWifi() }
+        override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+            wifiValide.value = acoustId.hasValidatedWifi()
+        }
+        override fun onLost(network: Network) { wifiValide.value = acoustId.hasValidatedWifi() }
+    }
+    private val recherchesTerminees = mutableSetOf<Long>()
+    private val recherchesGeminiTerminees = mutableSetOf<Long>()
+    private var dernierEnvoiAcoustIdMs = 0L
+    private val _propositionIdentification = MutableStateFlow<PropositionIdentification?>(null)
+    val propositionIdentification = _propositionIdentification.asStateFlow()
+    val driveAuthorizationManager = DriveAuthorizationManager(application)
+
+    val googleAccountEmail = preferences.googleAccountEmail
+    private val _sauvegardeEnCours = MutableStateFlow(false)
+    val sauvegardeEnCours = _sauvegardeEnCours.asStateFlow()
+    private val _messageSauvegarde = MutableStateFlow<String?>(null)
+    val messageSauvegarde = _messageSauvegarde.asStateFlow()
+    private var pendingDriveAction: PendingDriveAction? = null
+    private var launchDriveResolution: ((IntentSenderRequest) -> Unit)? = null
+
+    private enum class PendingDriveAction { BACKUP, RESTORE }
 
     // Réglages persistants
     val themeMode = preferences.themeMode
@@ -60,6 +142,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val ponderationNotes = preferences.ponderationNotes
     val antiRepetition = preferences.antiRepetition
     val decouvertePrioritaire = preferences.decouvertePrioritaire
+    val identificationAuto = preferences.identificationAuto
+    val geminiAudioActif = preferences.geminiAudioActif
 
     // Bibliothèque
     private val _songs = MutableStateFlow<List<Song>>(emptyList())
@@ -151,12 +235,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val examenMensuelActif = _examenMensuelActif.asStateFlow()
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
-    private var controller: MediaController? = null
+    private var playbackService: PlaybackService? = null
+    private val controller: ExoPlayer? get() = playbackService?.currentPlayer
+    private var serviceLie = false
+    private var lecteurObserve: ExoPlayer? = null
+    private var listenerLecteur: Player.Listener? = null
+    private var listenerEntrant: Player.Listener? = null
+    private val transitionGuard = CrossfadeGuard()
+    private var revisionFile = 0L
+    private var crossfadeTicket: CrossfadeGuard.Ticket? = null
     private var pollingJob: Job? = null
     private var videoPollingJob: Job? = null
     private var lyricsJob: Job? = null
     private var crossfadePreparationJob: Job? = null
     private var crossfadeFadeJob: Job? = null
+    private var nextSongJob: Job? = null
 
     /** Évite d'enregistrer plusieurs fois l'écoute à 50 % pour la même piste. */
     private var ecoute50Comptabilisee = false
@@ -169,30 +262,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private var crossfadeTarget: Song? = null
     private var crossfadeReadyToCommit = false
-    private var crossfadeAttemptTrackId: Long? = null
+    private var crossfadeAttemptMediaId: String? = null
 
-    private val crossfadePlayerDelegate = lazy {
-        ExoPlayer.Builder(getApplication()).build().apply {
-            setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-                    .setUsage(C.USAGE_MEDIA)
-                    .build(),
-                false
-            )
-            volume = 0f
-            addListener(object : Player.Listener {
-                override fun onPlayerError(error: PlaybackException) {
-                    val titre = crossfadeTarget?.title ?: "ce morceau"
-                    _uiMessages.tryEmit(
-                        "Crossfade impossible pour « $titre » : le décodeur n'a pas pu ouvrir ce format. Lecture normale conservée."
-                    )
-                    annulerCrossfade()
-                }
-            })
+    private val connexionService = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+            val service = (binder as? PlaybackService.LocalBinder)?.service ?: return
+            playbackService = service
+            val lecteur = service.currentPlayer
+            lecteur.currentMediaItem?.mediaId?.let { transitionGuard.startOccurrence(it) }
+            observerLecteur(lecteur)
+            synchroniserEtatDepuisControleur()
+            morceauEnAttente?.let { enAttente ->
+                morceauEnAttente = null
+                lecteurMorceau(enAttente)
+            }
+        }
+
+        override fun onServiceDisconnected(name: ComponentName?) {
+            annulerCrossfade()
+            lecteurObserve?.let { lecteur -> listenerLecteur?.let(lecteur::removeListener) }
+            lecteurObserve = null
+            listenerLecteur = null
+            playbackService = null
+            arreterPollingPosition()
         }
     }
-    private val crossfadePlayer: ExoPlayer by crossfadePlayerDelegate
 
     private val exoVideoPlayer: ExoPlayer by lazy {
         ExoPlayer.Builder(getApplication()).build().apply {
@@ -220,6 +314,208 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         initialiserMediaController()
         rechargerBibliotheque()
         rechargerPlaylists()
+        try {
+            connectivity?.registerDefaultNetworkCallback(wifiCallback)
+            wifiCallbackInscrit = connectivity != null
+            wifiValide.value = acoustId.hasValidatedWifi()
+        } catch (_: SecurityException) {
+            wifiValide.value = false
+        }
+        observerIdentification()
+    }
+
+    /** Empreinte locale d'abord; l'audio n'est envoyé à Gemini qu'avec un second consentement. */
+    private fun observerIdentification() {
+        viewModelScope.launch {
+            combine(
+                _currentSong.map { it?.id }.distinctUntilChanged(),
+                identificationAuto,
+                geminiAudioActif,
+                wifiValide,
+                geminiKeyConfigured
+            ) { id, acoustIdActif, geminiActif, wifi, cleConfiguree ->
+                IdentificationTrigger(id, acoustIdActif, geminiActif, wifi, cleConfiguree)
+            }.collectLatest { trigger ->
+                val id = trigger.songId
+                if ((!trigger.acoustIdActif && !trigger.geminiActif) || id == null) {
+                    _propositionIdentification.value = null
+                    return@collectLatest
+                }
+                if (_propositionIdentification.value?.songId != id) _propositionIdentification.value = null
+                if (!trigger.wifi) return@collectLatest
+                val acoustIdDejaFait = !trigger.acoustIdActif || id in recherchesTerminees
+                val geminiDejaFait = !trigger.geminiActif || !trigger.cleConfiguree || id in recherchesGeminiTerminees
+                if (acoustIdDejaFait && geminiDejaFait) return@collectLatest
+                val song = _currentSong.value?.takeIf { it.id == id } ?: return@collectLatest
+                val manquants = MetadataQuality.inspect(song.title, song.artist, song.album, song.path)
+                if (!manquants.any) return@collectLatest
+
+                try {
+                    if (trigger.acoustIdActif && id !in recherchesTerminees) {
+                        try {
+                            val empreinte = LocalChromaprintFingerprinter(getApplication()).fingerprint(song)
+                            currentCoroutineContext().ensureActive()
+                            if (!identificationAuto.value || !acoustId.hasValidatedWifi() || _currentSong.value?.id != id) return@collectLatest
+                            // AcoustID autorise au plus trois requêtes par seconde.
+                            val attente = (dernierEnvoiAcoustIdMs + 400L - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+                            if (attente > 0L) delay(attente)
+                            currentCoroutineContext().ensureActive()
+                            if (!identificationAuto.value || !acoustId.hasValidatedWifi() || _currentSong.value?.id != id) return@collectLatest
+                            dernierEnvoiAcoustIdMs = SystemClock.elapsedRealtime()
+                            when (val resultat = acoustId.lookup(empreinte.encodedFingerprint, empreinte.durationSeconds, AcoustIdClientConfig.CLIENT_KEY)) {
+                                is AcoustIdLookupResult.Success -> {
+                                    recherchesTerminees.add(id)
+                                    val suggestions = resultat.suggestions
+                                        .filter { it.score >= 0.6 && (
+                                            (manquants.title && it.title != "Inconnu") ||
+                                                (manquants.artist && it.artist != "Inconnu") ||
+                                                (manquants.album && it.releaseGroup != "Inconnu")
+                                            ) }
+                                        .sortedByDescending { it.score }
+                                        .distinctBy { Triple(it.title, it.artist, it.releaseGroup) }
+                                        .take(5)
+                                    if (suggestions.isNotEmpty() && _currentSong.value?.id == id && identificationAuto.value) {
+                                        _propositionIdentification.value = PropositionIdentification(id, song.title, suggestions)
+                                        return@collectLatest
+                                    }
+                                }
+                                is AcoustIdLookupResult.Failure -> Unit // L'IA facultative peut prendre le relais.
+                            }
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            // Si l'empreinte ou le décodeur échoue, l'option Gemini reste indépendante.
+                        } catch (_: LinkageError) {
+                            _uiMessages.tryEmit("L’empreinte musicale n’est pas disponible sur cet appareil.")
+                        }
+                    }
+
+                    if (!geminiAudioActif.value || !geminiKeyConfigured.value || id in recherchesGeminiTerminees) return@collectLatest
+                    if (!geminiAnalyzer.hasValidatedWifi() || _currentSong.value?.id != id) return@collectLatest
+                    val key = withContext(Dispatchers.IO) { geminiVault.read() } ?: return@collectLatest
+                    val uri = song.contentUri ?: return@collectLatest
+                    val mime = getApplication<Application>().contentResolver.getType(uri)
+                        ?: song.path?.let(::mimeDepuisNom)
+                    when (val analyse = geminiAnalyzer.analyze(uri, mime, key)) {
+                        is GeminiAudioResult.Failure -> Unit
+                        is GeminiAudioResult.Success -> {
+                            recherchesGeminiTerminees.add(id)
+                            currentCoroutineContext().ensureActive()
+                            if (!geminiAudioActif.value || _currentSong.value?.id != id || !geminiAnalyzer.hasValidatedWifi()) return@collectLatest
+                            when (val catalogue = musicBrainz.lookup(analyse.guess)) {
+                                is MusicBrainzResult.Failure -> Unit
+                                is MusicBrainzResult.Success -> {
+                                    val candidats = catalogue.matches.mapNotNull { match ->
+                                        val titre = if (manquants.title) match.title else "Inconnu"
+                                        val artiste = if (manquants.artist) match.artist else "Inconnu"
+                                        val album = if (manquants.album) match.album else "Inconnu"
+                                        if (titre == "Inconnu" && artiste == "Inconnu" && album == "Inconnu") null
+                                        else AcoustIdSuggestion(titre, artiste, album, match.releaseType, 0.0, match.url)
+                                    }
+                                    if (candidats.isNotEmpty() && _currentSong.value?.id == id && geminiAudioActif.value) {
+                                        _propositionIdentification.value = PropositionIdentification(
+                                            id,
+                                            song.title,
+                                            candidats,
+                                            sourceLabel = "Gemini + MusicBrainz",
+                                            explication = "Gemini a proposé une identification à partir de l’audio; MusicBrainz a fourni ces fiches de catalogue. Vérifiez avant d’appliquer."
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // La lecture reste indépendante de tout échec de service distant.
+                }
+            }
+        }
+    }
+
+    private data class IdentificationTrigger(
+        val songId: Long?,
+        val acoustIdActif: Boolean,
+        val geminiActif: Boolean,
+        val wifi: Boolean,
+        val cleConfiguree: Boolean
+    )
+
+    private fun mimeDepuisNom(path: String): String? = when (path.substringAfterLast('.', "").lowercase()) {
+        "mp3" -> "audio/mpeg"
+        "m4a", "mp4" -> "audio/m4a"
+        "aac" -> "audio/aac"
+        "ogg", "oga" -> "audio/ogg"
+        "flac" -> "audio/flac"
+        "wav" -> "audio/wav"
+        "aiff", "aif" -> "audio/aiff"
+        "opus" -> "audio/opus"
+        else -> null
+    }
+
+    fun setGeminiAudioActif(actif: Boolean) {
+        if (actif && !_geminiKeyConfigured.value) {
+            _uiMessages.tryEmit("Ajoutez d’abord votre clé Gemini dans les réglages.")
+            return
+        }
+        preferences.setGeminiAudioActif(actif)
+    }
+
+    fun enregistrerCleGemini(cle: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val saved = geminiVault.save(cle)
+            withContext(Dispatchers.Main) {
+                _geminiKeyConfigured.value = saved && geminiVault.hasKey()
+                _uiMessages.tryEmit(
+                    if (_geminiKeyConfigured.value) "Clé Gemini chiffrée et enregistrée uniquement sur cet appareil."
+                    else "Impossible de protéger la clé avec le Keystore Android."
+                )
+            }
+        }
+    }
+
+    fun supprimerCleGemini() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val deleted = geminiVault.delete()
+            withContext(Dispatchers.Main) {
+                _geminiKeyConfigured.value = false
+                preferences.setGeminiAudioActif(false)
+                _uiMessages.tryEmit(
+                    if (deleted) "Clé Gemini supprimée de cet appareil; l’analyse audio Gemini est désactivée."
+                    else "La clé Gemini a été désactivée, mais le nettoyage sécurisé n’a pas pu être confirmé."
+                )
+            }
+        }
+    }
+
+    fun ignorerPropositionIdentification() { _propositionIdentification.value = null }
+
+    fun appliquerPropositionIdentification(index: Int) {
+        val proposition = _propositionIdentification.value ?: return
+        val suggestion = proposition.suggestions.getOrNull(index) ?: return
+        _propositionIdentification.value = null
+        viewModelScope.launch {
+            val song = (_songs.value + _queue.value + listOfNotNull(_currentSong.value))
+                .firstOrNull { it.id == proposition.songId } ?: return@launch
+            val manque = MetadataQuality.inspect(song.title, song.artist, song.album, song.path)
+            fun valeurUtile(value: String): String? = value.trim().takeIf { it.isNotBlank() && it != "Inconnu" }
+            val titre = if (manque.title) valeurUtile(suggestion.title) else null
+            val artiste = if (manque.artist) valeurUtile(suggestion.artist) else null
+            val album = if (manque.album) valeurUtile(suggestion.releaseGroup) else null
+            if (titre == null && artiste == null && album == null) return@launch
+            val ancien = db.getAllMetadataOverrides()[song.id]
+            db.setMetadataOverride(song.id, titre ?: ancien?.title, artiste ?: ancien?.artist,
+                album ?: ancien?.album, ancien?.genre, ancien?.coverPath)
+            val transformer: (Song) -> Song = {
+                if (it.id == song.id) it.copy(title = titre ?: it.title, artist = artiste ?: it.artist, album = album ?: it.album) else it
+            }
+            _songs.value = _songs.value.map(transformer)
+            _queue.value = _queue.value.map(transformer)
+            _songsPlaylistSelectionnee.value = _songsPlaylistSelectionnee.value.map(transformer)
+            _currentSong.value = _currentSong.value?.let(transformer)
+            _uiMessages.tryEmit("Informations ajoutées dans KINTANA. Le fichier audio n’a pas été modifié.")
+        }
     }
 
     /* =========================================================================
@@ -227,43 +523,83 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * ========================================================================= */
 
     private fun initialiserMediaController() {
-        val sessionToken = SessionToken(
-            getApplication(),
-            ComponentName(getApplication(), PlaybackService::class.java)
+        val application = getApplication<Application>()
+        // Keep a MediaController connected so MediaSessionService registers the session and
+        // manages the notification. App commands use the same service players on the main looper.
+        val token = SessionToken(application, ComponentName(application, PlaybackService::class.java))
+        controllerFuture = MediaController.Builder(application, token).buildAsync()
+        serviceLie = application.bindService(
+            Intent(application, PlaybackService::class.java).setAction(PlaybackService.LOCAL_BIND_ACTION),
+            connexionService,
+            Context.BIND_AUTO_CREATE
         )
-        controllerFuture = MediaController.Builder(getApplication(), sessionToken).buildAsync()
-        controllerFuture?.addListener(
-            {
-                controller = controllerFuture?.get()
-                controller?.addListener(object : Player.Listener {
-                    override fun onIsPlayingChanged(isPlaying: Boolean) {
-                        _isPlaying.value = isPlaying
-                        if (crossfadeTarget != null && crossfadePlayerDelegate.isInitialized()) {
-                            if (isPlaying) crossfadePlayer.play() else crossfadePlayer.pause()
-                        }
-                        if (isPlaying) {
-                            synchroniserEtatDepuisControleur()
-                            demarrerPollingPosition()
-                        } else arreterPollingPosition()
-                    }
+    }
 
-                    override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                        synchroniserEtatDepuisControleur(mediaItem)
-                    }
-
-                    override fun onPlaybackStateChanged(playbackState: Int) {
-                        if (playbackState == Player.STATE_ENDED) gererFinDeMorceau()
-                    }
-                })
-                synchroniserEtatDepuisControleur()
-
-                morceauEnAttente?.let { enAttente ->
-                    morceauEnAttente = null
-                    lecteurMorceau(enAttente)
+    private fun observerLecteur(lecteur: ExoPlayer) {
+        lecteurObserve?.let { ancien -> listenerLecteur?.let(ancien::removeListener) }
+        lecteurObserve = lecteur
+        val listener = object : Player.Listener {
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (controller !== lecteur) return
+                val entrant = playbackService?.sparePlayer
+                if (crossfadeTarget != null && entrant != null) {
+                    if (!playWhenReady) entrant.pause()
+                    else if (crossfadeReadyToCommit && lecteur.isPlaying) entrant.play()
                 }
-            },
-            MoreExecutors.directExecutor()
-        )
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (controller !== lecteur) return
+                val sourceTerminee = lecteur.playbackState == Player.STATE_ENDED && crossfadeReadyToCommit
+                val entrant = playbackService?.sparePlayer
+                if (!sourceTerminee && crossfadeTarget != null && entrant != null) {
+                    if (isPlaying && crossfadeReadyToCommit) entrant.play() else entrant.pause()
+                }
+                _isPlaying.value = isPlaying || (sourceTerminee && entrant?.isPlaying == true)
+                if (isPlaying) {
+                    synchroniserEtatDepuisControleur()
+                    demarrerPollingPosition()
+                } else if (!sourceTerminee) arreterPollingPosition()
+            }
+
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                if (controller !== lecteur || mediaItem?.mediaId != lecteur.currentMediaItem?.mediaId) return
+                if (mediaItem != null && transitionGuard.currentMediaId != mediaItem.mediaId) {
+                    annulerCrossfade()
+                    transitionGuard.startOccurrence(mediaItem.mediaId)
+                    crossfadeAttemptMediaId = null
+                }
+                synchroniserEtatDepuisControleur(mediaItem)
+            }
+
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo,
+                newPosition: Player.PositionInfo,
+                reason: Int
+            ) {
+                if (controller !== lecteur || reason != Player.DISCONTINUITY_REASON_SEEK) return
+                val mediaId = newPosition.mediaItem?.mediaId ?: return
+                if (mediaId != lecteur.currentMediaItem?.mediaId || mediaId != transitionGuard.currentMediaId) return
+                // Seeks from a notification, headset or another controller must invalidate
+                // the same reservation as a seek from the app's own controls.
+                annulerCrossfade()
+                nextSongJob?.cancel()
+                crossfadeAttemptMediaId = null
+                // Seeking after an accepted end begins another pass through this item.
+                // The source player's current state is checked again for every end callback.
+                transitionGuard.startOccurrence(mediaId)
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (controller !== lecteur || playbackState != Player.STATE_ENDED ||
+                    lecteur.playbackState != Player.STATE_ENDED) return
+                val mediaId = lecteur.currentMediaItem?.mediaId ?: return
+                gererFinDeMorceau(lecteur, mediaId)
+            }
+        }
+        listenerLecteur = listener
+        lecteur.addListener(listener)
+        if (lecteur.isPlaying) demarrerPollingPosition()
     }
 
     /* =========================================================================
@@ -308,10 +644,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         val depart = indexDepart.coerceIn(0, liste.lastIndex)
         val ordonnee = if (_modeLecture.value == ModeLecture.ALEATOIRE) {
-            liste.shuffled()
+            val choisie = liste[depart]
+            listOf(choisie) + liste.filterNot { it.id == choisie.id }.shuffled()
         } else liste
-        val nouveauDepart = ordonnee.indexOfFirst { it.id == liste[depart].id }.coerceAtLeast(0)
+        val nouveauDepart = if (_modeLecture.value == ModeLecture.ALEATOIRE) 0 else depart
 
+        invaliderReservationFile()
         _queue.value = ordonnee
         _queueIndex.value = nouveauDepart
         _queueLabel.value = libelle
@@ -321,7 +659,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun synchroniserEtatDepuisControleur(mediaItem: MediaItem? = controller?.currentMediaItem) {
         val ctrl = controller ?: return
         val item = mediaItem ?: return
-        val id = item.mediaId.toLongOrNull() ?: return
+        if (item.mediaId != ctrl.currentMediaItem?.mediaId) return
+        val id = item.mediaId.substringBefore(':').toLongOrNull() ?: return
         val chanson = _songs.value.firstOrNull { it.id == id }
             ?: _currentSong.value?.takeIf { it.id == id }
             ?: item.localConfiguration?.uri?.let { uri ->
@@ -352,6 +691,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _durationMs.value = ctrl.duration.takeIf { it > 0 } ?: chanson.durationMs
         _currentPositionMs.value = ctrl.currentPosition.coerceAtLeast(0)
         _isPlaying.value = ctrl.isPlaying
+
         if (ancienId != chanson.id) {
             ecoute50Comptabilisee = false
             chansonFinaliseeId = null
@@ -362,7 +702,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun lecteurMorceau(song: Song, startPositionMs: Long = 0L) {
         val ancienne = _currentSong.value
         annulerCrossfade()
-        if (ancienne?.id != song.id) crossfadeAttemptTrackId = null
+        nextSongJob?.cancel()
+        crossfadeAttemptMediaId = null
         if (ancienne != null && ancienne.id != song.id) {
             finaliserChanson(ancienne)
         }
@@ -383,117 +724,144 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
-        val item = MediaItem.Builder()
-            .setMediaId(song.id.toString())
-            .setUri(song.contentUri)
-            .setMediaMetadata(
-                MediaMetadata.Builder()
-                    .setTitle(song.title)
-                    .setArtist(song.artist)
-                    .setAlbumTitle(song.album)
-                    .setArtworkUri(song.albumArtUri)
-                    .build()
-            )
-            .build()
-
         ctrl.volume = 1f
+        val item = mediaItemPour(song)
+        transitionGuard.startOccurrence(item.mediaId)
         ctrl.setMediaItem(item, startPositionMs.coerceAtLeast(0))
         ctrl.prepare()
         ctrl.play()
         demarrerPollingPosition()
     }
 
+    private fun mediaItemPour(song: Song): MediaItem = MediaItem.Builder()
+        .setMediaId("${song.id}:${UUID.randomUUID()}")
+        .setUri(song.contentUri)
+        .setMediaMetadata(
+            MediaMetadata.Builder()
+                .setTitle(song.title)
+                .setArtist(song.artist)
+                .setAlbumTitle(song.album)
+                .setArtworkUri(song.albumArtUri)
+                .build()
+        )
+        .build()
+
     fun togglePlayPause() {
-        controller?.let {
-            if (it.isPlaying) {
-                it.pause()
-                if (crossfadeTarget != null) crossfadePlayer.pause()
-            } else {
-                it.play()
-                if (crossfadeTarget != null) crossfadePlayer.play()
-            }
-            _isPlaying.value = it.isPlaying
+        val ctrl = controller ?: return
+        if (ctrl.playbackState == Player.STATE_ENDED) {
+            _currentSong.value?.let { lecteurMorceau(it) }
+            return
         }
+        if (ctrl.playWhenReady) ctrl.pause() else ctrl.play()
+        _isPlaying.value = ctrl.playWhenReady
     }
 
     fun seekTo(positionMs: Long) {
         annulerCrossfade()
-        crossfadeAttemptTrackId = null
-        controller?.seekTo(positionMs)
+        crossfadeAttemptMediaId = null
+        nextSongJob?.cancel()
+        val ctrl = controller
+        val song = _currentSong.value
+        if (ctrl != null && song != null && ctrl.playbackState == Player.STATE_ENDED) {
+            val playWhenReady = ctrl.playWhenReady
+            val item = mediaItemPour(song)
+            transitionGuard.startOccurrence(item.mediaId)
+            ecoute50Comptabilisee = false
+            chansonFinaliseeId = null
+            ctrl.setMediaItem(item, positionMs.coerceAtLeast(0L))
+            ctrl.prepare()
+            if (playWhenReady) ctrl.play() else ctrl.pause()
+        } else {
+            ctrl?.seekTo(positionMs)
+        }
         _currentPositionMs.value = positionMs
     }
 
     fun jouerSuivante(auto: Boolean = false) {
+        annulerCrossfade()
+        nextSongJob?.cancel()
+        crossfadeAttemptMediaId = null
         val courante = _currentSong.value ?: return
 
         if (auto && _modeRepetition.value == ModeRepetition.REPETER_MORCEAU) {
-            seekTo(0)
-            controller?.play()
+            lecteurMorceau(courante)
             return
         }
 
         val file = _queue.value
         val index = _queueIndex.value
+        val repeterFile = _modeRepetition.value == ModeRepetition.REPETER_FILE
+
+        if (repeterFile) {
+            val prochainIndex = QueuePlayback.nextIndex(file.size, index, repeatQueue = true) ?: return
+            _queueIndex.value = prochainIndex
+            lecteurMorceau(file[prochainIndex])
+            return
+        }
 
         when (_modeLecture.value) {
             ModeLecture.DANS_LORDRE -> {
-                if (index + 1 < file.size) {
-                    _queueIndex.value = index + 1
-                    lecteurMorceau(file[index + 1])
-                } else if (_modeRepetition.value == ModeRepetition.REPETER_FILE && file.isNotEmpty()) {
-                    _queueIndex.value = 0
-                    lecteurMorceau(file[0])
-                } else if (auto) {
-                    _isPlaying.value = false
-                }
+                val prochainIndex = QueuePlayback.nextIndex(file.size, index, repeatQueue = false)
+                if (prochainIndex != null) {
+                    _queueIndex.value = prochainIndex
+                    lecteurMorceau(file[prochainIndex])
+                } else if (auto) _isPlaying.value = false
             }
 
-            ModeLecture.ALEATOIRE,
-            ModeLecture.SELON_MES_NOTES -> {
-                val pool = when {
-                    _modeRepetition.value == ModeRepetition.REPETER_FILE && file.isNotEmpty() -> file
-                    _modeLecture.value == ModeLecture.SELON_MES_NOTES && _songs.value.isNotEmpty() -> _songs.value
-                    file.size > 1 -> file
-                    _songs.value.isNotEmpty() -> _songs.value
-                    else -> listOf(courante)
-                }
-                if (pool.isEmpty()) return
+            ModeLecture.ALEATOIRE -> {
+                val prochainIndex = QueuePlayback.nextIndex(file.size, index, repeatQueue = false)
+                if (prochainIndex != null) {
+                    _queueIndex.value = prochainIndex
+                    lecteurMorceau(file[prochainIndex])
+                } else if (auto) _isPlaying.value = false
+            }
 
-                viewModelScope.launch(Dispatchers.IO) {
-                    val suivante = orchestrateur.choisirSuivante(
-                        mode = _modeLecture.value,
-                        bibliotheque = pool,
-                        chansonCourante = courante,
-                        fileEnCours = file,
-                        k = 1.0,
-                        antiRepetition = true,
-                        decouvertePrioritaire = true
-                    )
-                    if (suivante != null) {
-                        launch(Dispatchers.Main) {
-                            if (suivante.id == courante.id && pool.size == 1) {
-                                seekTo(0)
-                                controller?.play()
-                            } else if (
-                                _modeRepetition.value == ModeRepetition.REPETER_FILE &&
-                                _queue.value.any { it.id == suivante.id }
-                            ) {
-                                _queueIndex.value = _queue.value.indexOfFirst { it.id == suivante.id }
-                                lecteurMorceau(suivante)
-                            } else {
-                                val nouvelleFile = _queue.value + suivante
-                                _queue.value = nouvelleFile
-                                _queueIndex.value = nouvelleFile.lastIndex
-                                lecteurMorceau(suivante)
-                            }
-                        }
+            ModeLecture.SELON_MES_NOTES -> {
+                val pool = file.ifEmpty { _songs.value }.distinctBy { it.id }
+                if (pool.isEmpty()) return
+                val modeDemande = _modeLecture.value
+                val occurrence = transitionGuard.currentMediaId
+                val revision = revisionFile
+                nextSongJob?.cancel()
+                nextSongJob = viewModelScope.launch {
+                    val suivante = withContext(Dispatchers.IO) {
+                        orchestrateur.choisirSuivante(
+                            mode = modeDemande,
+                            bibliotheque = pool,
+                            chansonCourante = courante,
+                            fileEnCours = file,
+                            k = preferences.ponderationNotes.value.toDouble(),
+                            antiRepetition = preferences.antiRepetition.value,
+                            decouvertePrioritaire = preferences.decouvertePrioritaire.value
+                        )
                     }
+                    if (suivante == null || _currentSong.value?.id != courante.id ||
+                        transitionGuard.currentMediaId != occurrence || revisionFile != revision ||
+                        _modeLecture.value != modeDemande
+                    ) return@launch
+
+                    if (suivante.id == courante.id && pool.size == 1) {
+                        lecteurMorceau(courante)
+                        return@launch
+                    }
+
+                    val etat = QueuePlayback.placeNext(
+                        QueuePlaybackState(_queue.value, _queueIndex.value),
+                        suivante,
+                        courante.id
+                    )
+                    _queue.value = etat.songs
+                    _queueIndex.value = etat.currentIndex
+                    lecteurMorceau(suivante)
                 }
             }
         }
     }
 
     fun jouerPrecedente() {
+        annulerCrossfade()
+        nextSongJob?.cancel()
+        crossfadeAttemptMediaId = null
         if (_currentPositionMs.value > 3_000) {
             seekTo(0)
             return
@@ -514,24 +882,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun gererFinDeMorceau() {
+    private fun gererFinDeMorceau(lecteur: ExoPlayer, mediaId: String) {
+        if (controller !== lecteur || lecteur.currentMediaItem?.mediaId != mediaId ||
+            transitionGuard.currentMediaId != mediaId || lecteur.playbackState != Player.STATE_ENDED) return
+        val ticket = crossfadeTicket
+        if (crossfadeReadyToCommit && ticket != null && basculerVersMorceauFondu(ticket)) return
+        // One accepted end event per occurrence, including successive plays of the same song.
+        if (!transitionGuard.claimEnd(mediaId)) return
         val courante = _currentSong.value ?: return
         finaliserChanson(courante)
-
-        if (crossfadeReadyToCommit && crossfadeTarget != null) {
-            basculerVersMorceauFondu()
-            return
-        }
-        if (crossfadeTarget != null) {
-            _uiMessages.tryEmit("Crossfade non appliqué : le morceau suivant n'a pas fini de se précharger avant la fin du titre courant.")
-        }
         annulerCrossfade()
-
-        if (_modeRepetition.value == ModeRepetition.REPETER_MORCEAU) {
-            seekTo(0)
-            controller?.play()
-            return
-        }
         jouerSuivante(auto = true)
     }
 
@@ -566,16 +926,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setModeLecture(mode: ModeLecture) {
         if (_modeLecture.value != mode) {
-            if (crossfadeTarget != null || crossfadePreparationJob?.isActive == true) annulerCrossfade()
-            crossfadeAttemptTrackId = null
+            invaliderReservationFile()
+            if (mode == ModeLecture.ALEATOIRE && _queue.value.isNotEmpty()) {
+                val index = _queueIndex.value
+                if (index in _queue.value.indices && index < _queue.value.lastIndex) {
+                    val file = _queue.value
+                    _queue.value = file.take(index + 1) + file.drop(index + 1).shuffled()
+                }
+            }
         }
         _modeLecture.value = mode
     }
 
     fun setModeRepetition(mode: ModeRepetition) {
         if (_modeRepetition.value != mode) {
-            if (crossfadeTarget != null || crossfadePreparationJob?.isActive == true) annulerCrossfade()
-            crossfadeAttemptTrackId = null
+            invaliderReservationFile()
         }
         _modeRepetition.value = mode
     }
@@ -591,14 +956,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun ajouterFileAttente(song: Song) {
         val file = _queue.value
         if (file.none { it.id == song.id }) {
+            invaliderReservationFile()
             _queue.value = file + song
             if (_queueIndex.value < 0) _queueIndex.value = 0
         }
     }
 
     fun lireEnsuite(song: Song) {
+        if (_currentSong.value?.id == song.id) return
         val file = _queue.value.toMutableList()
         val existant = file.indexOfFirst { it.id == song.id }
+        invaliderReservationFile()
         if (existant >= 0) file.removeAt(existant)
         if (_currentSong.value == null) {
             file.add(0, song)
@@ -608,25 +976,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             lecteurMorceau(song)
             return
         }
+        if (existant >= 0 && existant < _queueIndex.value) _queueIndex.value--
         val insertion = (_queueIndex.value + 1).coerceIn(0, file.size)
         file.add(insertion, song)
         _queue.value = file
     }
 
-    fun retirerDeLaFile(songId: Long) {
-        val file = _queue.value
-        val index = file.indexOfFirst { it.id == songId }
-        if (index < 0) return
-        if (index == _queueIndex.value || songId == _currentSong.value?.id) return
+    fun retirerDeLaFile(songId: Long): Boolean {
+        val index = _queue.value.indexOfFirst { it.id == songId }
+        if (index < 0 || songId == _currentSong.value?.id) return false
+        val etat = QueuePlayback.remove(QueuePlaybackState(_queue.value, _queueIndex.value), index)
+            ?: return false
+        invaliderReservationFile()
+        _queue.value = etat.songs
+        _queueIndex.value = etat.currentIndex
+        return true
+    }
 
-        val nouvelle = file.toMutableList().apply { removeAt(index) }
-        _queue.value = nouvelle
-        if (index < _queueIndex.value) {
-            _queueIndex.value = (_queueIndex.value - 1).coerceAtLeast(0)
-        }
+    fun restaurerDansLaFile(song: Song, index: Int) {
+        val etat = QueuePlayback.restore(QueuePlaybackState(_queue.value, _queueIndex.value), song, index)
+        if (etat.songs != _queue.value) invaliderReservationFile()
+        _queue.value = etat.songs
+        _queueIndex.value = etat.currentIndex
+    }
+
+    fun deplacerDansLaFile(from: Int, to: Int) {
+        val etat = QueuePlayback.move(QueuePlaybackState(_queue.value, _queueIndex.value), from, to)
+        if (etat.songs != _queue.value) invaliderReservationFile()
+        _queue.value = etat.songs
+        _queueIndex.value = etat.currentIndex
     }
 
     fun viderFile() {
+        invaliderReservationFile()
         val courante = _currentSong.value
         if (courante == null) {
             _queue.value = emptyList()
@@ -875,6 +1257,60 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun chercherParolesEnLigne(song: Song) {
+        lyricsJob?.cancel()
+        val etatPrecedent = _lyrics.value
+        val contenuPrecedent = _rawLyrics.value
+        _lyrics.value = LyricsUiState.Chargement
+        lyricsJob = viewModelScope.launch(Dispatchers.IO) {
+            val resultat = RemoteLyricsRepository.chercher(song)
+            withContext(Dispatchers.Main) {
+                if (_currentSong.value?.id != song.id) return@withContext
+                when (resultat) {
+                    is RemoteLyricsLookup.Found -> {
+                        val etat = LyricsRepository.analyser(
+                            resultat.content,
+                            LyricsUiState.Source.EN_LIGNE
+                        )
+                        _rawLyrics.value = resultat.content
+                        _lyrics.value = etat
+                        if (etat == LyricsUiState.Vide) {
+                            _uiMessages.tryEmit("LRCLIB n’a pas trouvé de paroles exploitables pour ce morceau.")
+                        }
+                    }
+                    RemoteLyricsLookup.NotFound -> {
+                        _rawLyrics.value = contenuPrecedent
+                        _lyrics.value = etatPrecedent
+                        _uiMessages.tryEmit("Aucune correspondance fiable de paroles trouvée en ligne.")
+                    }
+                    RemoteLyricsLookup.RateLimited -> {
+                        _rawLyrics.value = contenuPrecedent
+                        _lyrics.value = etatPrecedent
+                        _uiMessages.tryEmit("La recherche de paroles est temporairement limitée. Réessaie plus tard.")
+                    }
+                    RemoteLyricsLookup.Failed -> {
+                        _rawLyrics.value = contenuPrecedent
+                        _lyrics.value = etatPrecedent
+                        _uiMessages.tryEmit("La recherche de paroles en ligne a échoué. Vérifie ta connexion puis réessaie.")
+                    }
+                }
+            }
+        }
+    }
+
+    fun enregistrerParolesEnLigne(songId: Long) {
+        val contenu = _rawLyrics.value
+        if (contenu.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            db.setLyrics(songId, contenu)
+            val courante = _currentSong.value
+            withContext(Dispatchers.Main) {
+                if (courante?.id == songId) chargerParoles(courante)
+                _uiMessages.tryEmit("Paroles enregistrées sur cet appareil.")
+            }
+        }
+    }
+
     fun enregistrerParoles(songId: Long, contenu: String) {
         viewModelScope.launch(Dispatchers.IO) {
             if (contenu.isBlank()) {
@@ -1032,17 +1468,191 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         preferences.setCrossfadeActif(actif)
         if (!actif) {
             annulerCrossfade()
-            crossfadeAttemptTrackId = null
+            crossfadeAttemptMediaId = null
         }
     }
 
     fun setCrossfadeDureeSec(secondes: Int) = preferences.setCrossfadeDureeSec(secondes)
+
+    fun setIdentificationAuto(actif: Boolean) = preferences.setIdentificationAuto(actif)
 
     fun setPonderationNotes(valeur: Float) = preferences.setPonderationNotes(valeur)
 
     fun setAntiRepetition(actif: Boolean) = preferences.setAntiRepetition(actif)
 
     fun setDecouvertePrioritaire(actif: Boolean) = preferences.setDecouvertePrioritaire(actif)
+
+    /** Called by MainActivity before STARTED; the ActivityResult contract stays Activity-owned. */
+    fun setDriveResolutionRequester(requester: (IntentSenderRequest) -> Unit) {
+        launchDriveResolution = requester
+    }
+
+    fun connecterGoogle(activity: Activity) {
+        if (_sauvegardeEnCours.value) return
+        viewModelScope.launch {
+            _sauvegardeEnCours.value = true
+            _messageSauvegarde.value = null
+            try {
+                when (val outcome = GoogleSignInGateway(getApplication()).signIn(activity)) {
+                    is GoogleSignInOutcome.SignedIn -> {
+                        preferences.setGoogleAccountEmail(outcome.user.email)
+                        publierMessageSauvegarde("Compte Google connecté : ${outcome.user.email}.")
+                    }
+                    GoogleSignInOutcome.Cancelled -> publierMessageSauvegarde("Connexion Google annulée.")
+                    is GoogleSignInOutcome.Failed -> publierMessageSauvegarde(outcome.message)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                publierMessageSauvegarde("Connexion Google impossible pour le moment.")
+            } finally {
+                _sauvegardeEnCours.value = false
+            }
+        }
+    }
+
+    fun deconnecterGoogle() {
+        if (_sauvegardeEnCours.value) return
+        preferences.setGoogleAccountEmail(null)
+        publierMessageSauvegarde("Compte Google déconnecté de KINTANA. Les données locales restent disponibles.")
+    }
+
+    /** Each call originates from an explicit button press; no Drive scope is requested otherwise. */
+    fun sauvegarderSurDrive() = demarrerActionDrive(PendingDriveAction.BACKUP)
+
+    /** Called only after EcranParametres' confirmation dialog has been accepted. */
+    fun restaurerDepuisDrive() = demarrerActionDrive(PendingDriveAction.RESTORE)
+
+    fun onDriveAuthorizationResult(outcome: DriveAuthorizationOutcome) {
+        traiterResultatAutorisationDrive(outcome)
+    }
+
+    private fun demarrerActionDrive(action: PendingDriveAction) {
+        if (_sauvegardeEnCours.value) return
+        val email = googleAccountEmail.value
+        if (email.isNullOrBlank()) {
+            publierMessageSauvegarde("Connectez d’abord un compte Google dans les réglages.")
+            return
+        }
+        _sauvegardeEnCours.value = true
+        _messageSauvegarde.value = null
+        pendingDriveAction = action
+        viewModelScope.launch {
+            try {
+                traiterResultatAutorisationDrive(
+                    driveAuthorizationManager.requestDriveAccess(GoogleUser(email, displayName = null))
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                terminerOperationDrive("Impossible de demander l’accès à Google Drive. Réessayez.")
+            }
+        }
+    }
+
+    private fun traiterResultatAutorisationDrive(outcome: DriveAuthorizationOutcome) {
+        when (outcome) {
+            DriveAuthorizationOutcome.Authorized -> {
+                val action = pendingDriveAction ?: return
+                pendingDriveAction = null
+                executerActionDrive(action)
+            }
+            is DriveAuthorizationOutcome.ResolutionRequired -> {
+                try {
+                    val launch = launchDriveResolution
+                        ?: throw IllegalStateException("Écran d’autorisation indisponible.")
+                    launch(outcome.request)
+                } catch (_: Exception) {
+                    terminerOperationDrive("Impossible d’ouvrir l’autorisation Google Drive. Réessayez.")
+                }
+            }
+            DriveAuthorizationOutcome.Cancelled -> terminerOperationDrive("Autorisation Google Drive annulée. Aucune donnée n’a été modifiée.")
+            is DriveAuthorizationOutcome.Failed -> terminerOperationDrive(outcome.message)
+        }
+    }
+
+    private fun executerActionDrive(action: PendingDriveAction) {
+        viewModelScope.launch {
+            try {
+                val email = googleAccountEmail.value
+                    ?: throw IllegalStateException("Aucun compte Google n’est sélectionné.")
+                val user = GoogleUser(email, displayName = null)
+                when (action) {
+                    PendingDriveAction.BACKUP -> {
+                        val exported = localBackup.export(_songs.value)
+                        if (exported.notExportedRatings > 0) {
+                            terminerOperationDrive(
+                                "Certaines notes ne sont pas exportées (${exported.notExportedRatings}). Aucune sauvegarde n’a été envoyée à Google Drive. Vérifiez les morceaux introuvables ou ambigus avant de réessayer."
+                            )
+                            return@launch
+                        }
+                        val bytes = exported.json.toByteArray(Charsets.UTF_8)
+                        if (bytes.size > MAX_DRIVE_BACKUP_BYTES) {
+                            terminerOperationDrive("La sauvegarde dépasse la limite de 10 Mio. Aucune donnée n’a été envoyée.")
+                            return@launch
+                        }
+                        val file = DriveAppDataBackupRepository(driveAuthorizationManager)
+                            .createBackup(user, bytes)
+                        terminerOperationDrive(
+                            "Sauvegarde Drive terminée : ${exported.exportedRatings} note(s) exportée(s), réglages inclus (${file.name})."
+                        )
+                    }
+                    PendingDriveAction.RESTORE -> restaurerSauvegardeDrive(user)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                terminerOperationDrive(
+                    error.message?.takeIf { it.isNotBlank() }
+                        ?: "L’opération Google Drive a échoué. Aucune lecture n’a été interrompue."
+                )
+            }
+        }
+    }
+
+    private suspend fun restaurerSauvegardeDrive(user: GoogleUser) {
+        val restored = DriveAppDataBackupRepository(driveAuthorizationManager).restoreLatestBackup(user)
+        val decoder = Charsets.UTF_8.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+        val json = decoder.decode(ByteBuffer.wrap(restored.bytes)).toString()
+
+        // Validate the complete document before any database or preference mutation.
+        withContext(Dispatchers.Default) { localBackup.validate(json) }
+        val chansonsPourRestauration = scanner.scanSongs()
+        if (chansonsPourRestauration.isEmpty()) {
+            terminerOperationDrive(
+                "Restauration annulée : la bibliothèque est vide ou inaccessible. Autorisez l’accès aux fichiers audio, actualisez la bibliothèque puis réessayez. Aucune donnée locale n’a été modifiée."
+            )
+            return
+        }
+        val result = withContext(Dispatchers.IO) {
+            localBackup.restore(
+                json = json,
+                songs = chansonsPourRestauration,
+                preferencesWereExplicitlyApproved = true
+            )
+        }
+        // Refresh only after restore has completed; the player and its current item are untouched.
+        rechargerBibliotheque()
+        terminerOperationDrive(
+            "Restauration terminée : ${result.ratingsImported} note(s) importée(s), " +
+                "${result.localRatingConflicts} déjà présente(s), ${result.unmatchedRatings} introuvable(s), " +
+                "${result.ambiguousRatings} ambiguë(s). " +
+                if (result.preferencesReplaced) "Les réglages de sauvegarde ont été restaurés." else "Les réglages n’ont pas été remplacés."
+        )
+    }
+
+    private fun terminerOperationDrive(message: String) {
+        pendingDriveAction = null
+        _sauvegardeEnCours.value = false
+        publierMessageSauvegarde(message)
+    }
+
+    private fun publierMessageSauvegarde(message: String) {
+        _messageSauvegarde.value = message
+        _uiMessages.tryEmit(message)
+    }
 
     /* =========================================================================
      * POSITION, FONDU ET FIN DE PISTE
@@ -1090,159 +1700,173 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         pollingJob = null
     }
 
+    private fun invaliderReservationFile() {
+        revisionFile++
+        nextSongJob?.cancel()
+        annulerCrossfade()
+        crossfadeAttemptMediaId = null
+    }
+
     private fun verifierCrossfade(position: Long, duree: Long) {
         if (!crossfadeActif.value) {
-            if (crossfadeTarget != null || crossfadePreparationJob?.isActive == true) {
-                annulerCrossfade()
-                crossfadeAttemptTrackId = null
-            }
+            if (crossfadeTicket != null) annulerCrossfade()
             return
         }
-        if (duree <= 0L || crossfadeTarget != null || crossfadePreparationJob?.isActive == true) return
-
+        val source = controller ?: return
         val courante = _currentSong.value ?: return
-        if (crossfadeAttemptTrackId == courante.id) return
-        if (_modeRepetition.value == ModeRepetition.REPETER_MORCEAU) {
-            if (duree - position <= crossfadeDureeSec.value * 1_000L) {
-                crossfadeAttemptTrackId = courante.id
-                _uiMessages.tryEmit("Crossfade ignoré : le mode « Répéter le morceau » relance explicitement le même titre.")
-            }
-            return
-        }
-
+        val mediaId = source.currentMediaItem?.mediaId ?: return
+        if (duree <= 0 || !source.isPlaying || transitionGuard.currentMediaId != mediaId ||
+            crossfadeTicket != null || crossfadeAttemptMediaId == mediaId || nextSongJob?.isActive == true) return
         val dureeConfiguree = crossfadeDureeSec.value.coerceIn(1, 12) * 1_000L
         if (duree - position > dureeConfiguree) return
-        crossfadeAttemptTrackId = courante.id
+        crossfadeAttemptMediaId = mediaId
+        if (_modeRepetition.value == ModeRepetition.REPETER_MORCEAU) return
+        val ticket = transitionGuard.reserve(mediaId, revisionFile) ?: return
+        crossfadeTicket = ticket
+        val mode = _modeLecture.value
+        val repetition = _modeRepetition.value
+        val file = _queue.value.toList()
+        val index = _queueIndex.value
+        val pool = file.ifEmpty { _songs.value }.distinctBy { it.id }
+        val k = preferences.ponderationNotes.value.toDouble()
+        val anti = preferences.antiRepetition.value
+        val decouverte = preferences.decouvertePrioritaire.value
         crossfadePreparationJob = viewModelScope.launch(Dispatchers.Main) {
             try {
-                val suivante = withContext(Dispatchers.IO) {
-                    choisirSuivantePourCrossfade(courante)
+                val suivante = if (mode != ModeLecture.SELON_MES_NOTES || repetition == ModeRepetition.REPETER_FILE) {
+                    QueuePlayback.nextIndex(file.size, index, repetition == ModeRepetition.REPETER_FILE)?.let { file[it] }
+                } else withContext(Dispatchers.IO) {
+                    orchestrateur.choisirSuivante(mode, pool, courante, file, k, anti, decouverte)
                 }
-                if (_currentSong.value?.id != courante.id) return@launch
-                if (suivante == null) {
-                    _uiMessages.tryEmit("Crossfade non appliqué : aucune piste suivante n'est disponible dans cette file.")
+                if (!reservationValide(ticket, source)) return@launch
+                if (suivante == null || (suivante.id == courante.id && repetition != ModeRepetition.REPETER_FILE)) {
+                    annulerCrossfade()
                     return@launch
                 }
-                if (suivante.id == courante.id && _modeRepetition.value != ModeRepetition.REPETER_FILE) {
-                    _uiMessages.tryEmit("Crossfade non appliqué : aucun autre morceau distinct n'est disponible.")
+                if (suivante.contentUri == null) {
+                    _uiMessages.tryEmit("Crossfade non appliqué : le fichier suivant n'est pas accessible.")
+                    annulerCrossfade()
                     return@launch
                 }
-                val uri = suivante.contentUri
-                if (uri == null) {
-                    _uiMessages.tryEmit("Crossfade non appliqué : le fichier suivant ne fournit pas d'URI lisible.")
-                    return@launch
-                }
-                if (controller?.isPlaying != true) return@launch
-
+                val entrant = playbackService?.sparePlayer ?: run { annulerCrossfade(); return@launch }
                 crossfadeTarget = suivante
-                val entrant = crossfadePlayer
+                val erreur = object : Player.Listener {
+                    override fun onPlaybackStateChanged(playbackState: Int) {
+                        if (playbackState == Player.STATE_ENDED && reservationValide(ticket, source)) {
+                            _uiMessages.tryEmit("Crossfade interrompu : le morceau suivant est trop court pour ce fondu.")
+                            annulerCrossfade()
+                        }
+                    }
+
+                    override fun onPlayerError(error: PlaybackException) {
+                        if (reservationValide(ticket, source)) {
+                            _uiMessages.tryEmit("Crossfade impossible : le fichier suivant ne peut pas être décodé. Lecture normale conservée.")
+                            annulerCrossfade()
+                        }
+                    }
+                }
+                listenerEntrant = erreur
+                entrant.addListener(erreur)
                 entrant.volume = 0f
-                entrant.setMediaItem(
-                    MediaItem.Builder()
-                        .setMediaId(suivante.id.toString())
-                        .setUri(uri)
-                        .setMediaMetadata(
-                            MediaMetadata.Builder()
-                                .setTitle(suivante.title)
-                                .setArtist(suivante.artist)
-                                .setAlbumTitle(suivante.album)
-                                .setArtworkUri(suivante.albumArtUri)
-                                .build()
-                        )
-                        .build()
-                )
+                entrant.setMediaItem(mediaItemPour(suivante))
                 entrant.prepare()
-                entrant.play()
-
+                // Preload without playing: the beginning of the incoming track must not be consumed silently.
                 val pret = withTimeoutOrNull(8_000L) {
-                    while (entrant.playbackState != Player.STATE_READY) delay(50)
-                    true
+                    while (entrant.playbackState != Player.STATE_READY && reservationValide(ticket, source)) delay(50)
+                    entrant.playbackState == Player.STATE_READY
                 } ?: false
+                if (!reservationValide(ticket, source)) return@launch
                 if (!pret) {
-                    _uiMessages.tryEmit("Crossfade non appliqué : le fichier suivant n'a pas pu être préchargé en 8 secondes.")
+                    _uiMessages.tryEmit("Crossfade non appliqué : le titre suivant n'a pas pu être préchargé à temps.")
                     annulerCrossfade()
                     return@launch
                 }
-                if (controller?.isPlaying != true) {
-                    annulerCrossfade()
-                    return@launch
-                }
-
-                val restant = (controller?.duration ?: duree) - (controller?.currentPosition ?: position)
+                // A pause during preparation retains the reservation and the prepared incoming track.
+                while (!source.isPlaying && source.playbackState != Player.STATE_ENDED && reservationValide(ticket, source)) delay(50)
+                if (!reservationValide(ticket, source) || source.playbackState == Player.STATE_ENDED) return@launch
+                val restant = source.duration - source.currentPosition
                 val dureeEntrante = entrant.duration.takeIf { it > 0L } ?: dureeConfiguree
                 val dureeFondu = minOf(dureeConfiguree, restant.coerceAtLeast(0L), dureeEntrante)
                 if (dureeFondu < 250L) {
-                    _uiMessages.tryEmit("Crossfade non appliqué : il restait trop peu de temps pour assurer un chevauchement audible.")
+                    _uiMessages.tryEmit("Crossfade non appliqué : il reste trop peu de temps pour ce fondu.")
                     annulerCrossfade()
                     return@launch
                 }
-
                 crossfadeReadyToCommit = true
-                val pas = (dureeFondu / 20L).coerceAtLeast(10L)
+                entrant.play()
                 crossfadeFadeJob = viewModelScope.launch(Dispatchers.Main) {
-                    var etape = 0
-                    while (etape <= 20 && crossfadeTarget?.id == suivante.id) {
-                        if (controller?.isPlaying == true && entrant.isPlaying) {
-                            val niveau = etape / 20f
-                            controller?.volume = 1f - niveau
-                            entrant.volume = niveau
-                            etape++
-                        }
-                        delay(pas)
-                    }
-                    if (crossfadeTarget?.id == suivante.id) {
-                        controller?.volume = 0f
-                        entrant.volume = 1f
+                    val progression = FadeProgress(dureeFondu)
+                    var precedent = source.currentPosition
+                    while (reservationValide(ticket, source)) {
+                        // Playback position does not advance while paused or buffering.
+                        val maintenant = source.currentPosition
+                        val niveau = progression.advance(maintenant - precedent, source.isPlaying && entrant.isPlaying)
+                        precedent = maintenant
+                        source.volume = 1f - niveau
+                        entrant.volume = niveau
+                        if (niveau >= 1f) { basculerVersMorceauFondu(ticket); return@launch }
+                        delay(25)
                     }
                 }
             } catch (annulation: CancellationException) {
                 throw annulation
             } catch (_: Exception) {
-                _uiMessages.tryEmit("Crossfade non appliqué : le codec ou le stockage a refusé le second lecteur. La lecture normale continue.")
-                annulerCrossfade()
+                if (reservationValide(ticket, source)) {
+                    _uiMessages.tryEmit("Crossfade non appliqué : le second lecteur est indisponible. Lecture normale conservée.")
+                    annulerCrossfade()
+                }
             }
         }
     }
 
-    private suspend fun choisirSuivantePourCrossfade(courante: Song): Song? {
-        val file = _queue.value
-        val index = _queueIndex.value
-        if (_modeLecture.value == ModeLecture.DANS_LORDRE) {
-            if (index >= 0 && index + 1 < file.size) return file[index + 1]
-            if (_modeRepetition.value == ModeRepetition.REPETER_FILE && file.isNotEmpty()) return file.first()
-            return null
-        }
+    private fun reservationValide(ticket: CrossfadeGuard.Ticket, source: ExoPlayer): Boolean =
+        crossfadeTicket == ticket && transitionGuard.isValid(ticket, revisionFile) &&
+            controller === source && source.currentMediaItem?.mediaId == ticket.sourceMediaId
 
-        val candidates = when {
-            _modeRepetition.value == ModeRepetition.REPETER_FILE && file.isNotEmpty() -> file
-            _modeLecture.value == ModeLecture.SELON_MES_NOTES && _songs.value.isNotEmpty() -> _songs.value
-            file.size > 1 -> file
-            _songs.value.isNotEmpty() -> _songs.value
-            else -> listOf(courante)
-        }
-        return orchestrateur.choisirSuivante(
-            mode = _modeLecture.value,
-            bibliotheque = candidates,
-            chansonCourante = courante,
-            fileEnCours = file,
-            k = 1.0,
-            antiRepetition = true,
-            decouvertePrioritaire = true
-        )
-    }
+    private fun basculerVersMorceauFondu(ticket: CrossfadeGuard.Ticket): Boolean {
+        val service = playbackService ?: return false
+        val source = service.currentPlayer
+        val entrant = service.sparePlayer
+        val suivante = crossfadeTarget ?: return false
+        val incomingId = entrant.currentMediaItem?.mediaId ?: return false
+        if (!reservationValide(ticket, source) || !crossfadeReadyToCommit ||
+            entrant.playbackState != Player.STATE_READY) return false
+        if (!transitionGuard.commit(ticket, revisionFile, incomingId)) return false
 
-    private fun basculerVersMorceauFondu() {
-        val suivante = crossfadeTarget ?: return
-        val positionEntrante = crossfadePlayer.currentPosition.coerceAtLeast(0L)
-        val indexFile = _queue.value.indexOfFirst { it.id == suivante.id }
-        if (indexFile >= 0) {
-            _queueIndex.value = indexFile
-        } else {
-            _queue.value = _queue.value + suivante
-            _queueIndex.value = _queue.value.lastIndex
+        val ancienne = _currentSong.value
+        ancienne?.let(::finaliserChanson)
+        val etat = QueuePlayback.placeNext(QueuePlaybackState(_queue.value, _queueIndex.value), suivante, ancienne?.id)
+        _queue.value = etat.songs
+        _queueIndex.value = etat.currentIndex
+        crossfadePreparationJob?.cancel()
+        crossfadePreparationJob = null
+        crossfadeFadeJob?.cancel()
+        crossfadeFadeJob = null
+        listenerEntrant?.let(entrant::removeListener)
+        listenerEntrant = null
+        crossfadeTicket = null
+        crossfadeTarget = null
+        crossfadeReadyToCommit = false
+        crossfadeAttemptMediaId = null
+        // Detach before stopping the old deck: its late end events cannot advance the new occurrence.
+        listenerLecteur?.let(source::removeListener)
+        lecteurObserve = null
+        listenerLecteur = null
+        if (!service.swapPlayers()) {
+            // Defensive fallback, with no claim that an audible transfer was seamless.
+            transitionGuard.startOccurrence(ticket.sourceMediaId)
+            observerLecteur(source)
+            lecteurMorceau(suivante)
+            return true
         }
-        annulerCrossfade()
-        lecteurMorceau(suivante, startPositionMs = positionEntrante)
+        _currentSong.value = suivante
+        ecoute50Comptabilisee = false
+        chansonFinaliseeId = null
+        chargerParoles(suivante)
+        observerLecteur(service.currentPlayer)
+        synchroniserEtatDepuisControleur()
+        if (service.currentPlayer.isPlaying) demarrerPollingPosition()
+        return true
     }
 
     private fun annulerCrossfade() {
@@ -1250,25 +1874,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         crossfadePreparationJob = null
         crossfadeFadeJob?.cancel()
         crossfadeFadeJob = null
-        crossfadeTarget = null
+        transitionGuard.cancel()
+        crossfadeTicket = null
         crossfadeReadyToCommit = false
-        if (crossfadePlayerDelegate.isInitialized()) {
-            crossfadePlayer.pause()
-            crossfadePlayer.volume = 0f
-            crossfadePlayer.stop()
-            crossfadePlayer.clearMediaItems()
+        crossfadeTarget = null
+        playbackService?.sparePlayer?.let { entrant ->
+            listenerEntrant?.let(entrant::removeListener)
+            entrant.pause()
+            entrant.volume = 0f
+            entrant.stop()
+            entrant.clearMediaItems()
         }
+        listenerEntrant = null
         controller?.volume = 1f
     }
 
     override fun onCleared() {
+        if (wifiCallbackInscrit) runCatching { connectivity?.unregisterNetworkCallback(wifiCallback) }
         arreterPollingPosition()
         arreterPollingVideo()
         crossfadePreparationJob?.cancel()
-        crossfadeFadeJob?.cancel()
+        annulerCrossfade()
         lyricsJob?.cancel()
-        if (crossfadePlayerDelegate.isInitialized()) crossfadePlayer.release()
-        controller?.release()
+        nextSongJob?.cancel()
+        lecteurObserve?.let { lecteur -> listenerLecteur?.let(lecteur::removeListener) }
+        if (serviceLie) getApplication<Application>().unbindService(connexionService)
+        playbackService = null
         controllerFuture?.let { MediaController.releaseFuture(it) }
         exoVideoPlayer.release()
     }

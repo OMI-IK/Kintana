@@ -12,6 +12,10 @@ media3 = "1.5.1"
 coil = "2.7.0"
 materialIconsExtended = "1.7.8"
 jaudiotagger = "2.2.3"
+credentials = "1.7.0-alpha03"
+googleid = "1.2.0"
+playServicesAuth = "21.4.0"
+coroutines = "1.10.2"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -35,8 +39,12 @@ media3-ui = { group = "androidx.media3", name = "media3-ui", version.ref = "medi
 media3-extractor = { group = "androidx.media3", name = "media3-extractor", version.ref = "media3" }
 coil-compose = { group = "io.coil-kt", name = "coil-compose", version.ref = "coil" }
 jaudiotagger = { group = "com.github.AdrienPoupa", name = "jaudiotagger", version.ref = "jaudiotagger" }
+androidx-credentials = { group = "androidx.credentials", name = "credentials", version.ref = "credentials" }
+androidx-credentials-play-services-auth = { group = "androidx.credentials", name = "credentials-play-services-auth", version.ref = "credentials" }
+googleid = { group = "com.google.android.libraries.identity.googleid", name = "googleid", version.ref = "googleid" }
+play-services-auth = { group = "com.google.android.gms", name = "play-services-auth", version.ref = "playServicesAuth" }
+kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
-

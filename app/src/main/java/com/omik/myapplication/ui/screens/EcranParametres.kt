@@ -20,6 +20,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -29,12 +30,21 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -52,6 +62,9 @@ fun EcranParametres(
     themeMode: ThemeMode,
     crossfadeActif: Boolean,
     crossfadeDureeSec: Int,
+    identificationAuto: Boolean,
+    geminiAudioActif: Boolean,
+    geminiKeyConfigured: Boolean,
     totalSongs: Int,
     totalAlbums: Int,
     totalArtistes: Int,
@@ -63,10 +76,136 @@ fun EcranParametres(
     onThemeChange: (ThemeMode) -> Unit,
     onCrossfadeToggle: (Boolean) -> Unit,
     onCrossfadeDureeChange: (Int) -> Unit,
+    onIdentificationAutoChange: (Boolean) -> Unit,
+    onGeminiAudioChange: (Boolean) -> Unit,
+    onSaveGeminiKey: (String) -> Unit,
+    onDeleteGeminiKey: () -> Unit,
     onRefresh: () -> Unit,
     onBackClick: () -> Unit,
+    compteGoogle: String?,
+    sauvegardeEnCours: Boolean,
+    messageSauvegarde: String?,
+    onConnexionGoogle: () -> Unit,
+    onDeconnexionGoogle: () -> Unit,
+    onSauvegarderDrive: () -> Unit,
+    onRestaurerDrive: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var confirmerRestauration by remember { mutableStateOf(false) }
+    var confirmerIdentification by remember { mutableStateOf(false) }
+    var confirmerGemini by remember { mutableStateOf(false) }
+    var confirmerSuppressionCleGemini by remember { mutableStateOf(false) }
+    var dialogCleGemini by remember { mutableStateOf(false) }
+    var cleGeminiSaisie by remember { mutableStateOf("") }
+    if (confirmerIdentification) {
+        AlertDialog(
+            onDismissRequest = { confirmerIdentification = false },
+            title = { Text("Activer l’identification musicale ?") },
+            text = {
+                Text("KINTANA analyse localement les morceaux dont les informations sont incomplètes et envoie leur empreinte numérique et leur durée à AcoustID uniquement en Wi-Fi. Aucun fichier audio n’est envoyé. Vous choisissez si les suggestions sont appliquées. Le service gratuit est réservé à un usage non commercial et ce consentement reste propre à cet appareil.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmerIdentification = false
+                    onIdentificationAutoChange(true)
+                }) { Text("J’accepte") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmerIdentification = false }) { Text("Annuler") }
+            }
+        )
+    }
+    if (confirmerRestauration) {
+        AlertDialog(
+            onDismissRequest = { confirmerRestauration = false },
+            title = { Text("Restaurer la sauvegarde ?") },
+            text = {
+                Text("Les réglages de la sauvegarde remplaceront ceux de cet appareil. Les notes déjà présentes seront conservées ; les morceaux introuvables ne seront pas modifiés.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmerRestauration = false
+                    onRestaurerDrive()
+                }) { Text("Restaurer") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmerRestauration = false }) { Text("Annuler") }
+            }
+        )
+    }
+    if (confirmerGemini) {
+        AlertDialog(
+            onDismissRequest = { confirmerGemini = false },
+            title = { Text("Autoriser l’analyse audio Gemini ?") },
+            text = {
+                Text("Si AcoustID ne trouve rien, KINTANA enverra le fichier audio à Gemini uniquement sur un Wi-Fi validé. L’offre gratuite de Google peut utiliser les requêtes, les fichiers audio et les réponses pour améliorer ses produits; des personnes peuvent les examiner. N’activez pas cette option pour des enregistrements privés ou confidentiels. Gemini peut se tromper : les résultats seront vérifiés dans MusicBrainz et proposés à confirmer; rien ne modifie le fichier audio. Ce réglage reste propre à cet appareil.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmerGemini = false
+                    onGeminiAudioChange(true)
+                }) { Text("J’accepte et j’active") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmerGemini = false }) { Text("Annuler") }
+            }
+        )
+    }
+    if (dialogCleGemini) {
+        AlertDialog(
+            onDismissRequest = {
+                dialogCleGemini = false
+                cleGeminiSaisie = ""
+            },
+            title = { Text("Clé personnelle Gemini") },
+            text = {
+                Column {
+                    Text("La clé est chiffrée par le Keystore Android, conservée sur cet appareil et exclue des sauvegardes. Elle n’est jamais ajoutée au code de l’application.")
+                    Spacer(Modifier.height(10.dp))
+                    TextField(
+                        value = cleGeminiSaisie,
+                        onValueChange = { cleGeminiSaisie = it },
+                        singleLine = true,
+                        label = { Text("Clé API Google AI Studio") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = cleGeminiSaisie.isNotBlank(),
+                    onClick = {
+                        onSaveGeminiKey(cleGeminiSaisie)
+                        cleGeminiSaisie = ""
+                        dialogCleGemini = false
+                    }
+                ) { Text("Enregistrer chiffrée") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    cleGeminiSaisie = ""
+                    dialogCleGemini = false
+                }) { Text("Annuler") }
+            }
+        )
+    }
+    if (confirmerSuppressionCleGemini) {
+        AlertDialog(
+            onDismissRequest = { confirmerSuppressionCleGemini = false },
+            title = { Text("Supprimer la clé Gemini ?") },
+            text = { Text("La clé sera supprimée de cet appareil et l’analyse Gemini sera désactivée. Vous pourrez la saisir à nouveau plus tard.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmerSuppressionCleGemini = false
+                    onDeleteGeminiKey()
+                }) { Text("Supprimer") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmerSuppressionCleGemini = false }) { Text("Annuler") }
+            }
+        )
+    }
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -182,6 +321,101 @@ fun EcranParametres(
 
         Spacer(modifier = Modifier.height(12.dp))
 
+        Section("Identification musicale") {
+            LigneReglageAvecSwitch(
+                titre = "Reconnaître les morceaux incomplets",
+                sousTitre = "Empreinte locale et recherche AcoustID sur Wi-Fi uniquement.",
+                actif = identificationAuto,
+                onChange = { actif ->
+                    if (actif) confirmerIdentification = true else onIdentificationAutoChange(false)
+                }
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "AcoustID reçoit seulement une empreinte, jamais le fichier audio. Les suggestions sont à vérifier.",
+                color = KintanaGrisTexte,
+                fontSize = 11.sp
+            )
+            Spacer(modifier = Modifier.height(14.dp))
+            Text("Gemini facultatif", color = KintanaBlanc, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = if (geminiKeyConfigured) "Une clé personnelle est chiffrée sur cet appareil. Elle n’est pas sauvegardée dans Drive." else "Ajoutez votre clé personnelle pour activer l’analyse audio Gemini.",
+                color = KintanaGrisTexte,
+                fontSize = 11.sp
+            )
+            TextButton(onClick = { dialogCleGemini = true }, modifier = Modifier.fillMaxWidth()) {
+                Text(if (geminiKeyConfigured) "Remplacer la clé Gemini" else "Ajouter une clé Gemini", color = KintanaOr)
+            }
+            if (geminiKeyConfigured) {
+                TextButton(onClick = { confirmerSuppressionCleGemini = true }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Supprimer la clé de cet appareil", color = KintanaGrisTexte)
+                }
+            }
+            LigneReglageAvecSwitch(
+                titre = "Envoyer l’audio à Gemini",
+                sousTitre = "Secours après AcoustID, Wi-Fi uniquement; compte Google AI Studio personnel.",
+                actif = geminiAudioActif,
+                onChange = { actif ->
+                    if (!actif) onGeminiAudioChange(false)
+                    else if (!geminiKeyConfigured) dialogCleGemini = true
+                    else confirmerGemini = true
+                }
+            )
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        Section("Compte et sauvegarde") {
+            Text(
+                text = compteGoogle?.let { "Compte choisi : $it" } ?: "Aucun compte Google choisi",
+                color = KintanaBlanc,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "La lecture et vos données restent disponibles hors ligne. Sauvegardez manuellement vos notes et réglages dans l'espace privé de l'application sur Google Drive. Les morceaux, playlists et paroles ne sont pas inclus.",
+                color = KintanaGrisTexte,
+                fontSize = 12.sp
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            if (compteGoogle == null) {
+                Button(
+                    onClick = onConnexionGoogle,
+                    enabled = !sauvegardeEnCours,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = KintanaOr, contentColor = KintanaNoirFond)
+                ) { Text("Se connecter avec Google") }
+            } else {
+                Button(
+                    onClick = onSauvegarderDrive,
+                    enabled = !sauvegardeEnCours,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = KintanaOr, contentColor = KintanaNoirFond)
+                ) { Text("Sauvegarder maintenant") }
+                TextButton(
+                    onClick = { confirmerRestauration = true },
+                    enabled = !sauvegardeEnCours,
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Restaurer la dernière sauvegarde", color = KintanaOr) }
+                TextButton(
+                    onClick = onDeconnexionGoogle,
+                    enabled = !sauvegardeEnCours,
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Déconnecter ce compte", color = KintanaGrisTexte) }
+            }
+            if (sauvegardeEnCours) {
+                Text("Opération en cours…", color = KintanaGrisTexte, fontSize = 12.sp)
+            }
+            if (!messageSauvegarde.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(messageSauvegarde, color = KintanaBlanc, fontSize = 12.sp)
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
         Section("Lecture intelligente") {
             Text(
                 text = "Les notes guident automatiquement la sélection. Les morceaux non notés restent inclus, et KINTANA évite les retours rapprochés en tenant compte de l'historique d'écoute. La règle est fixe et ne nécessite aucun réglage manuel.",
@@ -229,13 +463,13 @@ fun EcranParametres(
                 fontWeight = FontWeight.SemiBold
             )
             Text(
-                text = "Version 1.0 · Interface Compose · Lecture Media3",
+                text = "Version 1.3 · Interface Compose · Lecture Media3",
                 color = KintanaGrisTexte,
                 fontSize = 12.sp
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "Les notes, playlists, métadonnées modifiées et paroles sont conservées uniquement sur cet appareil.",
+                text = "Playlists, métadonnées modifiées et paroles sont conservées uniquement sur cet appareil.",
                 color = KintanaGrisTexte,
                 fontSize = 11.sp
             )

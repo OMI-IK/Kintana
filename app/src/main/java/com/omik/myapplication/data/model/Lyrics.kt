@@ -16,5 +16,5 @@ sealed interface LyricsUiState {
         val source: Source = Source.MANUELLE
     ) : LyricsUiState
 
-    enum class Source { FICHIER, MANUELLE }
+    enum class Source { FICHIER, MANUELLE, EN_LIGNE }
 }

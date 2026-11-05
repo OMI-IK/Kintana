@@ -1,6 +1,8 @@
 package com.omik.myapplication
 
 import android.Manifest
+import android.app.Activity
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -14,19 +16,31 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.Image
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -36,7 +50,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.omik.myapplication.data.model.Song
 import com.omik.myapplication.ui.MainViewModel
@@ -53,6 +75,7 @@ import com.omik.myapplication.ui.screens.EcranParametres
 import com.omik.myapplication.ui.screens.EcranVideo
 import com.omik.myapplication.ui.theme.KintanaNoirFond
 import com.omik.myapplication.ui.theme.KintanaTheme
+import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
 
@@ -71,12 +94,27 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        demanderPermissions()
+        val driveResolutionLauncher = viewModel.driveAuthorizationManager
+            .registerResolutionLauncher(this) { outcome ->
+                viewModel.onDriveAuthorizationResult(outcome)
+            }
+        viewModel.setDriveResolutionRequester { request -> driveResolutionLauncher.launch(request) }
 
         setContent {
             val themeMode by viewModel.themeMode.collectAsState()
             KintanaTheme(themeMode = themeMode) {
-                KintanaApp(viewModel = viewModel)
+                var afficherEcranDemarrage by remember { mutableStateOf(true) }
+                LaunchedEffect(Unit) {
+                    delay(1_400L)
+                    afficherEcranDemarrage = false
+                    delay(150L)
+                    demanderPermissions()
+                }
+                if (afficherEcranDemarrage) {
+                    KintanaSplashScreen()
+                } else {
+                    KintanaApp(viewModel = viewModel)
+                }
             }
         }
     }
@@ -104,7 +142,39 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
+private fun KintanaSplashScreen() {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFFF7F3EA))
+            .padding(horizontal = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Image(
+            painter = painterResource(R.drawable.kintana_wordmark),
+            contentDescription = null,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+                .widthIn(max = 340.dp)
+                .fillMaxWidth()
+                .aspectRatio(1509f / 494f)
+        )
+        Spacer(modifier = Modifier.height(20.dp))
+        Text(
+            text = stringResource(R.string.slogan),
+            modifier = Modifier.fillMaxWidth(),
+            color = Color(0xFF111B27),
+            fontSize = 17.sp,
+            fontWeight = FontWeight.Medium,
+            textAlign = TextAlign.Center
+        )
+    }
+}
+
+@Composable
 fun KintanaApp(viewModel: MainViewModel) {
+    val activity = LocalContext.current as? Activity
     val songs by viewModel.songs.collectAsState()
     val videos by viewModel.videos.collectAsState()
     val playlists by viewModel.playlists.collectAsState()
@@ -137,6 +207,13 @@ fun KintanaApp(viewModel: MainViewModel) {
     val themeMode by viewModel.themeMode.collectAsState()
     val crossfadeActif by viewModel.crossfadeActif.collectAsState()
     val crossfadeDureeSec by viewModel.crossfadeDureeSec.collectAsState()
+    val identificationAuto by viewModel.identificationAuto.collectAsState()
+    val geminiAudioActif by viewModel.geminiAudioActif.collectAsState()
+    val geminiKeyConfigured by viewModel.geminiKeyConfigured.collectAsState()
+    val propositionIdentification by viewModel.propositionIdentification.collectAsState()
+    val compteGoogle by viewModel.googleAccountEmail.collectAsState()
+    val sauvegardeEnCours by viewModel.sauvegardeEnCours.collectAsState()
+    val messageSauvegarde by viewModel.messageSauvegarde.collectAsState()
 
     var songMetadonnees by remember { mutableStateOf<Song?>(null) }
     var pochetteSelectionnee by remember(songMetadonnees?.id) { mutableStateOf<Uri?>(null) }
@@ -262,6 +339,9 @@ fun KintanaApp(viewModel: MainViewModel) {
                         themeMode = themeMode,
                         crossfadeActif = crossfadeActif,
                         crossfadeDureeSec = crossfadeDureeSec,
+                        identificationAuto = identificationAuto,
+                        geminiAudioActif = geminiAudioActif,
+                        geminiKeyConfigured = geminiKeyConfigured,
                         totalSongs = songs.size,
                         totalAlbums = songs.map { it.album }.distinct().size,
                         totalArtistes = songs.map { it.artist }.distinct().size,
@@ -273,8 +353,19 @@ fun KintanaApp(viewModel: MainViewModel) {
                         onThemeChange = { viewModel.setThemeMode(it) },
                         onCrossfadeToggle = { viewModel.setCrossfadeActif(it) },
                         onCrossfadeDureeChange = { viewModel.setCrossfadeDureeSec(it) },
+                        onIdentificationAutoChange = { viewModel.setIdentificationAuto(it) },
+                        onGeminiAudioChange = { viewModel.setGeminiAudioActif(it) },
+                        onSaveGeminiKey = { viewModel.enregistrerCleGemini(it) },
+                        onDeleteGeminiKey = { viewModel.supprimerCleGemini() },
                         onRefresh = { viewModel.rechargerBibliotheque() },
-                        onBackClick = { viewModel.fermerParametres() }
+                        onBackClick = { viewModel.fermerParametres() },
+                        compteGoogle = compteGoogle,
+                        sauvegardeEnCours = sauvegardeEnCours,
+                        messageSauvegarde = messageSauvegarde,
+                        onConnexionGoogle = { activity?.let(viewModel::connecterGoogle) },
+                        onDeconnexionGoogle = { viewModel.deconnecterGoogle() },
+                        onSauvegarderDrive = { viewModel.sauvegarderSurDrive() },
+                        onRestaurerDrive = { viewModel.restaurerDepuisDrive() }
                     )
                 }
             }
@@ -309,9 +400,55 @@ fun KintanaApp(viewModel: MainViewModel) {
                 onAjouterFile = { viewModel.ajouterFileAttente(it) },
                 onAjouterPlaylist = { songPourPlaylist = it },
                 onModifierMetadonnees = { songMetadonnees = it },
-                onModifierParoles = { ouvrirEditionParoles(it) }
+                onModifierParoles = { ouvrirEditionParoles(it) },
+                onChercherParolesEnLigne = { viewModel.chercherParolesEnLigne(it) },
+                onEnregistrerParolesEnLigne = { viewModel.enregistrerParolesEnLigne(it.id) }
             )
         }
+    }
+
+    val proposition = propositionIdentification
+    if (proposition != null && currentTab != 3 && songMetadonnees == null &&
+        songPourPlaylist == null && songPourParoles == null && !fileOuverte
+    ) {
+        AlertDialog(
+            onDismissRequest = { viewModel.ignorerPropositionIdentification() },
+            title = { Text("Morceau identifié ?") },
+            text = {
+                Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                    Text("Pour « ${proposition.titreActuel} », choisissez une proposition à vérifier. Une chanson peut figurer sur plusieurs disques. Seuls les champs incomplets dans KINTANA seront remplis ; le fichier audio restera intact.")
+                    Text("Source : ${proposition.sourceLabel}. ${proposition.explication}")
+                    proposition.suggestions.forEachIndexed { index, suggestion ->
+                        val type = when (suggestion.releaseGroupType) {
+                            "Album" -> "Album"
+                            "Single" -> "Single"
+                            "Inconnu" -> "Type inconnu"
+                            else -> suggestion.releaseGroupType
+                        }
+                        val evidence = if (proposition.sourceLabel == "AcoustID") {
+                            "Correspondance par empreinte : ${(suggestion.score * 100).toInt().coerceIn(0, 100)} %"
+                        } else "Fiche catalogue MusicBrainz — proposition IA à confirmer"
+                        TextButton(
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = { viewModel.appliquerPropositionIdentification(index) }
+                        ) {
+                            Text("${suggestion.title} — ${suggestion.artist}\n$type : ${suggestion.releaseGroup}\n$evidence")
+                        }
+                        suggestion.sourceUrl?.let { url ->
+                            TextButton(
+                                modifier = Modifier.fillMaxWidth(),
+                                onClick = {
+                                    runCatching { activity?.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                                }
+                            ) { Text("Ouvrir la fiche MusicBrainz", color = KintanaNoirFond) }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { viewModel.ignorerPropositionIdentification() }) { Text("Ignorer") }
+            }
+        )
     }
 
     songMetadonnees?.let { song ->
@@ -370,7 +507,10 @@ fun KintanaApp(viewModel: MainViewModel) {
                 viewModel.jouerDepuisFile(index)
                 fileOuverte = false
             },
-            onVider = { viewModel.viderFile() }
+            onVider = { viewModel.viderFile() },
+            onMove = { from, to -> viewModel.deplacerDansLaFile(from, to) },
+            onRemove = { song -> viewModel.retirerDeLaFile(song.id) },
+            onRestore = { song, index -> viewModel.restaurerDansLaFile(song, index) }
         )
     }
 }

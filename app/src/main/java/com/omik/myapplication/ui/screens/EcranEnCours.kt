@@ -112,6 +112,8 @@ fun EcranEnCours(
     onAjouterPlaylist: (Song) -> Unit,
     onModifierMetadonnees: (Song) -> Unit,
     onModifierParoles: (Song) -> Unit,
+    onChercherParolesEnLigne: (Song) -> Unit,
+    onEnregistrerParolesEnLigne: (Song) -> Unit,
     modifier: Modifier = Modifier
 ) {
     if (song == null) return
@@ -288,9 +290,12 @@ fun EcranEnCours(
         } else {
             Spacer(modifier = Modifier.height(14.dp))
             PanneauParoles(
+                song = song,
                 paroles = paroles,
                 positionMs = currentPositionMs,
-                onModifier = { onModifierParoles(song) }
+                onModifier = { onModifierParoles(song) },
+                onChercherEnLigne = { onChercherParolesEnLigne(song) },
+                onEnregistrerEnLigne = { onEnregistrerParolesEnLigne(song) }
             )
         }
 
@@ -375,6 +380,43 @@ fun EcranEnCours(
                 }
             }
 
+            Box {
+                IconButton(
+                    onClick = {
+                        val modeSuivant = modeLecture.suivant()
+                        onModeLectureChange(modeSuivant)
+                        coroutineScope.launch {
+                            snackbarHostState.showSnackbar(
+                                modeSuivant.label,
+                                duration = SnackbarDuration.Short
+                            )
+                        }
+                    }
+                ) {
+                    Icon(
+                        imageVector = if (modeLecture == ModeLecture.DANS_LORDRE) {
+                            Icons.AutoMirrored.Filled.CompareArrows
+                        } else {
+                            Icons.Default.Shuffle
+                        },
+                        contentDescription = "Mode de lecture : ${modeLecture.label}",
+                        tint = KintanaOr,
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
+                if (modeLecture == ModeLecture.SELON_MES_NOTES) {
+                    Icon(
+                        imageVector = Icons.Default.Star,
+                        contentDescription = "Lecture intelligente selon les notes",
+                        tint = KintanaOr,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .size(14.dp)
+                            .background(KintanaNoirFond, CircleShape)
+                    )
+                }
+            }
+
             IconButton(onClick = onPreviousClick) {
                 Icon(
                     imageVector = Icons.Default.SkipPrevious,
@@ -450,51 +492,6 @@ fun EcranEnCours(
             }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box {
-                IconButton(
-                    onClick = {
-                        val modeSuivant = modeLecture.suivant()
-                        onModeLectureChange(modeSuivant)
-                        coroutineScope.launch {
-                            snackbarHostState.showSnackbar(
-                                modeSuivant.label,
-                                duration = SnackbarDuration.Short
-                            )
-                        }
-                    }
-                ) {
-                    Icon(
-                        imageVector = if (modeLecture == ModeLecture.DANS_LORDRE) {
-                            Icons.AutoMirrored.Filled.CompareArrows
-                        } else {
-                            Icons.Default.Shuffle
-                        },
-                        contentDescription = "Mode de lecture : ${modeLecture.label}",
-                        tint = KintanaOr,
-                        modifier = Modifier.size(26.dp)
-                    )
-                }
-                if (modeLecture == ModeLecture.SELON_MES_NOTES) {
-                    Icon(
-                        imageVector = Icons.Default.Star,
-                        contentDescription = "Lecture intelligente selon les notes",
-                        tint = KintanaOr,
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .size(14.dp)
-                            .background(KintanaNoirFond, CircleShape)
-                    )
-                }
-            }
-        }
-
         Spacer(modifier = Modifier.height(28.dp))
         }
 
@@ -533,9 +530,12 @@ private fun Onglet(
 
 @Composable
 private fun PanneauParoles(
+    song: Song,
     paroles: LyricsUiState,
     positionMs: Long,
-    onModifier: () -> Unit
+    onModifier: () -> Unit,
+    onChercherEnLigne: () -> Unit,
+    onEnregistrerEnLigne: () -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -580,8 +580,13 @@ private fun PanneauParoles(
                         textAlign = TextAlign.Center
                     )
                     Spacer(modifier = Modifier.height(10.dp))
-                    TextButton(onClick = onModifier) {
-                        Text("Ajouter des paroles", color = KintanaOr, fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.Center) {
+                        TextButton(onClick = onChercherEnLigne) {
+                            Text("Chercher en ligne", color = KintanaOr, fontWeight = FontWeight.Bold)
+                        }
+                        TextButton(onClick = onModifier) {
+                            Text("Ajouter", color = KintanaOr, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }
@@ -604,14 +609,28 @@ private fun PanneauParoles(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (paroles.synchronisees) "Paroles synchronisées" else "Paroles",
+                        text = when {
+                            paroles.source == LyricsUiState.Source.EN_LIGNE && paroles.synchronisees -> "Synchro · LRCLIB"
+                            paroles.source == LyricsUiState.Source.EN_LIGNE -> "LRCLIB · en ligne"
+                            paroles.synchronisees -> "Paroles synchronisées"
+                            else -> "Paroles"
+                        },
                         color = KintanaOr,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.weight(1f)
                     )
-                    TextButton(onClick = onModifier) {
-                        Text("Modifier", color = KintanaGrisTexte, fontSize = 11.sp)
+                    if (paroles.source == LyricsUiState.Source.EN_LIGNE) {
+                        TextButton(onClick = onEnregistrerEnLigne) {
+                            Text("Enregistrer", color = KintanaOr, fontSize = 11.sp)
+                        }
+                    } else {
+                        TextButton(onClick = onChercherEnLigne) {
+                            Text("En ligne", color = KintanaGrisTexte, fontSize = 11.sp)
+                        }
+                        TextButton(onClick = onModifier) {
+                            Text("Modifier", color = KintanaGrisTexte, fontSize = 11.sp)
+                        }
                     }
                 }
 
