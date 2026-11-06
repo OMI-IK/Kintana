@@ -277,6 +277,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var crossfadeTarget: Song? = null
     private var crossfadeReadyToCommit = false
     private var crossfadeAttemptMediaId: String? = null
+    private var queueRestored = false
+    private val ratingRefreshTokens = mutableMapOf<Long, Long>()
 
     private val connexionService = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
@@ -326,6 +328,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val videoPlayer: ExoPlayer get() = exoVideoPlayer
 
     init {
+        observerPersistanceFile()
         initialiserMediaController()
         rechargerBibliotheque()
         rechargerPlaylists()
@@ -337,6 +340,85 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _wifiValide.value = false
         }
         observerIdentification()
+    }
+
+    private fun observerPersistanceFile() {
+        viewModelScope.launch {
+            combine(_queue, _queueIndex, _queueLabel) { songs, index, label -> Triple(songs, index, label) }
+                .collect { (songs, index, label) ->
+                    if (queueRestored) {
+                        preferences.savePlaybackQueueSnapshot(songs.map { it.id }, index, label)
+                    }
+                }
+        }
+    }
+
+    private fun restaurerFileDepuisPreferences(library: List<Song>) {
+        if (queueRestored) return
+        val snapshot = preferences.getPlaybackQueueSnapshot()
+        val current = _currentSong.value
+        // Un scan vide peut être temporaire (permission ou bibliothèque en cours de chargement).
+        // Ne réduisons pas l'instantané à la seule piste encore fournie par le MediaSession.
+        if (library.isEmpty() && snapshot != null) return
+        val hasLiveQueue = _queue.value.isNotEmpty()
+        val restored = QueuePlayback.restoreFromSnapshot(
+            state = QueuePlaybackState(_queue.value, _queueIndex.value),
+            persistedSongIds = snapshot?.songIds.orEmpty(),
+            persistedCurrentIndex = snapshot?.currentIndex ?: -1,
+            library = library,
+            currentSong = current
+        )
+
+        _queue.value = restored.songs
+        _queueIndex.value = restored.currentIndex
+        _queueLabel.value = when {
+            hasLiveQueue -> _queueLabel.value
+            snapshot != null -> snapshot.label
+            restored.songs.isNotEmpty() -> "En cours"
+            else -> "File d'attente"
+        }
+        queueRestored = true
+        preferences.savePlaybackQueueSnapshot(restored.songs.map { it.id }, restored.currentIndex, _queueLabel.value)
+    }
+
+    /** Resynchronise l’écran avec la session Android quand l’activité revient au premier plan. */
+    fun onActivityResumed() {
+        val player = playbackService?.currentPlayer ?: return
+        if (lecteurObserve !== player) observerLecteur(player)
+        synchroniserEtatDepuisControleur()
+        val songId = player.currentMediaItem?.mediaId?.substringBefore(':')?.toLongOrNull()
+            ?: _currentSong.value?.id
+            ?: return
+        rafraichirNoteDepuisBase(songId)
+    }
+
+    private fun rafraichirNoteDepuisBase(songId: Long) {
+        val token = ratingRefreshTokens[songId] ?: 0L
+        viewModelScope.launch {
+            val rating = withContext(Dispatchers.IO) { db.getRating(songId) }
+            if (ratingRefreshTokens[songId] != token || _currentSong.value?.id != songId) return@launch
+            appliquerNoteEnMemoire(songId, rating)
+        }
+    }
+
+    private fun invaliderLectureNoteEnCours(songId: Long) {
+        ratingRefreshTokens[songId] = (ratingRefreshTokens[songId] ?: 0L) + 1L
+    }
+
+    private fun appliquerNoteEnMemoire(songId: Long, rating: Float) {
+        _songs.value = _songs.value.map {
+            if (it.id == songId) it.copy(rating = rating) else it
+        }
+        _queue.value = _queue.value.map {
+            if (it.id == songId) it.copy(rating = rating) else it
+        }
+        _songsPlaylistSelectionnee.value = _songsPlaylistSelectionnee.value.map {
+            if (it.id == songId) it.copy(rating = rating) else it
+        }
+        if (_currentSong.value?.id == songId) {
+            _currentSong.value = _currentSong.value?.copy(rating = rating)
+        }
+        verifierExamenMensuel(_songs.value)
     }
 
     /** Empreinte locale d'abord; l'audio n'est envoyé à Gemini qu'avec un second consentement. */
@@ -726,11 +808,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun rechargerBibliotheque() {
         viewModelScope.launch(Dispatchers.IO) {
             val nouvellesChansons = scanner.scanSongs()
-            val chansonEnCours = _currentSong.value
+            val chansonsParId = nouvellesChansons.associateBy { it.id }
+            val chansonEnCours = _currentSong.value?.let { chansonsParId[it.id] ?: it }
             val chansonsAvecLectureEnCours = if (
                 chansonEnCours != null && nouvellesChansons.none { it.id == chansonEnCours.id }
             ) nouvellesChansons + chansonEnCours else nouvellesChansons
             _songs.value = chansonsAvecLectureEnCours
+            if (chansonEnCours != null && _currentSong.value?.id == chansonEnCours.id) {
+                _currentSong.value = chansonEnCours
+            }
+            _queue.value = _queue.value.map { chansonsParId[it.id] ?: it }
+            restaurerFileDepuisPreferences(chansonsAvecLectureEnCours)
             _customCategories.value = db.getCustomCategories()
             _videos.value = scanner.scanVideos()
             verifierExamenMensuel(chansonsAvecLectureEnCours)
@@ -799,12 +887,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (_songs.value.none { it.id == chanson.id }) {
             _songs.value = _songs.value + chanson
         }
-        if (_queue.value.none { it.id == chanson.id }) {
-            _queue.value = _queue.value + chanson
-            _queueIndex.value = _queue.value.lastIndex
-            if (_queueLabel.value.isBlank()) _queueLabel.value = "En cours"
-        } else {
-            _queueIndex.value = _queue.value.indexOfFirst { it.id == chanson.id }
+        if (queueRestored) {
+            val indexDansFile = _queue.value.indexOfLast { it.id == chanson.id }
+            if (indexDansFile < 0) {
+                val insertion = (_queueIndex.value + 1).coerceIn(0, _queue.value.size)
+                _queue.value = _queue.value.toMutableList().apply { add(insertion, chanson) }
+                _queueIndex.value = insertion
+                if (_queueLabel.value.isBlank()) _queueLabel.value = "En cours"
+            } else {
+                _queueIndex.value = indexDansFile
+            }
         }
         _durationMs.value = ctrl.duration.takeIf { it > 0 } ?: chanson.durationMs
         _currentPositionMs.value = ctrl.currentPosition.coerceAtLeast(0)
@@ -1048,23 +1140,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setRating(songId: Long, rating: Float) {
+        invaliderLectureNoteEnCours(songId)
         viewModelScope.launch(Dispatchers.IO) {
             db.setRating(songId, rating)
-            launch(Dispatchers.Main) {
-                _songs.value = _songs.value.map {
-                    if (it.id == songId) it.copy(rating = rating) else it
-                }
-                _queue.value = _queue.value.map {
-                    if (it.id == songId) it.copy(rating = rating) else it
-                }
-                _songsPlaylistSelectionnee.value = _songsPlaylistSelectionnee.value.map {
-                    if (it.id == songId) it.copy(rating = rating) else it
-                }
-                if (_currentSong.value?.id == songId) {
-                    _currentSong.value = _currentSong.value?.copy(rating = rating)
-                }
-                verifierExamenMensuel(_songs.value)
-            }
+            withContext(Dispatchers.Main) { appliquerNoteEnMemoire(songId, rating) }
         }
     }
 
@@ -1290,7 +1369,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         artiste: String,
         album: String,
         genre: String,
-        artworkUri: Uri? = null
+        artworkUri: Uri? = null,
+        allowMediaStoreWrite: Boolean = false
     ) {
         viewModelScope.launch(Dispatchers.IO) {
             val ancienneSurcharge = db.getAllMetadataOverrides()[songId]
@@ -1312,7 +1392,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val genreEffectif = genre.trim().ifBlank { chansonSource?.genre.orEmpty() }
             val fichierSource = chansonSource?.path?.let(::File)
             val resultatEcriture = AudioTagWriter.writeSafely(
+                context = getApplication<Application>(),
                 source = fichierSource,
+                contentUri = chansonSource?.contentUri,
+                allowMediaStoreWrite = allowMediaStoreWrite,
                 title = titreEffectif,
                 artist = artisteEffectif,
                 album = albumEffectif,
@@ -1345,10 +1428,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _currentSong.value = _currentSong.value?.let(transformer)
                 val messageEcriture = when (resultatEcriture) {
                     AudioTagWriter.Result.SUCCESS -> "Métadonnées écrites dans KINTANA et dans le fichier audio."
-                    AudioTagWriter.Result.PERMISSION_REQUIRED -> "Android refuse l'écriture sûre dans ce fichier. Les métadonnées restent dans KINTANA; autorisez l'accès au fichier avec Android ou utilisez un éditeur de tags. L'original n'a pas été remplacé."
+                    AudioTagWriter.Result.PERMISSION_REQUIRED -> "L’accès en écriture au fichier n’a pas été accordé. Vos métadonnées restent dans KINTANA; vous pouvez autoriser l’accès Android puis réessayer."
                     AudioTagWriter.Result.UNSUPPORTED_FORMAT -> "Ce format audio n'est pas pris en charge par l'écriture de tags de KINTANA. Les changements restent dans l'application; l'original est intact."
                     AudioTagWriter.Result.SOURCE_UNAVAILABLE -> "Le fichier source n'est pas accessible en écriture depuis KINTANA. Les changements restent dans l'application; l'original est intact."
-                    AudioTagWriter.Result.WRITE_FAILED -> "L'écriture ou sa validation a échoué. La copie temporaire a été abandonnée et l'original reste intact; les changements restent dans KINTANA."
+                    AudioTagWriter.Result.WRITE_FAILED -> "L’écriture ou sa validation des tags a échoué. Les métadonnées restent dans KINTANA; vérifiez le fichier avant de réessayer."
                 }
                 val messagePochette = if (artworkUri != null && nouveauCheminPochette == null) {
                     " La nouvelle pochette n'a pas pu être copiée."

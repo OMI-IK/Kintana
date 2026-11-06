@@ -19,7 +19,7 @@ import kotlinx.coroutines.withContext
 class KintanaDb private constructor(context: Context) :
     SQLiteOpenHelper(context.applicationContext, DB_NAME, null, DB_VERSION) {
 
-    /** Surcharges locales des métadonnées (sans modifier le fichier audio). */
+    /** Corrections locales de métadonnées; une édition manuelle peut aussi écrire les tags du fichier. */
     data class MetadataOverride(
         val title: String? = null,
         val artist: String? = null,

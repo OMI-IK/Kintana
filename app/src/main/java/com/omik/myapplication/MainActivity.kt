@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.MediaStore
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -14,6 +15,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
@@ -50,12 +52,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -80,6 +84,7 @@ import com.omik.myapplication.ui.components.MetadataEditDialog
 import com.omik.myapplication.ui.components.MiniPlayerBar
 import com.omik.myapplication.ui.components.QueueBottomSheet
 import com.omik.myapplication.ui.screens.EcranEnCours
+import com.omik.myapplication.ui.screens.EcranEnCoursActions
 import com.omik.myapplication.ui.screens.EcranMusique
 import com.omik.myapplication.ui.screens.EcranNotes
 import com.omik.myapplication.ui.screens.EcranParametres
@@ -91,8 +96,18 @@ import com.omik.myapplication.ui.theme.KintanaOr
 import com.omik.myapplication.ui.theme.KintanaBlanc
 import com.omik.myapplication.ui.theme.KintanaGrisTexte
 import com.omik.myapplication.ui.theme.KintanaTheme
+import java.io.File
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+private data class PendingMetadataEdit(
+    val songId: Long,
+    val title: String,
+    val artist: String,
+    val album: String,
+    val genre: String,
+    val artworkUri: Uri?
+)
 
 class MainActivity : ComponentActivity() {
 
@@ -134,6 +149,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        viewModel.onActivityResumed()
     }
 
     private fun demanderPermissions() {
@@ -253,6 +273,24 @@ fun KintanaApp(viewModel: MainViewModel) {
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri -> if (uri != null) pochetteSelectionnee = uri }
+    var pendingMetadataEdit by remember { mutableStateOf<PendingMetadataEdit?>(null) }
+    val mediaStoreWriteLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        val pending = pendingMetadataEdit
+        pendingMetadataEdit = null
+        pending?.let {
+            viewModel.modifierMetadonnees(
+                songId = it.songId,
+                titre = it.title,
+                artiste = it.artist,
+                album = it.album,
+                genre = it.genre,
+                artworkUri = it.artworkUri,
+                allowMediaStoreWrite = result.resultCode == Activity.RESULT_OK
+            )
+        }
+    }
 
     LaunchedEffect(viewModel) {
         viewModel.uiMessages.collect { message -> snackbarHostState.showSnackbar(message) }
@@ -293,6 +331,30 @@ fun KintanaApp(viewModel: MainViewModel) {
                         Text("L’aléatoire qui connaît tes goûts.", color = KintanaGrisTexte, fontSize = 12.sp)
                     }
                     Box(Modifier.fillMaxWidth().height(1.dp).background(KintanaNoirBordure))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                uiScope.launch {
+                                    drawerState.close()
+                                    viewModel.ouvrirParametres()
+                                }
+                            }
+                            .padding(horizontal = 22.dp, vertical = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        androidx.compose.material3.Icon(Icons.Default.Person, contentDescription = null, tint = KintanaOr)
+                        Spacer(Modifier.width(16.dp))
+                        Column {
+                            Text("Compte de sauvegarde Drive", color = KintanaBlanc, fontSize = 15.sp)
+                            Text(
+                                text = compteGoogle ?: "Connexion Google à configurer dans Réglages",
+                                color = KintanaGrisTexte,
+                                fontSize = 11.sp
+                            )
+                        }
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -464,6 +526,7 @@ fun KintanaApp(viewModel: MainViewModel) {
             enter = slideInVertically(initialOffsetY = { it }),
             exit = slideOutVertically(targetOffsetY = { it })
         ) {
+            key(currentSong?.id) {
             EcranEnCours(
                 song = currentSong,
                 isPlaying = isPlaying,
@@ -475,30 +538,37 @@ fun KintanaApp(viewModel: MainViewModel) {
                 nombreFile = queue.size,
                 sleepTimerRemainingSeconds = sleepTimerRemainingSeconds,
                 customCategories = customCategories,
-                onCloseClick = { viewModel.setNowPlayingExpanded(false) },
-                onPlayPauseClick = { viewModel.togglePlayPause() },
-                onPreviousClick = { viewModel.jouerPrecedente() },
-                onNextClick = { viewModel.jouerSuivante() },
-                onSeekTo = { viewModel.seekTo(it) },
-                onRatingChange = { newRating ->
-                    currentSong?.let { viewModel.setRating(it.id, newRating) }
-                },
-                onModeLectureChange = { viewModel.setModeLecture(it) },
-                onCycleRepetition = { viewModel.cyclerModeRepetition() },
-                onQueueClick = { fileOuverte = true },
-                onLireEnsuite = { viewModel.lireEnsuite(it) },
-                onAjouterFile = { viewModel.ajouterFileAttente(it) },
-                onAjouterPlaylist = { songPourPlaylist = it },
-                onModifierMetadonnees = { songMetadonnees = it },
-                onModifierParoles = { ouvrirEditionParoles(it) },
-                onChercherParolesEnLigne = { viewModel.chercherParolesEnLigne(it) },
-                onEnregistrerParolesEnLigne = { viewModel.enregistrerParolesEnLigne(it.id) },
-                onSetSleepTimer = { viewModel.demarrerMinuteurSommeil(it) },
-                onCancelSleepTimer = { viewModel.annulerMinuteurSommeil() },
-                onClassifySong = { song, classification ->
-                    viewModel.classerManuellement(setOf(song.id), classification)
-                }
+                equalizerEnabled = equalizerEnabled,
+                equalizerBandsDb = equalizerBandsDb,
+                actions = EcranEnCoursActions(
+                    onCloseClick = { viewModel.setNowPlayingExpanded(false) },
+                    onPlayPauseClick = { viewModel.togglePlayPause() },
+                    onPreviousClick = { viewModel.jouerPrecedente() },
+                    onNextClick = { viewModel.jouerSuivante() },
+                    onSeekTo = { viewModel.seekTo(it) },
+                    onRatingChange = { newRating ->
+                        currentSong?.let { viewModel.setRating(it.id, newRating) }
+                    },
+                    onModeLectureChange = { viewModel.setModeLecture(it) },
+                    onCycleRepetition = { viewModel.cyclerModeRepetition() },
+                    onQueueClick = { fileOuverte = true },
+                    onLireEnsuite = { viewModel.lireEnsuite(it) },
+                    onAjouterFile = { viewModel.ajouterFileAttente(it) },
+                    onAjouterPlaylist = { songPourPlaylist = it },
+                    onModifierMetadonnees = { songMetadonnees = it },
+                    onModifierParoles = { ouvrirEditionParoles(it) },
+                    onChercherParolesEnLigne = { viewModel.chercherParolesEnLigne(it) },
+                    onEnregistrerParolesEnLigne = { viewModel.enregistrerParolesEnLigne(it.id) },
+                    onSetSleepTimer = { viewModel.demarrerMinuteurSommeil(it) },
+                    onCancelSleepTimer = { viewModel.annulerMinuteurSommeil() },
+                    onClassifySong = { song, classification ->
+                        viewModel.classerManuellement(setOf(song.id), classification)
+                    },
+                    onEqualizerEnabledChange = { viewModel.setEqualizerEnabled(it) },
+                    onEqualizerBandChange = { index, db -> viewModel.setEqualizerBandDb(index, db) }
+                )
             )
+            }
         }
     }
 
@@ -507,10 +577,36 @@ fun KintanaApp(viewModel: MainViewModel) {
             onDismissRequest = { afficherAPropos = false },
             title = { Text("À propos de KINTANA", color = KintanaOr, fontWeight = FontWeight.Bold) },
             text = {
-                Text(
-                    "KINTANA est un lecteur musical conçu pour votre bibliothèque locale et l’écoute hors ligne.\n\nL’aléatoire qui connaît tes goûts.",
-                    color = KintanaBlanc
-                )
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    Text(
+                        "KINTANA organise et lit votre bibliothèque musicale locale, même hors ligne. Vos fichiers restent sur l’appareil.\n\nL’aléatoire qui connaît tes goûts.",
+                        color = KintanaBlanc
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        "Notez vos morceaux pour guider la lecture intelligente; les titres non notés restent dans le mélange. Vous pouvez aussi gérer la file, les paroles, les catégories Podcast/Classique/Instrumental, le fondu enchaîné et l’égaliseur.",
+                        color = KintanaBlanc
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        "Les corrections manuelles de titre, artiste, album, genre et pochette sont écrites dans les tags du fichier lorsque le format et les autorisations Android le permettent.",
+                        color = KintanaBlanc
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        "La reconnaissance musicale est facultative. AcoustID reçoit une empreinte audio, pas le fichier; Gemini est une option séparée qui peut envoyer l’audio après consentement, sur Wi-Fi validé.",
+                        color = KintanaBlanc
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        "La connexion Google sert actuellement aux sauvegardes manuelles de notes et de préférences dans Drive; les fichiers audio et les corrections locales de métadonnées ne sont pas inclus. Un compte KINTANA complet est une évolution future.",
+                        color = KintanaBlanc
+                    )
+                }
             },
             confirmButton = {
                 TextButton(onClick = { afficherAPropos = false }) { Text("Fermer", color = KintanaOr) }
@@ -578,7 +674,34 @@ fun KintanaApp(viewModel: MainViewModel) {
             },
             onDismiss = { songMetadonnees = null },
             onSave = { titre, artiste, album, genre, artworkUri ->
-                viewModel.modifierMetadonnees(song.id, titre, artiste, album, genre, artworkUri)
+                val source = song.path?.let(::File)
+                val sourceInscriptible = source?.let {
+                    it.isFile && it.canWrite() && it.parentFile?.canWrite() == true
+                } == true
+                val mediaUri = song.contentUri?.takeIf {
+                    it.scheme == "content" && it.authority == "media"
+                }
+                val payload = PendingMetadataEdit(song.id, titre, artiste, album, genre, artworkUri)
+                val writeRequest = if (
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !sourceInscriptible && mediaUri != null
+                ) {
+                    activity?.let { currentActivity ->
+                        runCatching { MediaStore.createWriteRequest(currentActivity.contentResolver, listOf(mediaUri)) }.getOrNull()
+                    }
+                } else null
+
+                if (writeRequest != null) {
+                    pendingMetadataEdit = payload
+                    val launched = runCatching {
+                        mediaStoreWriteLauncher.launch(IntentSenderRequest.Builder(writeRequest.intentSender).build())
+                    }.isSuccess
+                    if (!launched) {
+                        pendingMetadataEdit = null
+                        viewModel.modifierMetadonnees(song.id, titre, artiste, album, genre, artworkUri)
+                    }
+                } else {
+                    viewModel.modifierMetadonnees(song.id, titre, artiste, album, genre, artworkUri)
+                }
             },
             onReset = { viewModel.reinitialiserMetadonnees(song.id) }
         )

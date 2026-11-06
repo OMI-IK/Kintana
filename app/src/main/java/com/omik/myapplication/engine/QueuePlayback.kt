@@ -52,6 +52,51 @@ object QueuePlayback {
         return QueuePlaybackState(restored, current)
     }
 
+    /**
+     * Reconcile la file active avec la bibliothèque et restaure l'instantané si
+     * aucune file n'a déjà été créée pendant le chargement. Le morceau du service
+     * reste l'élément courant, même s'il ne figure pas dans l'instantané.
+     */
+    fun restoreFromSnapshot(
+        state: QueuePlaybackState,
+        persistedSongIds: List<Long>,
+        persistedCurrentIndex: Int,
+        library: List<Song>,
+        currentSong: Song?
+    ): QueuePlaybackState {
+        val libraryById = library.associateBy { it.id }
+        val hasLiveQueue = state.songs.isNotEmpty()
+        val restored = if (hasLiveQueue) {
+            state.songs.map { libraryById[it.id] ?: it }.toMutableList()
+        } else {
+            persistedSongIds.mapNotNull { id ->
+                libraryById[id] ?: currentSong?.takeIf { it.id == id }
+            }.toMutableList()
+        }
+        var index = when {
+            restored.isEmpty() -> -1
+            hasLiveQueue -> state.currentIndex.takeIf { it in restored.indices } ?: 0
+            else -> persistedCurrentIndex.coerceIn(0, restored.lastIndex)
+        }
+        val current = currentSong?.let { libraryById[it.id] ?: it }
+        if (current != null) {
+            val currentIndex = restored.indexOfLast { it.id == current.id }
+            if (currentIndex >= 0) {
+                index = currentIndex
+            } else {
+                val insertion = when {
+                    hasLiveQueue && index in restored.indices -> index + 1
+                    !hasLiveQueue && persistedSongIds.isNotEmpty() ->
+                        (persistedCurrentIndex + 1).coerceIn(0, restored.size)
+                    else -> restored.size
+                }
+                restored.add(insertion, current)
+                index = insertion
+            }
+        }
+        return QueuePlaybackState(restored, index)
+    }
+
     /** Place le titre choisi juste après le titre courant, sans créer de doublon. */
     fun placeNext(
         state: QueuePlaybackState,

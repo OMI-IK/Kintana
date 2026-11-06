@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
@@ -61,7 +62,8 @@ fun SongOptionsMenu(
     onAjouterFile: () -> Unit,
     onAjouterPlaylist: () -> Unit,
     onModifierMetadonnees: () -> Unit,
-    onParoles: () -> Unit,
+    onParoles: (() -> Unit)?,
+    onEqualizer: (() -> Unit)? = null,
     onClasser: (() -> Unit)? = null,
     onMinuteurSommeil: (() -> Unit)? = null,
     minuteurLibelle: String = "Minuteur de sommeil",
@@ -78,7 +80,12 @@ fun SongOptionsMenu(
         OptionMenu("Ajouter à la file d'attente", Icons.AutoMirrored.Filled.QueueMusic, onAjouterFile, onDismiss)
         OptionMenu("Ajouter à une playlist", Icons.AutoMirrored.Filled.PlaylistAdd, onAjouterPlaylist, onDismiss)
         OptionMenu("Modifier les métadonnées", Icons.Default.Edit, onModifierMetadonnees, onDismiss)
-        OptionMenu("Paroles", Icons.Default.Description, onParoles, onDismiss)
+        onParoles?.let { action ->
+            OptionMenu("Paroles", Icons.Default.Description, action, onDismiss)
+        }
+        onEqualizer?.let { action ->
+            OptionMenu("Égaliseur", Icons.Default.Equalizer, action, onDismiss)
+        }
         onClasser?.let { action ->
             OptionMenu("Classer le contenu", Icons.Default.LibraryMusic, action, onDismiss)
         }
@@ -212,7 +219,7 @@ fun MetadataEditDialog(
                             onDismiss()
                         }
                     ) {
-                        Text("Réinitialiser les métadonnées d'origine", color = KintanaGrisTexte, fontSize = 12.sp)
+                        Text("Effacer les corrections locales KINTANA", color = KintanaGrisTexte, fontSize = 12.sp)
                     }
                 }
             }

@@ -13,6 +13,12 @@ import kotlinx.coroutines.flow.asStateFlow
  * sous forme de StateFlow pour que l'interface se mette à jour immédiatement.
  */
 class PreferencesKintana(context: Context) {
+    data class PlaybackQueueSnapshot(
+        val songIds: List<Long>,
+        val currentIndex: Int,
+        val label: String
+    )
+
 
     data class Snapshot(
         val themeMode: ThemeMode,
@@ -180,6 +186,35 @@ class PreferencesKintana(context: Context) {
         _geminiAudioActif.value = actif
     }
 
+    fun getPlaybackQueueSnapshot(): PlaybackQueueSnapshot? {
+        val ids = prefs.getString(CLE_FILE_IDS, null)
+            ?.split(',')
+            ?.mapNotNull { it.toLongOrNull() }
+            .orEmpty()
+        if (ids.isEmpty()) return null
+        return PlaybackQueueSnapshot(
+            songIds = ids,
+            currentIndex = prefs.getInt(CLE_FILE_INDEX, 0).coerceIn(0, ids.lastIndex),
+            label = prefs.getString(CLE_FILE_LABEL, null)?.takeIf { it.isNotBlank() } ?: "File d’attente"
+        )
+    }
+
+    fun savePlaybackQueueSnapshot(songIds: List<Long>, currentIndex: Int, label: String) {
+        if (songIds.isEmpty()) {
+            prefs.edit()
+                .remove(CLE_FILE_IDS)
+                .remove(CLE_FILE_INDEX)
+                .remove(CLE_FILE_LABEL)
+                .apply()
+            return
+        }
+        prefs.edit()
+            .putString(CLE_FILE_IDS, songIds.joinToString(","))
+            .putInt(CLE_FILE_INDEX, currentIndex.coerceIn(0, songIds.lastIndex))
+            .putString(CLE_FILE_LABEL, label)
+            .apply()
+    }
+
     companion object {
         private const val NOM_FICHIER = "kintana_settings"
 
@@ -194,6 +229,9 @@ class PreferencesKintana(context: Context) {
         private const val CLE_COMPTE_GOOGLE = "google_account_email"
         private const val CLE_IDENTIFICATION_AUTO = "identification_auto_wifi"
         private const val CLE_GEMINI_AUDIO_ACTIF = "gemini_audio_actif"
+        private const val CLE_FILE_IDS = "playback_queue_song_ids"
+        private const val CLE_FILE_INDEX = "playback_queue_current_index"
+        private const val CLE_FILE_LABEL = "playback_queue_label"
         const val DUREE_CROSSFADE_DEFAUT = 4
         const val DUREE_CROSSFADE_MIN = 2
         const val DUREE_CROSSFADE_MAX = 12

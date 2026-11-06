@@ -72,4 +72,41 @@ class QueuePlaybackTest {
         assertEquals(2, moved.currentIndex)
         assertFalse(moved.currentIndex == 1)
     }
+
+    @Test
+    fun restoringSnapshotPreservesLiveQueueAndRefreshesSongsFromLibrary() {
+        val liveQueue = QueuePlaybackState(listOf(song(1), song(2)), 1)
+        val ratedCurrent = song(2).copy(rating = 2.0f)
+        val library = listOf(song(1), ratedCurrent, song(3))
+
+        val restored = QueuePlayback.restoreFromSnapshot(
+            state = liveQueue,
+            persistedSongIds = listOf(3L),
+            persistedCurrentIndex = 0,
+            library = library,
+            currentSong = song(2)
+        )
+
+        assertEquals(listOf(1L, 2L), restored.songs.map { it.id })
+        assertEquals(1, restored.currentIndex)
+        assertEquals(2.0f, restored.songs[restored.currentIndex].rating)
+    }
+
+    @Test
+    fun restoringSnapshotAddsServiceCurrentSongAndKeepsItsLibraryRating() {
+        val ratedCurrent = song(3).copy(rating = 2.5f)
+        val library = listOf(song(1), song(2), ratedCurrent)
+
+        val restored = QueuePlayback.restoreFromSnapshot(
+            state = QueuePlaybackState(emptyList(), -1),
+            persistedSongIds = listOf(1L, 2L),
+            persistedCurrentIndex = 0,
+            library = library,
+            currentSong = song(3)
+        )
+
+        assertEquals(listOf(1L, 3L, 2L), restored.songs.map { it.id })
+        assertEquals(1, restored.currentIndex)
+        assertEquals(2.5f, restored.songs[restored.currentIndex].rating)
+    }
 }

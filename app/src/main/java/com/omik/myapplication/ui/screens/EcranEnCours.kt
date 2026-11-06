@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -47,6 +48,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.OutlinedTextField
@@ -94,6 +96,30 @@ import com.omik.myapplication.ui.theme.KintanaOr
 import com.omik.myapplication.ui.theme.KintanaOrSombre
 import kotlinx.coroutines.launch
 
+data class EcranEnCoursActions(
+    val onCloseClick: () -> Unit,
+    val onPlayPauseClick: () -> Unit,
+    val onPreviousClick: () -> Unit,
+    val onNextClick: () -> Unit,
+    val onSeekTo: (Long) -> Unit,
+    val onRatingChange: (Float) -> Unit,
+    val onModeLectureChange: (ModeLecture) -> Unit,
+    val onCycleRepetition: () -> Unit,
+    val onQueueClick: () -> Unit,
+    val onLireEnsuite: (Song) -> Unit,
+    val onAjouterFile: (Song) -> Unit,
+    val onAjouterPlaylist: (Song) -> Unit,
+    val onModifierMetadonnees: (Song) -> Unit,
+    val onModifierParoles: (Song) -> Unit,
+    val onChercherParolesEnLigne: (Song) -> Unit,
+    val onEnregistrerParolesEnLigne: (Song) -> Unit,
+    val onSetSleepTimer: (Int) -> Unit,
+    val onCancelSleepTimer: () -> Unit,
+    val onClassifySong: (Song, ContentClassification) -> Unit,
+    val onEqualizerEnabledChange: (Boolean) -> Unit,
+    val onEqualizerBandChange: (Int, Float) -> Unit
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EcranEnCours(
@@ -107,28 +133,34 @@ fun EcranEnCours(
     nombreFile: Int,
     sleepTimerRemainingSeconds: Int?,
     customCategories: List<CustomCategory>,
-    onCloseClick: () -> Unit,
-    onPlayPauseClick: () -> Unit,
-    onPreviousClick: () -> Unit,
-    onNextClick: () -> Unit,
-    onSeekTo: (Long) -> Unit,
-    onRatingChange: (Float) -> Unit,
-    onModeLectureChange: (ModeLecture) -> Unit,
-    onCycleRepetition: () -> Unit,
-    onQueueClick: () -> Unit,
-    onLireEnsuite: (Song) -> Unit,
-    onAjouterFile: (Song) -> Unit,
-    onAjouterPlaylist: (Song) -> Unit,
-    onModifierMetadonnees: (Song) -> Unit,
-    onModifierParoles: (Song) -> Unit,
-    onChercherParolesEnLigne: (Song) -> Unit,
-    onEnregistrerParolesEnLigne: (Song) -> Unit,
-    onSetSleepTimer: (Int) -> Unit,
-    onCancelSleepTimer: () -> Unit,
-    onClassifySong: (Song, ContentClassification) -> Unit,
+    equalizerEnabled: Boolean,
+    equalizerBandsDb: List<Float>,
+    actions: EcranEnCoursActions,
     modifier: Modifier = Modifier
 ) {
     if (song == null) return
+
+    val onCloseClick = actions.onCloseClick
+    val onPlayPauseClick = actions.onPlayPauseClick
+    val onPreviousClick = actions.onPreviousClick
+    val onNextClick = actions.onNextClick
+    val onSeekTo = actions.onSeekTo
+    val onRatingChange = actions.onRatingChange
+    val onModeLectureChange = actions.onModeLectureChange
+    val onCycleRepetition = actions.onCycleRepetition
+    val onQueueClick = actions.onQueueClick
+    val onLireEnsuite = actions.onLireEnsuite
+    val onAjouterFile = actions.onAjouterFile
+    val onAjouterPlaylist = actions.onAjouterPlaylist
+    val onModifierMetadonnees = actions.onModifierMetadonnees
+    val onModifierParoles = actions.onModifierParoles
+    val onChercherParolesEnLigne = actions.onChercherParolesEnLigne
+    val onEnregistrerParolesEnLigne = actions.onEnregistrerParolesEnLigne
+    val onSetSleepTimer = actions.onSetSleepTimer
+    val onCancelSleepTimer = actions.onCancelSleepTimer
+    val onClassifySong = actions.onClassifySong
+    val onEqualizerEnabledChange = actions.onEqualizerEnabledChange
+    val onEqualizerBandChange = actions.onEqualizerBandChange
 
     BackHandler(enabled = true) { onCloseClick() }
 
@@ -143,6 +175,7 @@ fun EcranEnCours(
     var sleepTimerDialogOpen by remember { mutableStateOf(false) }
     var customTimerMinutes by remember { mutableStateOf("20") }
     var classificationDialogOpen by remember { mutableStateOf(false) }
+    var equalizerDialogOpen by remember(song.id) { mutableStateOf(false) }
     val customMinutesValue = customTimerMinutes.toIntOrNull()?.takeIf { it in 1..180 }
 
     val progressRatio = if (durationMs > 0) {
@@ -197,7 +230,8 @@ fun EcranEnCours(
                     onAjouterFile = { onAjouterFile(song) },
                     onAjouterPlaylist = { onAjouterPlaylist(song) },
                     onModifierMetadonnees = { onModifierMetadonnees(song) },
-                    onParoles = { onModifierParoles(song) },
+                    onParoles = null,
+                    onEqualizer = { equalizerDialogOpen = true },
                     onClasser = { classificationDialogOpen = true },
                     onMinuteurSommeil = { sleepTimerDialogOpen = true },
                     minuteurLibelle = sleepTimerRemainingSeconds?.let { remaining ->
@@ -587,6 +621,61 @@ fun EcranEnCours(
                 onSave = { classification ->
                     onClassifySong(song, classification)
                     classificationDialogOpen = false
+                }
+            )
+        }
+        if (equalizerDialogOpen) {
+            AlertDialog(
+                onDismissRequest = { equalizerDialogOpen = false },
+                containerColor = KintanaNoirSurface,
+                title = { Text("Égaliseur", color = KintanaOr) },
+                text = {
+                    Column(
+                        modifier = Modifier
+                            .heightIn(max = 420.dp)
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Activer l’égaliseur", color = KintanaBlanc)
+                                Text("Appliqué aux deux lecteurs, fondu compris.", color = KintanaGrisTexte, fontSize = 11.sp)
+                            }
+                            Switch(
+                                checked = equalizerEnabled,
+                                onCheckedChange = onEqualizerEnabledChange
+                            )
+                        }
+                        if (equalizerEnabled) {
+                            val bandLabels = listOf("60 Hz", "250 Hz", "1 kHz", "4 kHz", "16 kHz")
+                            equalizerBandsDb.take(5).forEachIndexed { index, valueDb ->
+                                Text(
+                                    text = "${bandLabels[index]} · ${valueDb.toInt()} dB",
+                                    color = KintanaBlanc,
+                                    fontSize = 12.sp
+                                )
+                                Slider(
+                                    value = valueDb,
+                                    onValueChange = { onEqualizerBandChange(index, it) },
+                                    valueRange = -12f..12f,
+                                    steps = 23,
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = KintanaOr,
+                                        activeTrackColor = KintanaOr,
+                                        inactiveTrackColor = KintanaNoirSurfaceElevee
+                                    )
+                                )
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { equalizerDialogOpen = false }) {
+                        Text("Fermer", color = KintanaOr)
+                    }
                 }
             )
         }
