@@ -78,6 +78,7 @@ import com.omik.myapplication.data.model.Song
 import com.omik.myapplication.ui.components.ContentClassificationDialog
 import com.omik.myapplication.ui.components.FastScrollLazyColumn as LazyColumn
 import com.omik.myapplication.ui.components.RatingBar
+import com.omik.myapplication.ui.components.refletVerre
 import com.omik.myapplication.ui.components.SongOptionsMenu
 import com.omik.myapplication.ui.theme.KintanaBlanc
 import com.omik.myapplication.ui.theme.KintanaGrisPiste
@@ -304,6 +305,7 @@ fun EcranMusique(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(48.dp)
+                .refletVerre(24.dp)
         )
 
         if (sectionSelectionnable && groupe == null && playlistSelectionnee == null && modeSelection) {

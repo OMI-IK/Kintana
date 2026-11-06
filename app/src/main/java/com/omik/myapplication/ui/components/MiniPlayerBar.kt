@@ -1,6 +1,8 @@
 package com.omik.myapplication.ui.components
 
 import android.graphics.Bitmap
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
@@ -28,13 +30,13 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -51,6 +53,7 @@ import com.omik.myapplication.ui.theme.KintanaNoirSurface
 import com.omik.myapplication.ui.theme.KintanaNoirSurfaceElevee
 import com.omik.myapplication.ui.theme.KintanaOr
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.withContext
 
 @Composable
@@ -64,27 +67,34 @@ fun MiniPlayerBar(
     val artworkPainter = rememberAsyncImagePainter(model = song.albumArtUri)
     var dominantColor by remember(song.id, song.albumArtUri) { mutableStateOf<Color?>(null) }
 
-    LaunchedEffect(song.id, song.albumArtUri, artworkPainter.state) {
-        val state = artworkPainter.state
-        dominantColor = if (state is coil.compose.AsyncImagePainter.State.Success) {
-            withContext(Dispatchers.Default) {
-                runCatching {
-                    val bitmap = state.result.drawable.toBitmap(width = 40, height = 40, config = Bitmap.Config.ARGB_8888)
-                    couleurDominante(bitmap)
-                }.getOrNull()
+    LaunchedEffect(song.id, song.albumArtUri, artworkPainter) {
+        snapshotFlow { artworkPainter.state }
+            .collectLatest { state ->
+                dominantColor = if (state is coil.compose.AsyncImagePainter.State.Success) {
+                    val bitmap = runCatching {
+                        drawableVersBitmapLogiciel(state.result.drawable, width = 40, height = 40)
+                    }.getOrNull()
+                    bitmap?.let {
+                        withContext(Dispatchers.Default) {
+                            runCatching { couleurDominante(it) }.getOrNull()
+                        }
+                    }
+                } else null
             }
-        } else null
     }
 
-    val backgroundColor = dominantColor?.let { lerp(KintanaNoirSurface, it, 0.28f) } ?: KintanaNoirSurface
-    val outlineColor = dominantColor?.let { lerp(KintanaNoirBordure, it, 0.62f) } ?: KintanaNoirBordure
+    val themeSombre = KintanaNoirFond.red < 0.5f
+    val couleursTeintees = dominantColor?.let { couleursMiniLecteur(it, themeSombre) }
+    val backgroundColor = couleursTeintees?.first ?: KintanaNoirSurface
+    val outlineColor = couleursTeintees?.second ?: KintanaNoirBordure
 
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .refletVerre(16.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(backgroundColor)
-            .border(1.dp, outlineColor, RoundedCornerShape(16.dp))
+            .border(1.5.dp, outlineColor, RoundedCornerShape(16.dp))
             .clickable { onClick() }
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -151,21 +161,80 @@ fun MiniPlayerBar(
     }
 }
 
+private fun drawableVersBitmapLogiciel(drawable: Drawable, width: Int, height: Int): Bitmap {
+    require(width > 0 && height > 0) { "La taille du bitmap doit être positive" }
+
+    if (drawable is BitmapDrawable) {
+        val source = drawable.bitmap
+        val sourceLogicielle = if (source.config == Bitmap.Config.ARGB_8888) {
+            source
+        } else {
+            source.copy(Bitmap.Config.ARGB_8888, false)
+                ?: throw IllegalStateException("Impossible de copier la pochette en bitmap logiciel")
+        }
+        return Bitmap.createScaledBitmap(sourceLogicielle, width, height, true)
+    }
+
+    return drawable.toBitmap(width = width, height = height, config = Bitmap.Config.ARGB_8888)
+}
+
+internal fun couleursMiniLecteur(couleur: Color, themeSombre: Boolean): Pair<Color, Color> {
+    val rouge = couleur.red
+    val vert = couleur.green
+    val bleu = couleur.blue
+    val maximum = maxOf(rouge, vert, bleu)
+    val minimum = minOf(rouge, vert, bleu)
+    val delta = maximum - minimum
+    val teinte = when {
+        delta == 0f -> 0f
+        maximum == rouge -> 60f * (((vert - bleu) / delta) % 6f)
+        maximum == vert -> 60f * ((bleu - rouge) / delta + 2f)
+        else -> 60f * ((rouge - vert) / delta + 4f)
+    }.let { if (it < 0f) it + 360f else it }
+    val saturationSource = if (maximum == 0f) 0f else delta / maximum
+    val saturation = if (saturationSource < 0.12f) saturationSource else maxOf(saturationSource, 0.46f)
+    val valeurFond = if (themeSombre) maximum.coerceIn(0.38f, 0.46f) else maximum.coerceIn(0.90f, 0.97f)
+    val valeurContour = if (themeSombre) {
+        (valeurFond + 0.23f).coerceAtMost(0.72f)
+    } else {
+        (valeurFond - 0.24f).coerceAtLeast(0.68f)
+    }
+    return Color.hsv(teinte, saturation, valeurFond) to Color.hsv(teinte, saturation, valeurContour)
+}
+
 private fun couleurDominante(bitmap: Bitmap): Color? {
     if (bitmap.width == 0 || bitmap.height == 0) return null
-    val stepX = (bitmap.width / 32).coerceAtLeast(1)
-    val stepY = (bitmap.height / 32).coerceAtLeast(1)
-    val buckets = HashMap<Int, Int>()
-    for (y in 0 until bitmap.height step stepY) {
-        for (x in 0 until bitmap.width step stepX) {
-            val pixel = bitmap.getPixel(x, y)
-            if (android.graphics.Color.alpha(pixel) < 160) continue
-            val r = android.graphics.Color.red(pixel)
-            val g = android.graphics.Color.green(pixel)
-            val b = android.graphics.Color.blue(pixel)
-            val key = ((r shr 4) shl 8) or ((g shr 4) shl 4) or (b shr 4)
-            buckets[key] = (buckets[key] ?: 0) + 1
+    val pixels = IntArray(bitmap.width * bitmap.height)
+    bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+    return couleurDominanteDepuisPixels(pixels)
+}
+
+internal fun couleurDominanteDepuisPixels(pixels: IntArray): Color? {
+    if (pixels.isEmpty()) return null
+    val toutes = HashMap<Int, Int>()
+    val visibles = HashMap<Int, Int>()
+    val chromatiques = HashMap<Int, Int>()
+    var nombreChromatique = 0
+    for (pixel in pixels) {
+        if (((pixel ushr 24) and 0xFF) < 160) continue
+        val rouge = (pixel ushr 16) and 0xFF
+        val vert = (pixel ushr 8) and 0xFF
+        val bleu = pixel and 0xFF
+        val maximum = maxOf(rouge, vert, bleu)
+        val minimum = minOf(rouge, vert, bleu)
+        val delta = maximum - minimum
+        val key = ((rouge shr 4) shl 8) or ((vert shr 4) shl 4) or (bleu shr 4)
+        toutes[key] = (toutes[key] ?: 0) + 1
+        if (maximum >= 40) visibles[key] = (visibles[key] ?: 0) + 1
+        if (maximum >= 48 && maximum > 0 && delta.toFloat() / maximum >= 0.18f) {
+            chromatiques[key] = (chromatiques[key] ?: 0) + 1
+            nombreChromatique++
         }
+    }
+    val buckets = when {
+        nombreChromatique >= maxOf(4, pixels.size / 200) -> chromatiques
+        visibles.isNotEmpty() -> visibles
+        else -> toutes
     }
     val key = buckets.maxByOrNull { it.value }?.key ?: return null
     return Color(
