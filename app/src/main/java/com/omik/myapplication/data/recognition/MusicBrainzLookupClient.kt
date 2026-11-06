@@ -24,7 +24,8 @@ data class MusicBrainzMatch(
     val artist: String,
     val album: String,
     val releaseType: String,
-    val url: String
+    val url: String,
+    val releaseGroupMbid: String? = null
 )
 
 sealed class MusicBrainzResult {
@@ -121,7 +122,8 @@ class MusicBrainzLookupClient(context: Context) {
                 artist = artist,
                 album = group?.string("title") ?: release?.string("title") ?: guess.album ?: "Inconnu",
                 releaseType = group?.string("primary-type") ?: guess.releaseType ?: "Inconnu",
-                url = "https://musicbrainz.org/recording/$id"
+                url = "https://musicbrainz.org/recording/$id",
+                releaseGroupMbid = group?.string("id")?.takeIf { it.isNotBlank() }
             )
         }.distinctBy { Triple(it.title, it.artist, it.album) }
     }

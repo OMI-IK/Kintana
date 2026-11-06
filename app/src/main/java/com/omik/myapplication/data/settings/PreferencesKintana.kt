@@ -43,6 +43,12 @@ class PreferencesKintana(context: Context) {
     )
     val crossfadeDureeSec: StateFlow<Int> = _crossfadeDureeSec.asStateFlow()
 
+    private val _equalizerEnabled = MutableStateFlow(prefs.getBoolean(CLE_EQUALIZER_ACTIF, false))
+    val equalizerEnabled: StateFlow<Boolean> = _equalizerEnabled.asStateFlow()
+
+    private val _equalizerBandsDb = MutableStateFlow(readEqualizerBands())
+    val equalizerBandsDb: StateFlow<List<Float>> = _equalizerBandsDb.asStateFlow()
+
     private val _ponderationNotes = MutableStateFlow(
         prefs.getFloat(CLE_PONDERATION, 1.0f)
     )
@@ -126,6 +132,28 @@ class PreferencesKintana(context: Context) {
         _crossfadeDureeSec.value = borne
     }
 
+    fun setEqualizerEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(CLE_EQUALIZER_ACTIF, enabled).apply()
+        _equalizerEnabled.value = enabled
+    }
+
+    fun setEqualizerBandsDb(values: List<Float>) {
+        require(values.size == EQUALIZER_BAND_COUNT)
+        val bounded = values.map { it.coerceIn(EQUALIZER_MIN_DB, EQUALIZER_MAX_DB) }
+        prefs.edit().putString(CLE_EQUALIZER_BANDES, bounded.joinToString(",")).apply()
+        _equalizerBandsDb.value = bounded
+    }
+
+    private fun readEqualizerBands(): List<Float> {
+        val saved = prefs.getString(CLE_EQUALIZER_BANDES, null)
+            ?.split(",")
+            ?.mapNotNull { it.toFloatOrNull() }
+            ?.take(EQUALIZER_BAND_COUNT)
+            .orEmpty()
+        return (saved + List(EQUALIZER_BAND_COUNT - saved.size) { 0f })
+            .map { it.coerceIn(EQUALIZER_MIN_DB, EQUALIZER_MAX_DB) }
+    }
+
     fun setPonderationNotes(valeur: Float) {
         val borne = valeur.coerceIn(0f, 2f)
         prefs.edit().putFloat(CLE_PONDERATION, borne).apply()
@@ -158,15 +186,19 @@ class PreferencesKintana(context: Context) {
         private const val CLE_THEME = "theme"
         private const val CLE_CROSSFADE = "crossfade_actif"
         private const val CLE_CROSSFADE_DUREE = "crossfade_duree"
+        private const val CLE_EQUALIZER_ACTIF = "equalizer_actif"
+        private const val CLE_EQUALIZER_BANDES = "equalizer_bandes_db"
         private const val CLE_PONDERATION = "ponderation_notes"
         private const val CLE_ANTI_REPETITION = "anti_repetition"
         private const val CLE_DECOUVERTE = "decouverte_prioritaire"
         private const val CLE_COMPTE_GOOGLE = "google_account_email"
         private const val CLE_IDENTIFICATION_AUTO = "identification_auto_wifi"
         private const val CLE_GEMINI_AUDIO_ACTIF = "gemini_audio_actif"
-
         const val DUREE_CROSSFADE_DEFAUT = 4
         const val DUREE_CROSSFADE_MIN = 2
         const val DUREE_CROSSFADE_MAX = 12
+        const val EQUALIZER_BAND_COUNT = 5
+        const val EQUALIZER_MIN_DB = -12f
+        const val EQUALIZER_MAX_DB = 12f
     }
 }

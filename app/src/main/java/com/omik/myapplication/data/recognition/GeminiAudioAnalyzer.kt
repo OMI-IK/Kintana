@@ -29,6 +29,11 @@ sealed class GeminiAudioResult {
     data class Failure(val message: String) : GeminiAudioResult()
 }
 
+private sealed class GeminiRequestResult {
+    data class Success(val text: String) : GeminiRequestResult()
+    data class Failure(val message: String) : GeminiRequestResult()
+}
+
 /** Direct, Wi-Fi-bound request. Audio is held in memory only and never written to disk by this client. */
 class GeminiAudioAnalyzer(context: Context) {
     private val appContext = context.applicationContext
@@ -40,14 +45,30 @@ class GeminiAudioAnalyzer(context: Context) {
         return manager.getNetworkCapabilities(network)?.let(::isValidatedWifi) == true
     }
 
-    suspend fun analyze(uri: Uri, mimeType: String?, apiKey: String): GeminiAudioResult = withContext(Dispatchers.IO) {
+    suspend fun analyze(uri: Uri, mimeType: String?, apiKey: String): GeminiAudioResult {
+        return when (val response = requestAudio(uri, mimeType, apiKey, IDENTIFICATION_PROMPT)) {
+            is GeminiRequestResult.Failure -> GeminiAudioResult.Failure(response.message)
+            is GeminiRequestResult.Success -> {
+                val guess = parseGuess(response.text)
+                    ?: return GeminiAudioResult.Failure("Gemini n’a pas renvoyé une proposition exploitable.")
+                GeminiAudioResult.Success(guess)
+            }
+        }
+    }
+
+    private suspend fun requestAudio(
+        uri: Uri,
+        mimeType: String?,
+        apiKey: String,
+        prompt: String
+    ): GeminiRequestResult = withContext(Dispatchers.IO) {
         currentCoroutineContext().ensureActive()
-        if (apiKey.isBlank()) return@withContext GeminiAudioResult.Failure("Ajoutez une clé Gemini personnelle dans les réglages.")
-        val allowedMime = normalizeMime(mimeType) ?: return@withContext GeminiAudioResult.Failure("Ce format audio n’est pas accepté par Gemini.")
+        if (apiKey.isBlank()) return@withContext GeminiRequestResult.Failure("Ajoutez une clé Gemini personnelle dans les réglages.")
+        val allowedMime = normalizeMime(mimeType) ?: return@withContext GeminiRequestResult.Failure("Ce format audio n’est pas accepté par Gemini.")
         val resolver = appContext.contentResolver
         val audio = try {
             val input = resolver.openInputStream(uri)
-                ?: return@withContext GeminiAudioResult.Failure("Le fichier audio n’est pas accessible.")
+                ?: return@withContext GeminiRequestResult.Failure("Le fichier audio n’est pas accessible.")
             input.use { stream ->
                 val output = ByteArrayOutputStream()
                 val buffer = ByteArray(16_384)
@@ -56,7 +77,7 @@ class GeminiAudioAnalyzer(context: Context) {
                     val count = stream.read(buffer)
                     if (count < 0) break
                     if (output.size() + count > MAX_AUDIO_BYTES) {
-                        return@withContext GeminiAudioResult.Failure(
+                        return@withContext GeminiRequestResult.Failure(
                             "Ce fichier dépasse la limite de sécurité de 12 Mio pour l’envoi Gemini. AcoustID reste disponible sans envoyer l’audio."
                         )
                     }
@@ -67,27 +88,19 @@ class GeminiAudioAnalyzer(context: Context) {
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            return@withContext GeminiAudioResult.Failure("KINTANA n’a pas pu lire le fichier audio.")
+            return@withContext GeminiRequestResult.Failure("KINTANA n’a pas pu lire le fichier audio.")
         }
-        if (audio.isEmpty()) return@withContext GeminiAudioResult.Failure("Le fichier audio est vide.")
+        if (audio.isEmpty()) return@withContext GeminiRequestResult.Failure("Le fichier audio est vide.")
 
-        val manager = connectivity ?: return@withContext GeminiAudioResult.Failure("Le gestionnaire réseau est indisponible; Gemini exige le Wi-Fi.")
-        val network = manager.activeNetwork ?: return@withContext GeminiAudioResult.Failure("Aucun Wi-Fi actif; aucun audio n’a été envoyé à Gemini.")
+        val manager = connectivity ?: return@withContext GeminiRequestResult.Failure("Le gestionnaire réseau est indisponible; Gemini exige le Wi-Fi.")
+        val network = manager.activeNetwork ?: return@withContext GeminiRequestResult.Failure("Aucun Wi-Fi actif; aucun audio n’a été envoyé à Gemini.")
         if (manager.getNetworkCapabilities(network)?.let(::isValidatedWifi) != true) {
-            return@withContext GeminiAudioResult.Failure("Un Wi-Fi actif et validé est requis; aucun réseau cellulaire ne sera utilisé.")
+            return@withContext GeminiRequestResult.Failure("Un Wi-Fi actif et validé est requis; aucun réseau cellulaire ne sera utilisé.")
         }
 
         var connection: HttpsURLConnection? = null
         try {
             val encoded = Base64.getEncoder().encodeToString(audio)
-            // The model may suggest identity; it must not pretend certainty. Any guess is checked
-            // against MusicBrainz by a separate, public catalogue query before it is shown.
-            val prompt = """
-                Analyze the supplied music audio. If you genuinely recognize a specific released song, return your best candidate.
-                Do not claim certainty and do not invent a title or artist. If unsure, return null for title and artist.
-                Return exactly one JSON object, no Markdown, with these string-or-null fields: title, artist, album, releaseType.
-                Do not infer from the filename; none is provided. Never return lyrics or unrelated commentary.
-            """.trimIndent()
             val input = org.json.JSONArray()
                 .put(org.json.JSONObject().put("type", "text").put("text", prompt))
                 .put(org.json.JSONObject().put("type", "audio").put("data", encoded).put("mime_type", allowedMime))
@@ -98,11 +111,11 @@ class GeminiAudioAnalyzer(context: Context) {
                 .toString()
                 .toByteArray(Charsets.UTF_8)
             if (body.size > MAX_REQUEST_BYTES) {
-                return@withContext GeminiAudioResult.Failure("La requête audio dépasse la taille autorisée par KINTANA.")
+                return@withContext GeminiRequestResult.Failure("La requête audio dépasse la taille autorisée par KINTANA.")
             }
             currentCoroutineContext().ensureActive()
             val opened = network.openConnection(URL(INTERACTIONS_URL))
-            if (opened !is HttpsURLConnection) return@withContext GeminiAudioResult.Failure("Gemini n’a pas fourni une connexion HTTPS sécurisée.")
+            if (opened !is HttpsURLConnection) return@withContext GeminiRequestResult.Failure("Gemini n’a pas fourni une connexion HTTPS sécurisée.")
             connection = opened
             connection.requestMethod = "POST"
             connection.connectTimeout = CONNECT_TIMEOUT_MS
@@ -118,7 +131,7 @@ class GeminiAudioAnalyzer(context: Context) {
             connection.outputStream.use { it.write(body) }
             currentCoroutineContext().ensureActive()
             if (connection.responseCode !in 200..299) {
-                return@withContext GeminiAudioResult.Failure(
+                return@withContext GeminiRequestResult.Failure(
                     "Gemini a refusé l’analyse audio (HTTP ${connection.responseCode}). Vérifiez la clé personnelle et le quota gratuit."
                 )
             }
@@ -130,7 +143,7 @@ class GeminiAudioAnalyzer(context: Context) {
                     val count = inputStream.read(buffer)
                     if (count < 0) break
                     if (output.size() + count > MAX_RESPONSE_BYTES) {
-                        return@withContext GeminiAudioResult.Failure("La réponse Gemini dépasse la taille autorisée.")
+                        return@withContext GeminiRequestResult.Failure("La réponse Gemini dépasse la taille autorisée.")
                     }
                     output.write(buffer, 0, count)
                 }
@@ -138,16 +151,14 @@ class GeminiAudioAnalyzer(context: Context) {
             }
             currentCoroutineContext().ensureActive()
             val text = extractOutputText(response)
-                ?: return@withContext GeminiAudioResult.Failure("Gemini n’a pas renvoyé de proposition lisible.")
-            val guess = parseGuess(text)
-                ?: return@withContext GeminiAudioResult.Failure("Gemini n’a pas renvoyé une proposition exploitable.")
-            GeminiAudioResult.Success(guess)
+                ?: return@withContext GeminiRequestResult.Failure("Gemini n’a pas renvoyé de réponse lisible.")
+            GeminiRequestResult.Success(text)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: IOException) {
-            GeminiAudioResult.Failure("L’analyse Gemini a échoué sur le Wi-Fi actif; aucun basculement cellulaire n’est tenté.")
+            GeminiRequestResult.Failure("L’analyse Gemini a échoué sur le Wi-Fi actif; aucun basculement cellulaire n’est tenté.")
         } catch (_: Exception) {
-            GeminiAudioResult.Failure("L’analyse audio Gemini n’a pas pu aboutir.")
+            GeminiRequestResult.Failure("L’analyse audio Gemini n’a pas pu aboutir.")
         } finally {
             connection?.disconnect()
         }
@@ -200,6 +211,12 @@ class GeminiAudioAnalyzer(context: Context) {
     }
 
     private companion object {
+        val IDENTIFICATION_PROMPT = """
+            Analyze the supplied music audio. If you genuinely recognize a specific released song, return your best candidate.
+            Do not claim certainty and do not invent a title or artist. If unsure, return null for title and artist.
+            Return exactly one JSON object, no Markdown, with these string-or-null fields: title, artist, album, releaseType.
+            Do not infer from the filename; none is provided. Never return lyrics or unrelated commentary.
+        """.trimIndent()
         const val MODEL = "gemini-3.6-flash"
         const val INTERACTIONS_URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
         const val MAX_AUDIO_BYTES = 12 * 1024 * 1024

@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -24,11 +23,11 @@ import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
@@ -62,6 +61,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.omik.myapplication.data.model.Video
+import com.omik.myapplication.ui.components.FastScrollLazyColumn as LazyColumn
 import com.omik.myapplication.ui.theme.KintanaBlanc
 import com.omik.myapplication.ui.theme.KintanaGrisPiste
 import com.omik.myapplication.ui.theme.KintanaGrisTexte
@@ -113,6 +113,13 @@ fun EcranVideo(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            IconButton(onClick = onOpenSettings) {
+                Icon(
+                    imageVector = Icons.Default.Person,
+                    contentDescription = "Ouvrir le profil et le menu latéral",
+                    tint = KintanaGrisTexte
+                )
+            }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "Vidéos",
@@ -134,13 +141,6 @@ fun EcranVideo(
                     imageVector = Icons.Default.MoreVert,
                     contentDescription = "Options de la vidéo",
                     tint = if (videos.isNotEmpty()) KintanaBlanc else KintanaGrisTexte
-                )
-            }
-            IconButton(onClick = onOpenSettings) {
-                Icon(
-                    imageVector = Icons.Default.Settings,
-                    contentDescription = "Ouvrir les paramètres",
-                    tint = KintanaGrisTexte
                 )
             }
         }

@@ -1,9 +1,12 @@
 package com.omik.myapplication.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,7 +19,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -36,11 +38,12 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
@@ -68,7 +71,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.omik.myapplication.data.model.Playlist
+import com.omik.myapplication.data.model.ContentClassification
+import com.omik.myapplication.data.model.ContentType
+import com.omik.myapplication.data.model.CustomCategory
 import com.omik.myapplication.data.model.Song
+import com.omik.myapplication.ui.components.ContentClassificationDialog
+import com.omik.myapplication.ui.components.FastScrollLazyColumn as LazyColumn
 import com.omik.myapplication.ui.components.RatingBar
 import com.omik.myapplication.ui.components.SongOptionsMenu
 import com.omik.myapplication.ui.theme.KintanaBlanc
@@ -80,8 +88,12 @@ import com.omik.myapplication.ui.theme.KintanaNoirSurface
 import com.omik.myapplication.ui.theme.KintanaNoirSurfaceElevee
 import com.omik.myapplication.ui.theme.KintanaOr
 import com.omik.myapplication.ui.theme.KintanaRougeSuppression
+import kotlin.random.Random
 
-private val SOUS_ONGLETS = listOf("Titres", "Albums", "Artistes", "Genres", "Playlists")
+private val SOUS_ONGLETS = listOf(
+    "Titres", "Albums", "Artistes", "Genres", "Playlists",
+    "Classique", "Instrumental", "Podcasts"
+)
 
 @Composable
 fun EcranMusique(
@@ -89,6 +101,7 @@ fun EcranMusique(
     selectedSubTab: Int,
     searchQuery: String,
     playlists: List<Playlist>,
+    customCategories: List<CustomCategory>,
     playlistSelectionnee: Playlist?,
     songsPlaylistSelectionnee: List<Song>,
     onSubTabSelected: (Int) -> Unit,
@@ -102,17 +115,24 @@ fun EcranMusique(
     onOuvrirPlaylist: (Playlist) -> Unit,
     onFermerPlaylist: () -> Unit,
     onCreerPlaylist: (String) -> Unit,
+    onCreerCategorie: (String) -> Unit,
     onRenommerPlaylist: (Long, String) -> Unit,
     onSupprimerPlaylist: (Long) -> Unit,
     onRetirerDePlaylist: (Long, Long) -> Unit,
     onRefresh: () -> Unit,
     onOpenSettings: () -> Unit,
+    onClassifyManually: (Set<Long>, ContentClassification) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var groupe by remember { mutableStateOf<GroupeVue?>(null) }
     var dialogueCreation by remember { mutableStateOf(false) }
+    var dialogueCreationCategorie by remember { mutableStateOf(false) }
+    var categorieAjouteeEnAttente by remember { mutableStateOf<String?>(null) }
     var playlistARenommer by remember { mutableStateOf<Playlist?>(null) }
     var playlistASupprimer by remember { mutableStateOf<Playlist?>(null) }
+    var modeSelection by remember { mutableStateOf(false) }
+    var selectedSongIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var montrerDialogueClassement by remember { mutableStateOf(false) }
 
     // Garde le détail ouvert synchronisé après une édition de métadonnées,
     // une note ou un nouveau scan de la bibliothèque.
@@ -135,6 +155,18 @@ fun EcranMusique(
         paroles = onParoles
     )
 
+    val toggleSelectionTitre: (Long) -> Unit = { id ->
+        selectedSongIds = if (id in selectedSongIds) selectedSongIds - id else selectedSongIds + id
+    }
+    val selectionnerParAppuiLong: (Long) -> Unit = { id ->
+        if (!modeSelection) {
+            modeSelection = true
+            selectedSongIds = setOf(id)
+        } else {
+            toggleSelectionTitre(id)
+        }
+    }
+
     val filtre = searchQuery.trim()
     val chansonsFiltrees = if (filtre.isBlank()) {
         songs
@@ -150,13 +182,59 @@ fun EcranMusique(
     val nbAlbums = songs.map { it.album }.distinct().size
     val nbArtistes = songs.map { it.artist }.distinct().size
     val nbGenres = songs.map { it.genre }.distinct().size
+    val titresClassiques = chansonsFiltrees.filter { it.contentClassification?.isClassical == true }
+    val titresInstrumentaux = chansonsFiltrees.filter { it.contentClassification?.isInstrumental == true }
+    val podcasts = chansonsFiltrees.filter { it.contentClassification?.type == ContentType.PODCAST }
+    val categorieSelectionnee = customCategories.getOrNull(selectedSubTab - 8)
+    val titresPersonnalises = categorieSelectionnee?.let { categorie ->
+        chansonsFiltrees.filter { categorie.id in it.contentClassification?.customCategoryIds.orEmpty() }
+    }.orEmpty()
+    val chansonsGenerales = chansonsFiltrees.filter {
+        val classification = it.contentClassification
+        classification == null || (
+            classification.type != ContentType.PODCAST &&
+                !classification.isClassical && !classification.isInstrumental &&
+                classification.customCategoryIds.isEmpty()
+            )
+    }
+    val chansonsSection = when (selectedSubTab) {
+        0 -> chansonsGenerales
+        5 -> titresClassiques
+        6 -> titresInstrumentaux
+        7 -> podcasts
+        else -> titresPersonnalises
+    }
+    val titresGeneraux = songs.filter {
+        val classification = it.contentClassification
+        classification == null || (
+            classification.type != ContentType.PODCAST &&
+                !classification.isClassical && !classification.isInstrumental &&
+                classification.customCategoryIds.isEmpty()
+        )
+    }
+    val sectionSelectionnable = selectedSubTab == 0 || selectedSubTab in 5..7 || selectedSubTab >= 8
+
+    LaunchedEffect(customCategories, categorieAjouteeEnAttente) {
+        val nomEnAttente = categorieAjouteeEnAttente ?: return@LaunchedEffect
+        val index = customCategories.indexOfFirst { it.name.equals(nomEnAttente, ignoreCase = true) }
+        if (index >= 0) {
+            onSubTabSelected(8 + index)
+            categorieAjouteeEnAttente = null
+        }
+    }
+
+    LaunchedEffect(selectedSubTab) {
+        modeSelection = false
+        selectedSongIds = emptySet()
+    }
 
     BackHandler(enabled = groupe != null || playlistSelectionnee != null) {
         if (groupe != null) groupe = null else onFermerPlaylist()
     }
 
+    Box(modifier = modifier.fillMaxSize()) {
     Column(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxSize()
             .background(KintanaNoirFond)
             .padding(horizontal = 16.dp)
@@ -167,6 +245,13 @@ fun EcranMusique(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            IconButton(onClick = onOpenSettings) {
+                Icon(
+                    imageVector = Icons.Default.Person,
+                    contentDescription = "Ouvrir le profil et le menu latéral",
+                    tint = KintanaGrisTexte
+                )
+            }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "Musique",
@@ -180,13 +265,6 @@ fun EcranMusique(
                     color = KintanaGrisTexte,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
-                )
-            }
-            IconButton(onClick = onOpenSettings) {
-                Icon(
-                    imageVector = Icons.Default.Settings,
-                    contentDescription = "Ouvrir les paramètres",
-                    tint = KintanaGrisTexte
                 )
             }
             IconButton(onClick = onRefresh) {
@@ -228,7 +306,43 @@ fun EcranMusique(
                 .height(48.dp)
         )
 
-        Spacer(modifier = Modifier.height(10.dp))
+        if (sectionSelectionnable && groupe == null && playlistSelectionnee == null && modeSelection) {
+            Spacer(modifier = Modifier.height(8.dp))
+            val toutEstSelectionne = chansonsSection.isNotEmpty() &&
+                selectedSongIds.containsAll(chansonsSection.map { it.id })
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "${selectedSongIds.size} sélectionné(s)",
+                    color = KintanaGrisTexte,
+                    fontSize = 12.sp,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(
+                    enabled = chansonsSection.isNotEmpty(),
+                    onClick = {
+                        selectedSongIds = if (toutEstSelectionne) emptySet()
+                        else chansonsSection.map { it.id }.toSet()
+                    }
+                ) { Text(if (toutEstSelectionne) "Tout désélectionner" else "Tout sélectionner", color = KintanaOr) }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = { montrerDialogueClassement = true },
+                    enabled = selectedSongIds.isNotEmpty(),
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = KintanaOr)
+                ) { Text("Classer", fontSize = 12.sp) }
+                TextButton(
+                    onClick = {
+                        modeSelection = false
+                        selectedSongIds = emptySet()
+                    },
+                    modifier = Modifier.weight(1f)
+                ) { Text("Terminé", color = KintanaGrisTexte) }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(6.dp))
 
         Row(
             modifier = Modifier
@@ -249,8 +363,14 @@ fun EcranMusique(
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
+                    val nombre = when (index) {
+                        5 -> songs.count { it.contentClassification?.isClassical == true }
+                        6 -> songs.count { it.contentClassification?.isInstrumental == true }
+                        7 -> songs.count { it.contentClassification?.type == com.omik.myapplication.data.model.ContentType.PODCAST }
+                        else -> null
+                    }
                     Text(
-                        text = titre,
+                        text = if (nombre != null) "$titre $nombre" else titre,
                         fontSize = 14.sp,
                         fontWeight = if (selectionne) FontWeight.Bold else FontWeight.Normal,
                         color = if (selectionne) KintanaOr else KintanaGrisTexte
@@ -263,6 +383,49 @@ fun EcranMusique(
                             .background(if (selectionne) KintanaOr else Color.Transparent)
                     )
                 }
+            }
+            customCategories.forEachIndexed { index, category ->
+                val selected = selectedSubTab == 8 + index
+                val count = songs.count { category.id in it.contentClassification?.customCategoryIds.orEmpty() }
+                Column(
+                    modifier = Modifier
+                        .clickable {
+                            groupe = null
+                            if (playlistSelectionnee != null) onFermerPlaylist()
+                            onSubTabSelected(8 + index)
+                        }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = "${category.name} $count",
+                        fontSize = 14.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                        color = if (selected) KintanaOr else KintanaGrisTexte
+                    )
+                    Spacer(modifier = Modifier.height(5.dp))
+                    Box(
+                        modifier = Modifier
+                            .width(28.dp)
+                            .height(2.dp)
+                            .background(if (selected) KintanaOr else Color.Transparent)
+                    )
+                }
+            }
+            Column(
+                modifier = Modifier
+                    .clickable { dialogueCreationCategorie = true }
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text("+ Catégorie", fontSize = 14.sp, color = KintanaOr)
+                Spacer(modifier = Modifier.height(5.dp))
+                Box(
+                    modifier = Modifier
+                        .width(28.dp)
+                        .height(2.dp)
+                        .background(Color.Transparent)
+                )
             }
         }
 
@@ -324,9 +487,13 @@ fun EcranMusique(
 
                 selectedSubTab == 0 -> {
                     ListeTitres(
-                        chansons = chansonsFiltrees,
+                        chansons = chansonsSection,
                         actions = actions,
-                        onLire = { index -> onPlaySongs(chansonsFiltrees, index, "Titres") },
+                        selectionActive = modeSelection,
+                        selectedIds = selectedSongIds,
+                        onSelectionToggle = toggleSelectionTitre,
+                        onLongPress = selectionnerParAppuiLong,
+                        onLire = { index -> onPlaySongs(chansonsSection, index, "Titres") },
                         onVoirAlbum = { album ->
                             groupe = GroupeVue(
                                 TypeGroupe.ALBUM,
@@ -400,7 +567,83 @@ fun EcranMusique(
                     )
                 }
 
-                else -> {
+                selectedSubTab == 5 -> {
+                    ListeTitres(
+                        chansons = chansonsSection,
+                        actions = actions,
+                        selectionActive = modeSelection,
+                        selectedIds = selectedSongIds,
+                        onSelectionToggle = toggleSelectionTitre,
+                        onLongPress = selectionnerParAppuiLong,
+                        onLire = { index -> onPlaySongs(chansonsSection, index, "Classique") },
+                        onVoirAlbum = { album ->
+                            groupe = GroupeVue(TypeGroupe.ALBUM, album, "Album", songs.filter { it.album == album })
+                        },
+                        onVoirArtiste = { artiste ->
+                            groupe = GroupeVue(TypeGroupe.ARTISTE, artiste, "Artiste", songs.filter { it.artist == artiste })
+                        }
+                    )
+                }
+
+                selectedSubTab == 6 -> {
+                    ListeTitres(
+                        chansons = chansonsSection,
+                        actions = actions,
+                        selectionActive = modeSelection,
+                        selectedIds = selectedSongIds,
+                        onSelectionToggle = toggleSelectionTitre,
+                        onLongPress = selectionnerParAppuiLong,
+                        onLire = { index -> onPlaySongs(chansonsSection, index, "Instrumental") },
+                        onVoirAlbum = { album ->
+                            groupe = GroupeVue(TypeGroupe.ALBUM, album, "Album", songs.filter { it.album == album })
+                        },
+                        onVoirArtiste = { artiste ->
+                            groupe = GroupeVue(TypeGroupe.ARTISTE, artiste, "Artiste", songs.filter { it.artist == artiste })
+                        }
+                    )
+                }
+
+                selectedSubTab == 7 -> {
+                    ListeTitres(
+                        chansons = chansonsSection,
+                        actions = actions,
+                        selectionActive = modeSelection,
+                        selectedIds = selectedSongIds,
+                        onSelectionToggle = toggleSelectionTitre,
+                        onLongPress = selectionnerParAppuiLong,
+                        onLire = { index -> onPlaySongs(chansonsSection, index, "Podcasts") },
+                        onVoirAlbum = { album ->
+                            groupe = GroupeVue(TypeGroupe.ALBUM, album, "Album", songs.filter { it.album == album })
+                        },
+                        onVoirArtiste = { artiste ->
+                            groupe = GroupeVue(TypeGroupe.ARTISTE, artiste, "Artiste", songs.filter { it.artist == artiste })
+                        }
+                    )
+                }
+
+                selectedSubTab >= 8 -> {
+                    ListeTitres(
+                        chansons = chansonsSection,
+                        actions = actions,
+                        selectionActive = modeSelection,
+                        selectedIds = selectedSongIds,
+                        onSelectionToggle = toggleSelectionTitre,
+                        onLongPress = selectionnerParAppuiLong,
+                        titreVide = "Catégorie vide",
+                        messageVide = "Dans Titres, appuie longuement sur un morceau puis classe-le dans « ${categorieSelectionnee?.name ?: "cette catégorie"} ».",
+                        onLire = { index ->
+                            onPlaySongs(chansonsSection, index, categorieSelectionnee?.name ?: "Catégorie")
+                        },
+                        onVoirAlbum = { album ->
+                            groupe = GroupeVue(TypeGroupe.ALBUM, album, "Album", songs.filter { it.album == album })
+                        },
+                        onVoirArtiste = { artiste ->
+                            groupe = GroupeVue(TypeGroupe.ARTISTE, artiste, "Artiste", songs.filter { it.artist == artiste })
+                        }
+                    )
+                }
+
+                selectedSubTab == 4 -> {
                     ListePlaylists(
                         playlists = playlists,
                         onOuvrir = onOuvrirPlaylist,
@@ -415,6 +658,42 @@ fun EcranMusique(
             }
         }
     }
+    if (
+        selectedSubTab == 0 && groupe == null && playlistSelectionnee == null &&
+        !modeSelection && titresGeneraux.isNotEmpty()
+    ) {
+        FloatingActionButton(
+            onClick = {
+                onPlaySongs(titresGeneraux, Random.nextInt(titresGeneraux.size), "Titres aléatoires")
+            },
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 18.dp, bottom = 18.dp),
+            containerColor = KintanaOr,
+            contentColor = KintanaNoirFond,
+            shape = CircleShape
+        ) {
+            Icon(
+                imageVector = Icons.Default.PlayArrow,
+                contentDescription = "Lire un titre au hasard dans Titres"
+            )
+        }
+    }
+    }
+
+    if (montrerDialogueClassement) {
+        ContentClassificationDialog(
+            selectedCount = selectedSongIds.size,
+            categories = customCategories,
+            onDismiss = { montrerDialogueClassement = false },
+            onSave = { classification ->
+                onClassifyManually(selectedSongIds, classification)
+                montrerDialogueClassement = false
+                modeSelection = false
+                selectedSongIds = emptySet()
+            }
+        )
+    }
 
     if (dialogueCreation) {
         DialogueNomPlaylist(
@@ -424,6 +703,20 @@ fun EcranMusique(
             onConfirm = {
                 onCreerPlaylist(it)
                 dialogueCreation = false
+            }
+        )
+    }
+
+    if (dialogueCreationCategorie) {
+        DialogueNomPlaylist(
+            titre = "Nouvelle catégorie",
+            valeurInitiale = "",
+            libelleChamp = "Nom de la catégorie",
+            onDismiss = { dialogueCreationCategorie = false },
+            onConfirm = {
+                onCreerCategorie(it)
+                categorieAjouteeEnAttente = it.trim()
+                dialogueCreationCategorie = false
             }
         )
     }
@@ -479,6 +772,12 @@ fun EcranMusique(
 private fun ListeTitres(
     chansons: List<Song>,
     actions: ActionsMorceau,
+    selectionActive: Boolean,
+    selectedIds: Set<Long>,
+    onSelectionToggle: (Long) -> Unit,
+    onLongPress: (Long) -> Unit,
+    titreVide: String = "Aucun morceau",
+    messageVide: String = "Ajoutez de la musique sur l'appareil puis actualisez la bibliothèque.",
     onLire: (Int) -> Unit,
     onVoirAlbum: (String) -> Unit,
     onVoirArtiste: (String) -> Unit
@@ -486,8 +785,8 @@ private fun ListeTitres(
     if (chansons.isEmpty()) {
         EtatVide(
             icone = Icons.Default.MusicNote,
-            titre = "Aucun morceau",
-            sousTitre = "Ajoutez de la musique sur l'appareil puis actualisez la bibliothèque."
+            titre = titreVide,
+            sousTitre = messageVide
         )
         return
     }
@@ -496,7 +795,11 @@ private fun ListeTitres(
             LigneMorceau(
                 song = song,
                 actions = actions,
-                onClick = { onLire(index) },
+                selectionActive = selectionActive,
+                selected = song.id in selectedIds,
+                onSelectionToggle = { onSelectionToggle(song.id) },
+                onLongPress = { onLongPress(song.id) },
+                onClick = { if (selectionActive) onSelectionToggle(song.id) else onLire(index) },
                 onVoirAlbum = { onVoirAlbum(song.album) },
                 onVoirArtiste = { onVoirArtiste(song.artist) }
             )
@@ -910,11 +1213,16 @@ private fun DetailPlaylist(
  * LIGNES RÉUTILISABLES
  * ========================================================================= */
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun LigneMorceau(
     song: Song,
     actions: ActionsMorceau,
     onClick: () -> Unit,
+    selectionActive: Boolean = false,
+    selected: Boolean = false,
+    onSelectionToggle: () -> Unit = {},
+    onLongPress: (() -> Unit)? = null,
     onVoirAlbum: (() -> Unit)? = null,
     onVoirArtiste: (() -> Unit)? = null,
     onRetirerPlaylist: (() -> Unit)? = null
@@ -924,10 +1232,16 @@ private fun LigneMorceau(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onClick() }
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = { onLongPress?.invoke() }
+            )
             .padding(vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        if (selectionActive) {
+            Checkbox(checked = selected, onCheckedChange = { onSelectionToggle() })
+        }
         Box(
             modifier = Modifier
                 .size(54.dp)
@@ -961,7 +1275,8 @@ private fun LigneMorceau(
                 fontWeight = FontWeight.SemiBold,
                 color = KintanaBlanc,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Clip,
+                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 2_000)
             )
             Text(
                 text = "${song.artist} · ${song.album}",
@@ -987,7 +1302,7 @@ private fun LigneMorceau(
             }
         }
 
-        Box {
+        if (!selectionActive) Box {
             IconButton(onClick = { menuOuvert = true }) {
                 Icon(
                     imageVector = Icons.Default.MoreVert,
@@ -1226,6 +1541,7 @@ private fun EtatVide(
 private fun DialogueNomPlaylist(
     titre: String,
     valeurInitiale: String,
+    libelleChamp: String = "Nom de la playlist",
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit
 ) {
@@ -1240,7 +1556,7 @@ private fun DialogueNomPlaylist(
             OutlinedTextField(
                 value = nom,
                 onValueChange = { nom = it },
-                label = { Text("Nom de la playlist") },
+                label = { Text(libelleChamp) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                 modifier = Modifier.fillMaxWidth()

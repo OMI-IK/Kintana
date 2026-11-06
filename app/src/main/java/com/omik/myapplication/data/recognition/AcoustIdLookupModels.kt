@@ -8,7 +8,8 @@ data class AcoustIdSuggestion(
     /** MusicBrainz release-group type exactly as supplied, or "Inconnu" if unavailable. */
     val releaseGroupType: String,
     val score: Double,
-    val sourceUrl: String? = null
+    val sourceUrl: String? = null,
+    val releaseGroupMbid: String? = null
 )
 
 /** Typed outcome: transport/service errors are values; coroutine cancellation still propagates. */
@@ -91,7 +92,10 @@ internal object AcoustIdResponseParser {
                                     artist = artistNames.takeIf { it.isNotEmpty() }?.joinToString(", ") ?: "Inconnu",
                                     releaseGroup = group.string("title")?.takeIf { it.isNotBlank() } ?: "Inconnu",
                                     releaseGroupType = group.string("type")?.takeIf { it.isNotBlank() } ?: "Inconnu",
-                                    score = score
+                                    score = score,
+                                    sourceUrl = group.string("id")?.takeIf { it.isNotBlank() }
+                                        ?.let { "https://musicbrainz.org/release-group/$it" },
+                                    releaseGroupMbid = group.string("id")?.takeIf { it.isNotBlank() }
                                 )
                             )
                         }

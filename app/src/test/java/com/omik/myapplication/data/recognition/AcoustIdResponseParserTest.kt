@@ -15,7 +15,7 @@ class AcoustIdResponseParserTest {
                 "recordings":[{
                   "title":"Lower Your Eyelids",
                   "artists":[{"name":"M83"},{"name":"Guest Artist"}],
-                  "releasegroups":[{"title":"Before the Dawn Heals Us","type":"Album"}]
+                  "releasegroups":[{"id":"12345678-1234-1234-1234-123456789abc","title":"Before the Dawn Heals Us","type":"Album"}]
                 }]
               }]
             }
@@ -28,6 +28,7 @@ class AcoustIdResponseParserTest {
         assertEquals("M83, Guest Artist", suggestion.artist)
         assertEquals("Before the Dawn Heals Us", suggestion.releaseGroup)
         assertEquals("Album", suggestion.releaseGroupType)
+        assertEquals("12345678-1234-1234-1234-123456789abc", suggestion.releaseGroupMbid)
         assertEquals(0.987, suggestion.score, 0.000001)
     }
 

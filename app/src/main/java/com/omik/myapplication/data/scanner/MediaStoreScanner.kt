@@ -19,6 +19,7 @@ class MediaStoreScanner(private val context: Context) {
         val ratings = db.getAllRatings()
         val stats = db.getAllStats()
         val overrides = db.getAllMetadataOverrides()
+        val classifications = db.getAllContentClassifications()
         val genres = chargerGenres()
 
         val songs = mutableListOf<Song>()
@@ -32,7 +33,7 @@ class MediaStoreScanner(private val context: Context) {
             MediaStore.Audio.Media.ALBUM_ID,
             MediaStore.Audio.Media.DATA
         )
-        val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0"
+        val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0 OR ${MediaStore.Audio.Media.IS_PODCAST} != 0"
         val sortOrder = "${MediaStore.Audio.Media.TITLE} ASC"
 
         try {
@@ -97,7 +98,8 @@ class MediaStoreScanner(private val context: Context) {
                             path = chemin,
                             rating = rating,
                             playCount = playCount,
-                            lastPlayed = lastPlayed
+                            lastPlayed = lastPlayed,
+                            contentClassification = classifications[id]
                         )
                     )
                 }

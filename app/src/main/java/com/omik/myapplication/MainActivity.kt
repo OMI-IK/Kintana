@@ -20,11 +20,13 @@ import androidx.compose.foundation.Image
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -34,9 +36,12 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -47,7 +52,13 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -74,8 +85,14 @@ import com.omik.myapplication.ui.screens.EcranNotes
 import com.omik.myapplication.ui.screens.EcranParametres
 import com.omik.myapplication.ui.screens.EcranVideo
 import com.omik.myapplication.ui.theme.KintanaNoirFond
+import com.omik.myapplication.ui.theme.KintanaNoirSurface
+import com.omik.myapplication.ui.theme.KintanaNoirBordure
+import com.omik.myapplication.ui.theme.KintanaOr
+import com.omik.myapplication.ui.theme.KintanaBlanc
+import com.omik.myapplication.ui.theme.KintanaGrisTexte
 import com.omik.myapplication.ui.theme.KintanaTheme
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -178,6 +195,7 @@ fun KintanaApp(viewModel: MainViewModel) {
     val songs by viewModel.songs.collectAsState()
     val videos by viewModel.videos.collectAsState()
     val playlists by viewModel.playlists.collectAsState()
+    val customCategories by viewModel.customCategories.collectAsState()
     val playlistSelectionnee by viewModel.playlistSelectionnee.collectAsState()
     val songsPlaylistSelectionnee by viewModel.songsPlaylistSelectionnee.collectAsState()
 
@@ -187,6 +205,7 @@ fun KintanaApp(viewModel: MainViewModel) {
     val durationMs by viewModel.durationMs.collectAsState()
     val modeLecture by viewModel.modeLecture.collectAsState()
     val modeRepetition by viewModel.modeRepetition.collectAsState()
+    val sleepTimerRemainingSeconds by viewModel.sleepTimerRemainingSeconds.collectAsState()
 
     val currentTab by viewModel.currentTab.collectAsState()
     val selectedSubTab by viewModel.selectedSubTab.collectAsState()
@@ -207,6 +226,8 @@ fun KintanaApp(viewModel: MainViewModel) {
     val themeMode by viewModel.themeMode.collectAsState()
     val crossfadeActif by viewModel.crossfadeActif.collectAsState()
     val crossfadeDureeSec by viewModel.crossfadeDureeSec.collectAsState()
+    val equalizerEnabled by viewModel.equalizerEnabled.collectAsState()
+    val equalizerBandsDb by viewModel.equalizerBandsDb.collectAsState()
     val identificationAuto by viewModel.identificationAuto.collectAsState()
     val geminiAudioActif by viewModel.geminiAudioActif.collectAsState()
     val geminiKeyConfigured by viewModel.geminiKeyConfigured.collectAsState()
@@ -214,6 +235,13 @@ fun KintanaApp(viewModel: MainViewModel) {
     val compteGoogle by viewModel.googleAccountEmail.collectAsState()
     val sauvegardeEnCours by viewModel.sauvegardeEnCours.collectAsState()
     val messageSauvegarde by viewModel.messageSauvegarde.collectAsState()
+
+    val drawerState = androidx.compose.material3.rememberDrawerState(
+        initialValue = androidx.compose.material3.DrawerValue.Closed
+    )
+    val uiScope = rememberCoroutineScope()
+    var afficherAPropos by remember { mutableStateOf(false) }
+    val ouvrirTiroirProfil: () -> Unit = { uiScope.launch { drawerState.open() } }
 
     var songMetadonnees by remember { mutableStateOf<Song?>(null) }
     var pochetteSelectionnee by remember(songMetadonnees?.id) { mutableStateOf<Uri?>(null) }
@@ -250,6 +278,56 @@ fun KintanaApp(viewModel: MainViewModel) {
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
+        ModalNavigationDrawer(
+            drawerState = drawerState,
+            scrimColor = Color.Black.copy(alpha = 0.62f),
+            drawerContent = {
+                ModalDrawerSheet(drawerContainerColor = KintanaNoirSurface) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 22.dp, vertical = 28.dp)
+                    ) {
+                        Text("KINTANA", color = KintanaOr, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(5.dp))
+                        Text("L’aléatoire qui connaît tes goûts.", color = KintanaGrisTexte, fontSize = 12.sp)
+                    }
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(KintanaNoirBordure))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                uiScope.launch {
+                                    drawerState.close()
+                                    viewModel.ouvrirParametres()
+                                }
+                            }
+                            .padding(horizontal = 22.dp, vertical = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        androidx.compose.material3.Icon(Icons.Default.Settings, contentDescription = null, tint = KintanaOr)
+                        Spacer(Modifier.width(16.dp))
+                        Text("Réglages", color = KintanaBlanc, fontSize = 15.sp)
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                uiScope.launch { drawerState.close() }
+                                afficherAPropos = true
+                            }
+                            .padding(horizontal = 22.dp, vertical = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        androidx.compose.material3.Icon(Icons.Default.Info, contentDescription = null, tint = KintanaOr)
+                        Spacer(Modifier.width(16.dp))
+                        Text("À propos", color = KintanaBlanc, fontSize = 15.sp)
+                    }
+                }
+            }
+        ) {
         Scaffold(
             containerColor = KintanaNoirFond,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
@@ -288,6 +366,7 @@ fun KintanaApp(viewModel: MainViewModel) {
                         selectedSubTab = selectedSubTab,
                         searchQuery = searchQuery,
                         playlists = playlists,
+                        customCategories = customCategories,
                         playlistSelectionnee = playlistSelectionnee,
                         songsPlaylistSelectionnee = songsPlaylistSelectionnee,
                         onSubTabSelected = { viewModel.selectSubTab(it) },
@@ -303,13 +382,17 @@ fun KintanaApp(viewModel: MainViewModel) {
                         onOuvrirPlaylist = { viewModel.ouvrirPlaylist(it) },
                         onFermerPlaylist = { viewModel.fermerPlaylist() },
                         onCreerPlaylist = { viewModel.creerPlaylist(it) },
+                        onCreerCategorie = { viewModel.creerCategoriePersonnalisee(it) },
                         onRenommerPlaylist = { id, nom -> viewModel.renommerPlaylist(id, nom) },
                         onSupprimerPlaylist = { viewModel.supprimerPlaylist(it) },
                         onRetirerDePlaylist = { playlistId, songId ->
                             viewModel.retirerSongPlaylist(playlistId, songId)
                         },
                         onRefresh = { viewModel.rechargerBibliotheque() },
-                        onOpenSettings = { viewModel.ouvrirParametres() }
+                        onOpenSettings = ouvrirTiroirProfil,
+                        onClassifyManually = { ids, classification ->
+                            viewModel.classerManuellement(ids, classification)
+                        }
                     )
 
                     1 -> EcranVideo(
@@ -325,20 +408,22 @@ fun KintanaApp(viewModel: MainViewModel) {
                         onPreviousClick = { viewModel.jouerVideoPrecedente() },
                         onNextClick = { viewModel.jouerVideoSuivante() },
                         onSeekTo = { viewModel.seekVideoTo(it) },
-                        onOpenSettings = { viewModel.ouvrirParametres() }
+                        onOpenSettings = ouvrirTiroirProfil
                     )
 
                     2 -> EcranNotes(
                         songs = songs,
                         onSongClick = { viewModel.playSong(it) },
                         onRatingChange = { songId, rating -> viewModel.setRating(songId, rating) },
-                        onOpenSettings = { viewModel.ouvrirParametres() }
+                        onOpenSettings = ouvrirTiroirProfil
                     )
 
                     else -> EcranParametres(
                         themeMode = themeMode,
                         crossfadeActif = crossfadeActif,
                         crossfadeDureeSec = crossfadeDureeSec,
+                        equalizerEnabled = equalizerEnabled,
+                        equalizerBandsDb = equalizerBandsDb,
                         identificationAuto = identificationAuto,
                         geminiAudioActif = geminiAudioActif,
                         geminiKeyConfigured = geminiKeyConfigured,
@@ -353,6 +438,8 @@ fun KintanaApp(viewModel: MainViewModel) {
                         onThemeChange = { viewModel.setThemeMode(it) },
                         onCrossfadeToggle = { viewModel.setCrossfadeActif(it) },
                         onCrossfadeDureeChange = { viewModel.setCrossfadeDureeSec(it) },
+                        onEqualizerEnabledChange = { viewModel.setEqualizerEnabled(it) },
+                        onEqualizerBandChange = { index, db -> viewModel.setEqualizerBandDb(index, db) },
                         onIdentificationAutoChange = { viewModel.setIdentificationAuto(it) },
                         onGeminiAudioChange = { viewModel.setGeminiAudioActif(it) },
                         onSaveGeminiKey = { viewModel.enregistrerCleGemini(it) },
@@ -370,6 +457,7 @@ fun KintanaApp(viewModel: MainViewModel) {
                 }
             }
         }
+        }
 
         AnimatedVisibility(
             visible = isNowPlayingExpanded && currentSong != null,
@@ -385,6 +473,8 @@ fun KintanaApp(viewModel: MainViewModel) {
                 modeRepetition = modeRepetition,
                 paroles = lyrics,
                 nombreFile = queue.size,
+                sleepTimerRemainingSeconds = sleepTimerRemainingSeconds,
+                customCategories = customCategories,
                 onCloseClick = { viewModel.setNowPlayingExpanded(false) },
                 onPlayPauseClick = { viewModel.togglePlayPause() },
                 onPreviousClick = { viewModel.jouerPrecedente() },
@@ -402,9 +492,31 @@ fun KintanaApp(viewModel: MainViewModel) {
                 onModifierMetadonnees = { songMetadonnees = it },
                 onModifierParoles = { ouvrirEditionParoles(it) },
                 onChercherParolesEnLigne = { viewModel.chercherParolesEnLigne(it) },
-                onEnregistrerParolesEnLigne = { viewModel.enregistrerParolesEnLigne(it.id) }
+                onEnregistrerParolesEnLigne = { viewModel.enregistrerParolesEnLigne(it.id) },
+                onSetSleepTimer = { viewModel.demarrerMinuteurSommeil(it) },
+                onCancelSleepTimer = { viewModel.annulerMinuteurSommeil() },
+                onClassifySong = { song, classification ->
+                    viewModel.classerManuellement(setOf(song.id), classification)
+                }
             )
         }
+    }
+
+    if (afficherAPropos) {
+        AlertDialog(
+            onDismissRequest = { afficherAPropos = false },
+            title = { Text("À propos de KINTANA", color = KintanaOr, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "KINTANA est un lecteur musical conçu pour votre bibliothèque locale et l’écoute hors ligne.\n\nL’aléatoire qui connaît tes goûts.",
+                    color = KintanaBlanc
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { afficherAPropos = false }) { Text("Fermer", color = KintanaOr) }
+            },
+            containerColor = KintanaNoirSurface
+        )
     }
 
     val proposition = propositionIdentification

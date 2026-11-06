@@ -5,6 +5,9 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import com.omik.myapplication.data.model.Playlist
+import com.omik.myapplication.data.model.ContentClassification
+import com.omik.myapplication.data.model.ContentType
+import com.omik.myapplication.data.model.CustomCategory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -33,7 +36,7 @@ class KintanaDb private constructor(context: Context) :
 
     companion object {
         private const val DB_NAME = "kintana_player.db"
-        private const val DB_VERSION = 3
+        private const val DB_VERSION = 5
 
         @Volatile
         private var instance: KintanaDb? = null
@@ -108,6 +111,8 @@ class KintanaDb private constructor(context: Context) :
         )
 
         creerTablesSupplementaires(db)
+        creerTableClassifications(db)
+        creerTablesCategoriesPersonnalisees(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -117,11 +122,163 @@ class KintanaDb private constructor(context: Context) :
         if (oldVersion == 2) {
             db.execSQL("ALTER TABLE metadata_overrides ADD COLUMN cover_path TEXT")
         }
+        if (oldVersion < 4) {
+            creerTableClassifications(db)
+        }
+        if (oldVersion < 5) {
+            creerTablesCategoriesPersonnalisees(db)
+        }
+    }
+
+    private fun creerTableClassifications(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS content_classifications (
+                song_id INTEGER PRIMARY KEY,
+                content_type TEXT NOT NULL,
+                is_classical INTEGER NOT NULL DEFAULT 0,
+                is_instrumental INTEGER NOT NULL DEFAULT 0,
+                classified_at INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+    }
+
+    private fun creerTablesCategoriesPersonnalisees(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS custom_categories (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+                created_at INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS custom_category_tracks (
+                category_id INTEGER NOT NULL,
+                song_id INTEGER NOT NULL,
+                PRIMARY KEY (category_id, song_id),
+                FOREIGN KEY (category_id) REFERENCES custom_categories (id) ON DELETE CASCADE
+            )
+            """.trimIndent()
+        )
     }
 
     private fun creerTablesSupplementaires(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE IF NOT EXISTS metadata_overrides (song_id INTEGER PRIMARY KEY, title TEXT, artist TEXT, album TEXT, genre TEXT, cover_path TEXT, updated_at INTEGER NOT NULL)")
         db.execSQL("CREATE TABLE IF NOT EXISTS lyrics (song_id INTEGER PRIMARY KEY, content TEXT NOT NULL, updated_at INTEGER NOT NULL)")
+    }
+
+    /** Classement local exporté lors d'un scan; absent signifie « à classer ». */
+    suspend fun getAllContentClassifications(): Map<Long, ContentClassification> =
+        withContext(Dispatchers.IO) {
+            val result = mutableMapOf<Long, ContentClassification>()
+            val categoryIdsBySong = chargerIdsCategoriesParChanson(readableDatabase)
+            readableDatabase.rawQuery(
+                "SELECT song_id, content_type, is_classical, is_instrumental FROM content_classifications",
+                null
+            ).use { cursor ->
+                while (cursor.moveToNext()) {
+                    result[cursor.getLong(0)] = ContentClassification(
+                        type = ContentType.fromStorage(cursor.getString(1)),
+                        isClassical = cursor.getInt(2) != 0,
+                        isInstrumental = cursor.getInt(3) != 0,
+                        customCategoryIds = categoryIdsBySong[cursor.getLong(0)].orEmpty()
+                    )
+                }
+            }
+            result
+        }
+
+    suspend fun getContentClassification(songId: Long): ContentClassification? =
+        withContext(Dispatchers.IO) {
+            readableDatabase.rawQuery(
+                "SELECT content_type, is_classical, is_instrumental FROM content_classifications WHERE song_id = ?",
+                arrayOf(songId.toString())
+            ).use { cursor ->
+                if (!cursor.moveToFirst()) null else ContentClassification(
+                    type = ContentType.fromStorage(cursor.getString(0)),
+                    isClassical = cursor.getInt(1) != 0,
+                    isInstrumental = cursor.getInt(2) != 0,
+                    customCategoryIds = chargerIdsCategoriesParChanson(readableDatabase)[songId].orEmpty()
+                )
+            }
+        }
+
+    suspend fun setContentClassification(songId: Long, classification: ContentClassification): Unit =
+        withContext(Dispatchers.IO) {
+            val values = ContentValues().apply {
+                put("song_id", songId)
+                put("content_type", classification.type.name)
+                put("is_classical", if (classification.isClassical) 1 else 0)
+                put("is_instrumental", if (classification.isInstrumental) 1 else 0)
+                put("classified_at", System.currentTimeMillis())
+            }
+            val db = writableDatabase
+            db.beginTransaction()
+            try {
+                db.insertWithOnConflict(
+                    "content_classifications", null, values, SQLiteDatabase.CONFLICT_REPLACE
+                )
+                db.delete("custom_category_tracks", "song_id = ?", arrayOf(songId.toString()))
+                classification.customCategoryIds.distinct().forEach { categoryId ->
+                    val categoryExists = db.rawQuery(
+                        "SELECT 1 FROM custom_categories WHERE id = ?",
+                        arrayOf(categoryId.toString())
+                    ).use { it.moveToFirst() }
+                    if (categoryExists) {
+                        db.insertWithOnConflict(
+                            "custom_category_tracks",
+                            null,
+                            ContentValues().apply {
+                                put("category_id", categoryId)
+                                put("song_id", songId)
+                            },
+                            SQLiteDatabase.CONFLICT_REPLACE
+                        )
+                    }
+                }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+        }
+
+    suspend fun getCustomCategories(): List<CustomCategory> = withContext(Dispatchers.IO) {
+        val categories = mutableListOf<CustomCategory>()
+        readableDatabase.rawQuery(
+            "SELECT id, name FROM custom_categories ORDER BY id ASC",
+            null
+        ).use { cursor ->
+            while (cursor.moveToNext()) categories += CustomCategory(cursor.getLong(0), cursor.getString(1))
+        }
+        categories
+    }
+
+    /** Retourne null si le nom est vide ou déjà utilisé (sans tenir compte de la casse). */
+    suspend fun creerCategoriePersonnalisee(name: String): CustomCategory? = withContext(Dispatchers.IO) {
+        val cleanName = name.trim()
+        if (cleanName.isBlank()) return@withContext null
+        val values = ContentValues().apply {
+            put("name", cleanName)
+            put("created_at", System.currentTimeMillis())
+        }
+        val id = writableDatabase.insertWithOnConflict(
+            "custom_categories", null, values, SQLiteDatabase.CONFLICT_IGNORE
+        )
+        if (id == -1L) null else CustomCategory(id, cleanName)
+    }
+
+    private fun chargerIdsCategoriesParChanson(db: SQLiteDatabase): Map<Long, Set<Long>> {
+        val result = mutableMapOf<Long, MutableSet<Long>>()
+        db.rawQuery("SELECT song_id, category_id FROM custom_category_tracks", null).use { cursor ->
+            while (cursor.moveToNext()) {
+                result.getOrPut(cursor.getLong(0)) { mutableSetOf() }.add(cursor.getLong(1))
+            }
+        }
+        return result
     }
 
     /* =========================================================================

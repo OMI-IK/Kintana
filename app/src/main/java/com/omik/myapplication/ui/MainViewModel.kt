@@ -40,6 +40,8 @@ import com.omik.myapplication.data.metadata.AudioTagWriter
 import com.omik.myapplication.data.model.LyricsUiState
 import com.omik.myapplication.data.model.ModeLecture
 import com.omik.myapplication.data.model.ModeRepetition
+import com.omik.myapplication.data.model.ContentClassification
+import com.omik.myapplication.data.model.CustomCategory
 import com.omik.myapplication.data.model.Playlist
 import com.omik.myapplication.data.model.Song
 import com.omik.myapplication.data.model.Video
@@ -52,6 +54,7 @@ import com.omik.myapplication.data.recognition.GeminiAudioResult
 import com.omik.myapplication.data.recognition.GeminiKeyVault
 import com.omik.myapplication.data.recognition.LocalChromaprintFingerprinter
 import com.omik.myapplication.data.recognition.MetadataQuality
+import com.omik.myapplication.data.recognition.CoverArtArchiveClient
 import com.omik.myapplication.data.recognition.MusicBrainzLookupClient
 import com.omik.myapplication.data.recognition.MusicBrainzResult
 import com.omik.myapplication.data.scanner.MediaStoreScanner
@@ -106,17 +109,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val geminiVault = GeminiKeyVault(application)
     private val geminiAnalyzer = GeminiAudioAnalyzer(application)
     private val musicBrainz = MusicBrainzLookupClient(application)
+    private val coverArtArchive = CoverArtArchiveClient(application)
     private val _geminiKeyConfigured = MutableStateFlow(geminiVault.hasKey())
     val geminiKeyConfigured = _geminiKeyConfigured.asStateFlow()
     private val connectivity = application.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-    private val wifiValide = MutableStateFlow(acoustId.hasValidatedWifi())
+    private val _wifiValide = MutableStateFlow(acoustId.hasValidatedWifi())
+    val wifiValide = _wifiValide.asStateFlow()
     private var wifiCallbackInscrit = false
     private val wifiCallback = object : ConnectivityManager.NetworkCallback() {
-        override fun onAvailable(network: Network) { wifiValide.value = acoustId.hasValidatedWifi() }
+        override fun onAvailable(network: Network) { _wifiValide.value = acoustId.hasValidatedWifi() }
         override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
-            wifiValide.value = acoustId.hasValidatedWifi()
+            _wifiValide.value = acoustId.hasValidatedWifi()
         }
-        override fun onLost(network: Network) { wifiValide.value = acoustId.hasValidatedWifi() }
+        override fun onLost(network: Network) { _wifiValide.value = acoustId.hasValidatedWifi() }
     }
     private val recherchesTerminees = mutableSetOf<Long>()
     private val recherchesGeminiTerminees = mutableSetOf<Long>()
@@ -139,6 +144,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val themeMode = preferences.themeMode
     val crossfadeActif = preferences.crossfadeActif
     val crossfadeDureeSec = preferences.crossfadeDureeSec
+    val equalizerEnabled = preferences.equalizerEnabled
+    val equalizerBandsDb = preferences.equalizerBandsDb
     val ponderationNotes = preferences.ponderationNotes
     val antiRepetition = preferences.antiRepetition
     val decouvertePrioritaire = preferences.decouvertePrioritaire
@@ -155,6 +162,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _playlists = MutableStateFlow<List<Playlist>>(emptyList())
     val playlists = _playlists.asStateFlow()
 
+    private val _customCategories = MutableStateFlow<List<CustomCategory>>(emptyList())
+    val customCategories = _customCategories.asStateFlow()
+
     private val _playlistSelectionnee = MutableStateFlow<Playlist?>(null)
     val playlistSelectionnee = _playlistSelectionnee.asStateFlow()
 
@@ -164,6 +174,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // Lecture audio
     private val _currentSong = MutableStateFlow<Song?>(null)
     val currentSong = _currentSong.asStateFlow()
+
+    private val _sleepTimerRemainingSeconds = MutableStateFlow<Int?>(null)
+    val sleepTimerRemainingSeconds = _sleepTimerRemainingSeconds.asStateFlow()
 
     private val _isPlaying = MutableStateFlow(false)
     val isPlaying = _isPlaying.asStateFlow()
@@ -250,6 +263,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var crossfadePreparationJob: Job? = null
     private var crossfadeFadeJob: Job? = null
     private var nextSongJob: Job? = null
+    private var sleepTimerJob: Job? = null
 
     /** Évite d'enregistrer plusieurs fois l'écoute à 50 % pour la même piste. */
     private var ecoute50Comptabilisee = false
@@ -268,6 +282,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
             val service = (binder as? PlaybackService.LocalBinder)?.service ?: return
             playbackService = service
+            service.setEqualizerSettings(preferences.equalizerEnabled.value, preferences.equalizerBandsDb.value)
             val lecteur = service.currentPlayer
             lecteur.currentMediaItem?.mediaId?.let { transitionGuard.startOccurrence(it) }
             observerLecteur(lecteur)
@@ -317,9 +332,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         try {
             connectivity?.registerDefaultNetworkCallback(wifiCallback)
             wifiCallbackInscrit = connectivity != null
-            wifiValide.value = acoustId.hasValidatedWifi()
+            _wifiValide.value = acoustId.hasValidatedWifi()
         } catch (_: SecurityException) {
-            wifiValide.value = false
+            _wifiValide.value = false
         }
         observerIdentification()
     }
@@ -410,7 +425,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                         val artiste = if (manquants.artist) match.artist else "Inconnu"
                                         val album = if (manquants.album) match.album else "Inconnu"
                                         if (titre == "Inconnu" && artiste == "Inconnu" && album == "Inconnu") null
-                                        else AcoustIdSuggestion(titre, artiste, album, match.releaseType, 0.0, match.url)
+                                        else AcoustIdSuggestion(
+                                            title = titre,
+                                            artist = artiste,
+                                            releaseGroup = album,
+                                            releaseGroupType = match.releaseType,
+                                            score = 0.0,
+                                            sourceUrl = match.url,
+                                            releaseGroupMbid = match.releaseGroupMbid
+                                        )
                                     }
                                     if (candidats.isNotEmpty() && _currentSong.value?.id == id && geminiAudioActif.value) {
                                         _propositionIdentification.value = PropositionIdentification(
@@ -462,6 +485,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         preferences.setGeminiAudioActif(actif)
     }
 
+    fun setEqualizerEnabled(enabled: Boolean) {
+        preferences.setEqualizerEnabled(enabled)
+        appliquerReglagesEqualiseur()
+    }
+
+    fun setEqualizerBandDb(index: Int, valueDb: Float) {
+        val bands = preferences.equalizerBandsDb.value.toMutableList()
+        if (index !in bands.indices) return
+        bands[index] = valueDb.coerceIn(-12f, 12f)
+        preferences.setEqualizerBandsDb(bands)
+        appliquerReglagesEqualiseur()
+    }
+
+    private fun appliquerReglagesEqualiseur() {
+        playbackService?.setEqualizerSettings(
+            preferences.equalizerEnabled.value,
+            preferences.equalizerBandsDb.value
+        )
+    }
+
+    /** Classement entièrement manuel; seules les étiquettes sont stockées localement. */
+    fun classerManuellement(songIds: Set<Long>, classification: ContentClassification) {
+        if (songIds.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            songIds.forEach { songId -> db.setContentClassification(songId, classification) }
+            withContext(Dispatchers.Main) {
+                _songs.value = _songs.value.map { song ->
+                    if (song.id in songIds) song.copy(contentClassification = classification) else song
+                }
+                _uiMessages.tryEmit("Classement enregistré sur cet appareil; aucun audio n’a été envoyé.")
+            }
+        }
+    }
+
     fun enregistrerCleGemini(cle: String) {
         viewModelScope.launch(Dispatchers.IO) {
             val saved = geminiVault.save(cle)
@@ -500,21 +557,81 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 .firstOrNull { it.id == proposition.songId } ?: return@launch
             val manque = MetadataQuality.inspect(song.title, song.artist, song.album, song.path)
             fun valeurUtile(value: String): String? = value.trim().takeIf { it.isNotBlank() && it != "Inconnu" }
-            val titre = if (manque.title) valeurUtile(suggestion.title) else null
-            val artiste = if (manque.artist) valeurUtile(suggestion.artist) else null
-            val album = if (manque.album) valeurUtile(suggestion.releaseGroup) else null
-            if (titre == null && artiste == null && album == null) return@launch
             val ancien = db.getAllMetadataOverrides()[song.id]
-            db.setMetadataOverride(song.id, titre ?: ancien?.title, artiste ?: ancien?.artist,
-                album ?: ancien?.album, ancien?.genre, ancien?.coverPath)
+            // Une surcharge non vide est considérée comme un choix local explicite,
+            // même si son texte ressemble au nom du fichier.
+            val titre = if (manque.title && ancien?.title.isNullOrBlank()) valeurUtile(suggestion.title) else null
+            val artiste = if (manque.artist && ancien?.artist.isNullOrBlank()) valeurUtile(suggestion.artist) else null
+            val album = if (manque.album && ancien?.album.isNullOrBlank()) valeurUtile(suggestion.releaseGroup) else null
+
+            val anciennePochetteExiste = ancien?.coverPath?.let { File(it).isFile } == true
+            val pochetteManquante = song.albumArtUri == null && !anciennePochetteExiste
+            val telechargementPochette = if (pochetteManquante) {
+                suggestion.releaseGroupMbid?.let { coverArtArchive.downloadFront(it) }
+            } else null
+            val nouvellePochette = telechargementPochette?.let { enregistrerPochetteIdentifiee(song.id, it) }
+
+            if (titre == null && artiste == null && album == null && nouvellePochette == null) {
+                _uiMessages.tryEmit("Aucune information manquante n’a pu être complétée; vos données existantes sont conservées.")
+                return@launch
+            }
+
+            val cheminPochette = nouvellePochette ?: ancien?.coverPath
+            db.setMetadataOverride(
+                songId = song.id,
+                title = titre ?: ancien?.title,
+                artist = artiste ?: ancien?.artist,
+                album = album ?: ancien?.album,
+                genre = ancien?.genre,
+                coverPath = cheminPochette
+            )
             val transformer: (Song) -> Song = {
-                if (it.id == song.id) it.copy(title = titre ?: it.title, artist = artiste ?: it.artist, album = album ?: it.album) else it
+                if (it.id == song.id) it.copy(
+                    title = titre ?: it.title,
+                    artist = artiste ?: it.artist,
+                    album = album ?: it.album,
+                    coverPath = nouvellePochette ?: it.coverPath,
+                    albumArtUri = nouvellePochette?.let { path -> Uri.fromFile(File(path)) } ?: it.albumArtUri
+                ) else it
             }
             _songs.value = _songs.value.map(transformer)
             _queue.value = _queue.value.map(transformer)
             _songsPlaylistSelectionnee.value = _songsPlaylistSelectionnee.value.map(transformer)
             _currentSong.value = _currentSong.value?.let(transformer)
-            _uiMessages.tryEmit("Informations ajoutées dans KINTANA. Le fichier audio n’a pas été modifié.")
+            val changements = buildList {
+                if (titre != null) add("titre")
+                if (artiste != null) add("artiste")
+                if (album != null) add("album")
+                if (nouvellePochette != null) add("pochette")
+            }
+            val description = changements.joinToString(", ")
+            val notePochette = if (pochetteManquante && nouvellePochette == null) {
+                " La pochette n’a pas pu être récupérée (Wi-Fi validé ou image indisponible)."
+            } else ""
+            _uiMessages.tryEmit("Mis à jour dans KINTANA : $description. Le fichier audio et ses tags n’ont pas été modifiés.$notePochette")
+        }
+    }
+
+    private suspend fun enregistrerPochetteIdentifiee(
+        songId: Long,
+        cover: CoverArtArchiveClient.DownloadedCover
+    ): String? = withContext(Dispatchers.IO) {
+        val directory = File(getApplication<Application>().filesDir, "covers")
+        if (!directory.exists() && !directory.mkdirs()) return@withContext null
+        val temporary = File(directory, "$songId-${System.currentTimeMillis()}.tmp")
+        val destination = File(directory, "$songId-${System.currentTimeMillis()}.${cover.extension}")
+        try {
+            temporary.outputStream().use { it.write(cover.bytes) }
+            if (temporary.length() == 0L || !temporary.renameTo(destination)) {
+                temporary.delete()
+                null
+            } else destination.absolutePath
+        } catch (cancelled: CancellationException) {
+            temporary.delete()
+            throw cancelled
+        } catch (_: Exception) {
+            temporary.delete()
+            null
         }
     }
 
@@ -614,6 +731,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 chansonEnCours != null && nouvellesChansons.none { it.id == chansonEnCours.id }
             ) nouvellesChansons + chansonEnCours else nouvellesChansons
             _songs.value = chansonsAvecLectureEnCours
+            _customCategories.value = db.getCustomCategories()
             _videos.value = scanner.scanVideos()
             verifierExamenMensuel(chansonsAvecLectureEnCours)
             rechargerPlaylistsInterne()
@@ -754,6 +872,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         if (ctrl.playWhenReady) ctrl.pause() else ctrl.play()
         _isPlaying.value = ctrl.playWhenReady
+    }
+
+    fun demarrerMinuteurSommeil(minutes: Int) {
+        annulerMinuteurSommeil()
+        val dureeSecondes = minutes.coerceIn(1, 180) * 60
+        _sleepTimerRemainingSeconds.value = dureeSecondes
+        sleepTimerJob = viewModelScope.launch {
+            for (remaining in dureeSecondes downTo 1) {
+                delay(1_000L)
+                _sleepTimerRemainingSeconds.value = remaining - 1
+            }
+            annulerCrossfade()
+            controller?.pause()
+            playbackService?.sparePlayer?.pause()
+            _isPlaying.value = false
+            arreterPollingPosition()
+            _sleepTimerRemainingSeconds.value = null
+            sleepTimerJob = null
+            _uiMessages.tryEmit("Minuteur terminé : la lecture est en pause.")
+        }
+    }
+
+    fun annulerMinuteurSommeil() {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        _sleepTimerRemainingSeconds.value = null
     }
 
     fun seekTo(positionMs: Long) {
@@ -1052,6 +1196,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             db.creerPlaylist(propre)
             rechargerPlaylistsInterne()
+        }
+    }
+
+    fun creerCategoriePersonnalisee(nom: String) {
+        val propre = nom.trim()
+        if (propre.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val nouvelle = db.creerCategoriePersonnalisee(propre)
+            val categories = db.getCustomCategories()
+            withContext(Dispatchers.Main) {
+                _customCategories.value = categories
+                if (nouvelle == null) {
+                    _uiMessages.tryEmit("Cette catégorie existe déjà ou son nom est invalide.")
+                } else {
+                    _uiMessages.tryEmit("Catégorie « ${nouvelle.name} » créée sur cet appareil.")
+                }
+            }
         }
     }
 
@@ -1895,6 +2056,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         arreterPollingVideo()
         crossfadePreparationJob?.cancel()
         annulerCrossfade()
+        annulerMinuteurSommeil()
         lyricsJob?.cancel()
         nextSongJob?.cancel()
         lecteurObserve?.let { lecteur -> listenerLecteur?.let(lecteur::removeListener) }

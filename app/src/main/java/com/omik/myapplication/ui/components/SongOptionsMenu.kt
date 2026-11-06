@@ -19,10 +19,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.RemoveCircleOutline
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -60,6 +62,9 @@ fun SongOptionsMenu(
     onAjouterPlaylist: () -> Unit,
     onModifierMetadonnees: () -> Unit,
     onParoles: () -> Unit,
+    onClasser: (() -> Unit)? = null,
+    onMinuteurSommeil: (() -> Unit)? = null,
+    minuteurLibelle: String = "Minuteur de sommeil",
     onVoirAlbum: (() -> Unit)? = null,
     onVoirArtiste: (() -> Unit)? = null,
     onRetirerPlaylist: (() -> Unit)? = null
@@ -74,6 +79,12 @@ fun SongOptionsMenu(
         OptionMenu("Ajouter à une playlist", Icons.AutoMirrored.Filled.PlaylistAdd, onAjouterPlaylist, onDismiss)
         OptionMenu("Modifier les métadonnées", Icons.Default.Edit, onModifierMetadonnees, onDismiss)
         OptionMenu("Paroles", Icons.Default.Description, onParoles, onDismiss)
+        onClasser?.let { action ->
+            OptionMenu("Classer le contenu", Icons.Default.LibraryMusic, action, onDismiss)
+        }
+        onMinuteurSommeil?.let { action ->
+            OptionMenu(minuteurLibelle, Icons.Default.Timer, action, onDismiss)
+        }
         onVoirAlbum?.let { action ->
             OptionMenu("Voir l'album", Icons.Default.Album, action, onDismiss)
         }

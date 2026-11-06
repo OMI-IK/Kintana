@@ -1,18 +1,22 @@
 # KINTANA — fonctionnalités et état du projet
 
-Ce document décrit le code présent dans le dépôt. « Implémenté » signifie que le parcours ou sa logique est raccordé dans l’application; cela ne remplace pas un essai sur appareil ni une validation d’un service externe.
+Ce document décrit le code présent dans le dépôt. « Implémenté » signifie que le parcours ou sa logique est raccordé dans l’application; cela ne remplace pas un essai sur appareil ni la validation d’un service externe.
 
 ## Fonctions présentes
 
 ### Bibliothèque et lecture locale
 
-KINTANA indexe les morceaux et vidéos accessibles sur l’appareil, affiche les sections musique (titres, albums, artistes, genres et playlists) et fournit recherche, notes par demi-étoiles, playlists et édition locale de métadonnées. La lecture audio s’appuie sur Media3 et un service de session de lecture; les vidéos ont leur propre parcours de lecture. Les notes, réglages, playlists, métadonnées modifiées et paroles sont conservés localement.
+KINTANA indexe les morceaux et vidéos accessibles sur l’appareil, affiche les sections musique (titres, albums, artistes, genres et playlists) et fournit recherche, notes par demi-étoiles, playlists et édition locale de métadonnées. Dans les listes Titres, Classique, Instrumental et Podcasts, l’utilisateur peut sélectionner un ou plusieurs morceaux, tout sélectionner dans la liste affichée, puis modifier manuellement leur classement. Les éléments classés comme Podcast, Classique ou Instrumental n’apparaissent plus dans l’onglet général Titres; Classique et Instrumental peuvent se chevaucher. Les étiquettes sont sauvegardées dans SQLite et restent disponibles hors ligne. Aucun fichier audio n’est envoyé pour choisir ces catégories.
 
 La file permet de choisir un titre, le lire ensuite, ajouter des morceaux, les réordonner, retirer un élément avec annulation ou vider la file. Les commandes de lecture et les modes de répétition sont raccordés à l’écran de lecture en cours.
 
 ### Fondu enchaîné
 
-Le crossfade est implémenté avec deux lecteurs, un titre entrant préchargé et une durée réglable de 2 à 12 secondes. Le code protège les transitions contre les événements périmés et les changements de file; il prévoit un retour à la lecture normale si le préchargement échoue. Le correctif est intégré. Les tests vérifient les garde-fous et scénarios de logique, mais ne remplacent pas un test audio de bout en bout sur plusieurs appareils.
+Le crossfade est implémenté avec deux lecteurs, un titre entrant préchargé et une durée réglable de 2 à 12 secondes. Le code protège les transitions contre les événements périmés et les changements de file; il prévoit un retour à la lecture normale si le préchargement échoue. Les tests vérifient les garde-fous et scénarios de logique, mais ne remplacent pas un test audio de bout en bout sur plusieurs appareils.
+
+### Minuteur de sommeil et égaliseur
+
+L’écran de lecture permet de programmer une pause après 15, 30, 45, 60 ou 90 minutes, d’afficher le temps restant et d’annuler le minuteur. À l’échéance, la lecture est mise en pause et le crossfade en cours est arrêté proprement. L’égaliseur Android comprend cinq bandes réglables; l’activation et les niveaux sont conservés localement et appliqués aux deux lecteurs afin de préserver le crossfade. La disponibilité de l’effet audio peut dépendre de l’appareil et doit être vérifiée sur téléphone.
 
 ### Notes et sélection intelligente
 
@@ -32,17 +36,17 @@ La sauvegarde contient les notes et préférences KINTANA. Elle ne contient pas 
 
 ### Identification musicale
 
-L’identification principale calcule une empreinte Chromaprint sur l’appareil à partir du morceau en cours lorsque des métadonnées sont incomplètes. Le décodeur traite au plus les deux premières minutes. Après consentement, AcoustID reçoit l’empreinte et la durée, jamais l’audio via ce parcours; les requêtes sont limitées à un Wi-Fi validé. Une proposition est montrée à l’utilisateur, qui choisit de compléter les champs manquants. L’application ne modifie pas le fichier audio.
+L’identification principale calcule une empreinte Chromaprint sur l’appareil à partir du morceau en cours lorsque des métadonnées sont incomplètes. Le décodeur traite au plus les deux premières minutes. Après consentement, AcoustID reçoit l’empreinte et la durée, jamais l’audio via ce parcours; les requêtes sont limitées à un Wi-Fi validé. Après confirmation d’une proposition, KINTANA enregistre localement uniquement les champs manquants et non protégés par une correction locale non vide, met à jour la bibliothèque et indique les champs modifiés. Si la pochette est absente et qu’un identifiant de groupe MusicBrainz est fourni, KINTANA tente de récupérer sa couverture avant sur Wi-Fi validé et la stocke dans son espace privé. Les informations déjà renseignées et les tags du fichier audio ne sont pas remplacés.
 
 ### Gemini audio — facultatif et en cours de validation
 
 Gemini est un secours optionnel, désactivé par défaut, derrière un consentement distinct. Il demande une clé personnelle conservée chiffrée sur l’appareil et exclue des sauvegardes. Contrairement à AcoustID, ce parcours peut envoyer le fichier audio au service Gemini; il exige un Wi-Fi validé et limite la taille du fichier à 12 Mio. Une proposition doit ensuite être vérifiée dans le catalogue et confirmée par l’utilisateur.
 
-Le code du parcours est présent, mais aucune validation de bout en bout avec l’API réelle ni test d’intégration de cette chaîne n’est inclus dans la suite actuelle. Traitez donc Gemini comme expérimental/en cours de validation, et non comme une fonction garantie.
+Le code du parcours est présent, mais aucune validation de bout en bout avec l’API réelle ni test d’intégration de cette chaîne n’est inclus dans la suite actuelle. Traitez donc Gemini comme expérimental/en cours de validation, et non comme une fonction garantie. Ce parcours reste distinct du classement manuel des catégories.
 
 ### Interface et identité visuelle
 
-Les réglages proposent les thèmes sombre, clair et système, le crossfade, l’identification musicale, la connexion Google et la sauvegarde manuelle. L’icône adaptative et l’écran de lancement avec le slogan approuvé « L’aléatoire qui connaît tes goûts. » sont intégrés. Le manifeste affiche KINTANA comme nom de l’application; le nom du projet Gradle et une ressource inutilisée conservent encore la valeur générique `My Application`.
+Les réglages proposent les thèmes sombre, clair et système, le crossfade, l’égaliseur, l’identification musicale, la connexion Google et la sauvegarde manuelle. Une icône de profil placée à gauche ouvre un tiroir latéral contenant Réglages et À propos. Un bouton flottant sans libellé lance un titre choisi au hasard dans la section générale Titres. Les listes longues (bibliothèque, vidéos, Mes notes, file d’attente et paroles) — y compris la file ouverte depuis En cours — ainsi que les réglages affichent une poignée latérale temporaire qui permet le défilement rapide. Les titres trop longs défilent vers la gauche après deux secondes dans les listes, le mini-lecteur et l’écran En cours. L’icône adaptative et l’écran de lancement avec le slogan approuvé « L’aléatoire qui connaît tes goûts. » sont intégrés. Le manifeste affiche KINTANA comme nom de l’application; le nom du projet Gradle et une ressource inutilisée conservent encore la valeur générique `My Application`.
 
 ## Changements terminés dans le lot actuel
 
@@ -51,6 +55,10 @@ Les réglages proposent les thèmes sombre, clair et système, le crossfade, l�
 - Ajout des flux de connexion Google et de sauvegarde/restauration Drive manuelles.
 - Ajout de l’empreinte locale Chromaprint et du parcours de recherche AcoustID sur Wi-Fi.
 - Ajout du parcours Gemini audio facultatif, qui reste à valider avec le service réel.
+- Ajout du classement manuel multi-sélection, des onglets Classique/Instrumental/Podcasts et du stockage local hors ligne, sans envoi audio.
+- Ajout du minuteur de sommeil, de l’égaliseur cinq bandes et du défilement des titres longs après deux secondes.
+- Ajout du profil et du tiroir latéral gauche, du lancement aléatoire depuis Titres et des poignées de défilement rapide.
+- Application effective des métadonnées identifiées dans la bibliothèque et récupération facultative des pochettes manquantes sur Wi-Fi.
 - Ajout de l’icône adaptative, de l’écran de lancement et du slogan approuvé.
 - Ajout de tests pour le crossfade, la file, la qualité de métadonnées, le format de sauvegarde et le parsing AcoustID.
 
@@ -58,8 +66,6 @@ La version déclarée dans Gradle est `1.3` (code `4`). Cette valeur et le prés
 
 ## Vérifications et limites
 
-Pour ce lot, `bash ./gradlew clean testDebugUnitTest --no-daemon` a réussi : 46 tests unitaires, 0 échec et 0 erreur. Ils couvrent notamment les moteurs de file/crossfade, la sauvegarde versionnée, le parsing de réponses et les paroles. Ils ne couvrent pas une lecture audio complète sur appareil, l’autorisation ou les requêtes réseau Drive, l’API Gemini réelle ni toute la chaîne de reconnaissance native.
-
-`bash ./gradlew assembleDebug --no-daemon` a également réussi, en compilant les bibliothèques natives pour `arm64-v8a`, `armeabi-v7a` et `x86_64`. Le code Chromaprint tiers émet un avertissement de conversion C++ non bloquant.
+`bash ./gradlew testDebugUnitTest assembleDebug --no-daemon` a réussi pour ce lot. Les tests unitaires et la compilation Android passent; cela ne remplace pas les essais sur téléphone de la migration de base de données, de l’indexation MediaStore, des contrôles de l’égaliseur, du minuteur et de l’interface. Le parcours Gemini doit encore être vérifié avec une vraie clé.
 
 Les fonctions qui dépendent d’un décodeur Android, d’une configuration Google ou d’un service en ligne doivent encore être validées sur des appareils et comptes de test. Les résultats AcoustID et Gemini restent des suggestions dépendant des métadonnées et de la disponibilité des services.

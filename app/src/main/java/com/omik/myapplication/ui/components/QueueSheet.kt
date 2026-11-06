@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -161,7 +160,7 @@ fun QueueBottomSheet(
                         )
                     }
                 } else {
-                    LazyColumn(modifier = Modifier.fillMaxWidth()) {
+                    FastScrollLazyColumn(modifier = Modifier.fillMaxWidth()) {
                         itemsIndexed(file, key = { _, song -> song.id }) { index, song ->
                             val courant = index == indexCourant
                             var decalageX by remember(song.id) { mutableFloatStateOf(0f) }

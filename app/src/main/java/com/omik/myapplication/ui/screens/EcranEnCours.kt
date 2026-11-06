@@ -2,6 +2,7 @@ package com.omik.myapplication.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -15,8 +16,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -39,6 +38,7 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -49,6 +49,8 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -64,6 +66,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -74,8 +77,12 @@ import java.util.Locale
 import com.omik.myapplication.data.model.ModeLecture
 import com.omik.myapplication.data.model.ModeRepetition
 import com.omik.myapplication.data.model.Song
+import com.omik.myapplication.data.model.ContentClassification
+import com.omik.myapplication.data.model.CustomCategory
 import com.omik.myapplication.ui.components.RatingBar
 import com.omik.myapplication.ui.components.SongOptionsMenu
+import com.omik.myapplication.ui.components.ContentClassificationDialog
+import com.omik.myapplication.ui.components.FastScrollLazyColumn as LazyColumn
 import com.omik.myapplication.ui.theme.KintanaBlanc
 import com.omik.myapplication.ui.theme.KintanaGrisPiste
 import com.omik.myapplication.ui.theme.KintanaGrisTexte
@@ -98,6 +105,8 @@ fun EcranEnCours(
     modeRepetition: ModeRepetition,
     paroles: LyricsUiState,
     nombreFile: Int,
+    sleepTimerRemainingSeconds: Int?,
+    customCategories: List<CustomCategory>,
     onCloseClick: () -> Unit,
     onPlayPauseClick: () -> Unit,
     onPreviousClick: () -> Unit,
@@ -114,6 +123,9 @@ fun EcranEnCours(
     onModifierParoles: (Song) -> Unit,
     onChercherParolesEnLigne: (Song) -> Unit,
     onEnregistrerParolesEnLigne: (Song) -> Unit,
+    onSetSleepTimer: (Int) -> Unit,
+    onCancelSleepTimer: () -> Unit,
+    onClassifySong: (Song, ContentClassification) -> Unit,
     modifier: Modifier = Modifier
 ) {
     if (song == null) return
@@ -128,6 +140,10 @@ fun EcranEnCours(
     var dragPositionRatio by remember { mutableFloatStateOf(0f) }
     var onglet by remember { mutableIntStateOf(0) } // 0 : Lecture, 1 : Paroles
     var menuOuvert by remember(song.id) { mutableStateOf(false) }
+    var sleepTimerDialogOpen by remember { mutableStateOf(false) }
+    var customTimerMinutes by remember { mutableStateOf("20") }
+    var classificationDialogOpen by remember { mutableStateOf(false) }
+    val customMinutesValue = customTimerMinutes.toIntOrNull()?.takeIf { it in 1..180 }
 
     val progressRatio = if (durationMs > 0) {
         if (isDragging) dragPositionRatio else (currentPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
@@ -181,7 +197,12 @@ fun EcranEnCours(
                     onAjouterFile = { onAjouterFile(song) },
                     onAjouterPlaylist = { onAjouterPlaylist(song) },
                     onModifierMetadonnees = { onModifierMetadonnees(song) },
-                    onParoles = { onModifierParoles(song) }
+                    onParoles = { onModifierParoles(song) },
+                    onClasser = { classificationDialogOpen = true },
+                    onMinuteurSommeil = { sleepTimerDialogOpen = true },
+                    minuteurLibelle = sleepTimerRemainingSeconds?.let { remaining ->
+                        "Minuteur · %02d:%02d restant(s)".format(remaining / 60, remaining % 60)
+                    } ?: "Minuteur de sommeil"
                 )
             }
         }
@@ -246,8 +267,10 @@ fun EcranEnCours(
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.fillMaxWidth()
+            overflow = TextOverflow.Clip,
+            modifier = Modifier
+                .fillMaxWidth()
+                .basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 2_000)
         )
 
         Spacer(modifier = Modifier.height(4.dp))
@@ -501,6 +524,72 @@ fun EcranEnCours(
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 28.dp)
         )
+        if (sleepTimerDialogOpen) {
+            AlertDialog(
+                onDismissRequest = { sleepTimerDialogOpen = false },
+                containerColor = KintanaNoirSurface,
+                title = { Text("Minuteur de sommeil", color = KintanaOr) },
+                text = {
+                    Column {
+                        Text("Mettre la lecture en pause après :", color = KintanaBlanc)
+                        listOf(15, 30, 45, 60, 90).forEach { minutes ->
+                            TextButton(
+                                onClick = {
+                                    onSetSleepTimer(minutes)
+                                    sleepTimerDialogOpen = false
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text("$minutes minutes", color = KintanaBlanc) }
+                        }
+                        Text("Durée personnalisée (1 à 180 minutes)", color = KintanaGrisTexte)
+                        OutlinedTextField(
+                            value = customTimerMinutes,
+                            onValueChange = { value ->
+                                if (value.length <= 3 && value.all(Char::isDigit)) customTimerMinutes = value
+                            },
+                            label = { Text("Minutes") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        TextButton(
+                            enabled = customMinutesValue != null,
+                            onClick = {
+                                customMinutesValue?.let(onSetSleepTimer)
+                                sleepTimerDialogOpen = false
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Démarrer le minuteur personnalisé", color = KintanaOr) }
+                        if (sleepTimerRemainingSeconds != null) {
+                            TextButton(
+                                onClick = {
+                                    onCancelSleepTimer()
+                                    sleepTimerDialogOpen = false
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text("Annuler le minuteur", color = KintanaGrisTexte) }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { sleepTimerDialogOpen = false }) {
+                        Text("Fermer", color = KintanaOr)
+                    }
+                }
+            )
+        }
+        if (classificationDialogOpen) {
+            ContentClassificationDialog(
+                selectedCount = 1,
+                categories = customCategories,
+                initialClassification = song.contentClassification,
+                onDismiss = { classificationDialogOpen = false },
+                onSave = { classification ->
+                    onClassifySong(song, classification)
+                    classificationDialogOpen = false
+                }
+            )
+        }
     }
 }
 

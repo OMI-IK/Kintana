@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -56,12 +57,15 @@ import com.omik.myapplication.ui.theme.KintanaNoirSurface
 import com.omik.myapplication.ui.theme.KintanaNoirSurfaceElevee
 import com.omik.myapplication.ui.theme.KintanaOr
 import com.omik.myapplication.ui.theme.ThemeMode
+import com.omik.myapplication.ui.components.FastScrollVerticalIndicator
 
 @Composable
 fun EcranParametres(
     themeMode: ThemeMode,
     crossfadeActif: Boolean,
     crossfadeDureeSec: Int,
+    equalizerEnabled: Boolean,
+    equalizerBandsDb: List<Float>,
     identificationAuto: Boolean,
     geminiAudioActif: Boolean,
     geminiKeyConfigured: Boolean,
@@ -76,6 +80,8 @@ fun EcranParametres(
     onThemeChange: (ThemeMode) -> Unit,
     onCrossfadeToggle: (Boolean) -> Unit,
     onCrossfadeDureeChange: (Int) -> Unit,
+    onEqualizerEnabledChange: (Boolean) -> Unit,
+    onEqualizerBandChange: (Int, Float) -> Unit,
     onIdentificationAutoChange: (Boolean) -> Unit,
     onGeminiAudioChange: (Boolean) -> Unit,
     onSaveGeminiKey: (String) -> Unit,
@@ -97,6 +103,7 @@ fun EcranParametres(
     var confirmerSuppressionCleGemini by remember { mutableStateOf(false) }
     var dialogCleGemini by remember { mutableStateOf(false) }
     var cleGeminiSaisie by remember { mutableStateOf("") }
+    val scrollState = rememberScrollState()
     if (confirmerIdentification) {
         AlertDialog(
             onDismissRequest = { confirmerIdentification = false },
@@ -206,11 +213,12 @@ fun EcranParametres(
             }
         )
     }
+    Box(modifier = modifier.fillMaxSize()) {
     Column(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxSize()
             .background(KintanaNoirFond)
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState)
             .padding(horizontal = 16.dp)
     ) {
         Spacer(modifier = Modifier.height(14.dp))
@@ -313,6 +321,40 @@ fun EcranParametres(
                 )
                 Text(
                     text = "Deux pistes sont réellement lues en même temps. KINTANA affiche la raison si le titre suivant est absent, ne peut pas être préchargé ou si « Répéter le morceau » est actif. Le chevauchement en arrière-plan dépend du maintien du processus de lecture.",
+                    color = KintanaGrisTexte,
+                    fontSize = 11.sp
+                )
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            LigneReglageAvecSwitch(
+                titre = "Égaliseur",
+                sousTitre = "Ajustez les graves, les médiums et les aigus du lecteur.",
+                actif = equalizerEnabled,
+                onChange = onEqualizerEnabledChange
+            )
+            if (equalizerEnabled) {
+                val bandLabels = listOf("60 Hz", "250 Hz", "1 kHz", "4 kHz", "16 kHz")
+                equalizerBandsDb.forEachIndexed { index, valueDb ->
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "${bandLabels.getOrElse(index) { "Bande ${index + 1}" }} · ${valueDb.toInt()} dB",
+                        color = KintanaBlanc,
+                        fontSize = 12.sp
+                    )
+                    Slider(
+                        value = valueDb,
+                        onValueChange = { onEqualizerBandChange(index, it) },
+                        valueRange = -12f..12f,
+                        steps = 23,
+                        colors = SliderDefaults.colors(
+                            thumbColor = KintanaOr,
+                            activeTrackColor = KintanaOr,
+                            inactiveTrackColor = KintanaNoirSurfaceElevee
+                        )
+                    )
+                }
+                Text(
+                    text = "Les réglages sont conservés hors ligne. La disponibilité de l’effet audio dépend de l’appareil.",
                     color = KintanaGrisTexte,
                     fontSize = 11.sp
                 )
@@ -476,6 +518,14 @@ fun EcranParametres(
         }
 
         Spacer(modifier = Modifier.height(96.dp))
+    }
+    FastScrollVerticalIndicator(
+        state = scrollState,
+        modifier = Modifier
+            .align(Alignment.CenterEnd)
+            .fillMaxHeight()
+            .width(26.dp)
+    )
     }
 }
 
