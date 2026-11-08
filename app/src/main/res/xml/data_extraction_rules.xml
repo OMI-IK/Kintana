@@ -6,8 +6,10 @@
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="sharedpref" path="kintana_gemini_secret.xml" />
+        <exclude domain="sharedpref" path="kintana_network_settings.xml" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="sharedpref" path="kintana_gemini_secret.xml" />
+        <exclude domain="sharedpref" path="kintana_network_settings.xml" />
     </device-transfer>
 </data-extraction-rules>

@@ -1,10 +1,8 @@
 package com.omik.myapplication.data.recognition
 
 import android.content.Context
-import android.net.ConnectivityManager
-import android.net.Network
-import android.net.NetworkCapabilities
 import android.net.Uri
+import com.omik.myapplication.data.network.NetworkAccessPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -34,16 +32,14 @@ private sealed class GeminiRequestResult {
     data class Failure(val message: String) : GeminiRequestResult()
 }
 
-/** Direct, Wi-Fi-bound request. Audio is held in memory only and never written to disk by this client. */
-class GeminiAudioAnalyzer(context: Context) {
+/** Direct, network-bound request. Audio is held in memory only and never written to disk by this client. */
+class GeminiAudioAnalyzer(
+    context: Context,
+    private val networkPolicy: NetworkAccessPolicy = NetworkAccessPolicy(context)
+) {
     private val appContext = context.applicationContext
-    private val connectivity = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
 
-    fun hasValidatedWifi(): Boolean {
-        val manager = connectivity ?: return false
-        val network = manager.activeNetwork ?: return false
-        return manager.getNetworkCapabilities(network)?.let(::isValidatedWifi) == true
-    }
+    fun hasAllowedNetwork(): Boolean = networkPolicy.hasAllowedNetwork()
 
     suspend fun analyze(uri: Uri, mimeType: String?, apiKey: String): GeminiAudioResult {
         return when (val response = requestAudio(uri, mimeType, apiKey, IDENTIFICATION_PROMPT)) {
@@ -92,11 +88,8 @@ class GeminiAudioAnalyzer(context: Context) {
         }
         if (audio.isEmpty()) return@withContext GeminiRequestResult.Failure("Le fichier audio est vide.")
 
-        val manager = connectivity ?: return@withContext GeminiRequestResult.Failure("Le gestionnaire réseau est indisponible; Gemini exige le Wi-Fi.")
-        val network = manager.activeNetwork ?: return@withContext GeminiRequestResult.Failure("Aucun Wi-Fi actif; aucun audio n’a été envoyé à Gemini.")
-        if (manager.getNetworkCapabilities(network)?.let(::isValidatedWifi) != true) {
-            return@withContext GeminiRequestResult.Failure("Un Wi-Fi actif et validé est requis; aucun réseau cellulaire ne sera utilisé.")
-        }
+        val network = networkPolicy.activeValidatedNetwork()
+            ?: return@withContext GeminiRequestResult.Failure("Aucun réseau autorisé n’est disponible; activez les données mobiles dans les réglages pour les utiliser.")
 
         var connection: HttpsURLConnection? = null
         try {
@@ -156,7 +149,7 @@ class GeminiAudioAnalyzer(context: Context) {
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: IOException) {
-            GeminiRequestResult.Failure("L’analyse Gemini a échoué sur le Wi-Fi actif; aucun basculement cellulaire n’est tenté.")
+            GeminiRequestResult.Failure("L’analyse Gemini a échoué sur le réseau actif; aucun basculement vers un autre réseau n’est tenté.")
         } catch (_: Exception) {
             GeminiRequestResult.Failure("L’analyse audio Gemini n’a pas pu aboutir.")
         } finally {
@@ -196,10 +189,6 @@ class GeminiAudioAnalyzer(context: Context) {
     private fun parseObject(json: String): JsonValue.ObjectValue? = try {
         JsonReader(json).readDocument() as? JsonValue.ObjectValue
     } catch (_: Exception) { null }
-
-    private fun isValidatedWifi(capabilities: NetworkCapabilities): Boolean =
-        capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
-            capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
 
     private fun normalizeMime(value: String?): String? = when (value?.lowercase()?.substringBefore(';')) {
         "audio/mpeg", "audio/mp3", "audio/aac", "audio/ogg", "audio/flac", "audio/wav",

@@ -6,6 +6,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.os.Build
 import android.os.IBinder
 import android.media.MediaScannerConnection
 import android.net.ConnectivityManager
@@ -38,7 +39,10 @@ import com.omik.myapplication.data.cloud.MAX_DRIVE_BACKUP_BYTES
 import com.omik.myapplication.data.lyrics.LyricsRepository
 import com.omik.myapplication.data.lyrics.RemoteLyricsLookup
 import com.omik.myapplication.data.lyrics.RemoteLyricsRepository
+import com.omik.myapplication.data.network.NetworkAccessPolicy
+import com.omik.myapplication.data.metadata.AudioFileRenamer
 import com.omik.myapplication.data.metadata.AudioTagWriter
+import com.omik.myapplication.data.metadata.MediaStoreWritePermission
 import com.omik.myapplication.data.metadata.RingtoneInstaller
 import com.omik.myapplication.data.model.LyricsUiState
 import com.omik.myapplication.data.model.MediaSortOrder
@@ -56,6 +60,7 @@ import com.omik.myapplication.data.recognition.AcoustIdClientConfig
 import com.omik.myapplication.data.recognition.AcoustIdLookupClient
 import com.omik.myapplication.data.recognition.AcoustIdLookupResult
 import com.omik.myapplication.data.recognition.AcoustIdSuggestion
+import com.omik.myapplication.data.recognition.MetadataSuggestionUpdate
 import com.omik.myapplication.data.recognition.GeminiAudioAnalyzer
 import com.omik.myapplication.data.recognition.GeminiAudioResult
 import com.omik.myapplication.data.recognition.GeminiKeyVault
@@ -107,31 +112,50 @@ data class PropositionIdentification(
     val explication: String = "Correspondance par empreinte audio."
 )
 
+data class IdentifiedMetadataTagWrite(
+    val songId: Long,
+    val title: String,
+    val artist: String,
+    val album: String,
+    val genre: String,
+    val sourcePath: String?,
+    val contentUri: Uri?,
+    val artworkPath: String?,
+    val renameFileToTitle: Boolean = false
+)
+
+private data class IdentifiedMetadataWriteOutcome(
+    val tagResult: AudioTagWriter.Result,
+    val renameResult: AudioFileRenamer.Result? = null,
+    val renameRequested: Boolean = false
+)
+
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val db = KintanaDb.getInstance(application)
     private val scanner = MediaStoreScanner(application)
     private val orchestrateur = OrchestrateurLecture(application)
     private val preferences = PreferencesKintana(application)
+    private val networkPolicy = NetworkAccessPolicy(application, preferences)
     private val videoResumeRepository = VideoResumeRepository.getInstance(application)
     private val localBackup = KintanaLocalBackup(db, preferences)
-    private val acoustId = AcoustIdLookupClient(application)
+    private val acoustId = AcoustIdLookupClient(application, networkPolicy)
     private val geminiVault = GeminiKeyVault(application)
-    private val geminiAnalyzer = GeminiAudioAnalyzer(application)
-    private val musicBrainz = MusicBrainzLookupClient(application)
-    private val coverArtArchive = CoverArtArchiveClient(application)
+    private val geminiAnalyzer = GeminiAudioAnalyzer(application, networkPolicy)
+    private val musicBrainz = MusicBrainzLookupClient(application, networkPolicy)
+    private val coverArtArchive = CoverArtArchiveClient(application, networkPolicy)
     private val _geminiKeyConfigured = MutableStateFlow(geminiVault.hasKey())
     val geminiKeyConfigured = _geminiKeyConfigured.asStateFlow()
     private val connectivity = application.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-    private val _wifiValide = MutableStateFlow(acoustId.hasValidatedWifi())
-    val wifiValide = _wifiValide.asStateFlow()
+    private val _reseauAutorise = MutableStateFlow(networkPolicy.hasAllowedNetwork())
+    private val reseauAutorise = _reseauAutorise.asStateFlow()
     private var wifiCallbackInscrit = false
     private val wifiCallback = object : ConnectivityManager.NetworkCallback() {
-        override fun onAvailable(network: Network) { _wifiValide.value = acoustId.hasValidatedWifi() }
+        override fun onAvailable(network: Network) { actualiserReseauAutorise() }
         override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
-            _wifiValide.value = acoustId.hasValidatedWifi()
+            actualiserReseauAutorise()
         }
-        override fun onLost(network: Network) { _wifiValide.value = acoustId.hasValidatedWifi() }
+        override fun onLost(network: Network) { actualiserReseauAutorise() }
     }
     private val recherchesTerminees = mutableSetOf<Long>()
     private val recherchesGeminiTerminees = mutableSetOf<Long>()
@@ -161,6 +185,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val decouvertePrioritaire = preferences.decouvertePrioritaire
     val identificationAuto = preferences.identificationAuto
     val geminiAudioActif = preferences.geminiAudioActif
+    val donneesMobilesAutorisees = preferences.donneesMobilesAutorisees
     val musicSortOrder = preferences.musicSortOrder
     val videoSortOrder = preferences.videoSortOrder
     val musicViewMode = preferences.musicViewMode
@@ -237,6 +262,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _queueLabel = MutableStateFlow("File d'attente")
     val queueLabel = _queueLabel.asStateFlow()
+    private val _manualQueueActive = MutableStateFlow(false)
 
     // Paroles
     private val _lyrics = MutableStateFlow<LyricsUiState>(LyricsUiState.Vide)
@@ -402,21 +428,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         try {
             connectivity?.registerDefaultNetworkCallback(wifiCallback)
             wifiCallbackInscrit = connectivity != null
-            _wifiValide.value = acoustId.hasValidatedWifi()
+            actualiserReseauAutorise()
         } catch (_: SecurityException) {
-            _wifiValide.value = false
+            _reseauAutorise.value = false
         }
         observerIdentification()
+    }
+
+    private fun actualiserReseauAutorise() {
+        _reseauAutorise.value = networkPolicy.hasAllowedNetwork()
     }
 
     private fun observerPersistanceFile() {
         viewModelScope.launch {
             combine(_queue, _queueIndex, _queueLabel) { songs, index, label -> Triple(songs, index, label) }
-                .collect { (songs, index, label) ->
-                    if (queueRestored) {
-                        preferences.savePlaybackQueueSnapshot(songs.map { it.id }, index, label)
-                    }
+                .combine(_manualQueueActive) { state, manualQueue -> state to manualQueue }
+                .collect { (state, manualQueue) ->
+                val (songs, index, label) = state
+                if (queueRestored) {
+                    preferences.savePlaybackQueueSnapshot(songs.map { it.id }, index, label, manualQueue)
                 }
+            }
         }
     }
 
@@ -444,8 +476,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             restored.songs.isNotEmpty() -> "En cours"
             else -> "File d'attente"
         }
+        _manualQueueActive.value = if (hasLiveQueue) _manualQueueActive.value else snapshot?.manualQueue ?: false
         queueRestored = true
-        preferences.savePlaybackQueueSnapshot(restored.songs.map { it.id }, restored.currentIndex, _queueLabel.value)
+        preferences.savePlaybackQueueSnapshot(
+            restored.songs.map { it.id }, restored.currentIndex, _queueLabel.value, _manualQueueActive.value
+        )
     }
 
     /** Resynchronise l’écran avec la session Android quand l’activité revient au premier plan. */
@@ -505,10 +540,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _currentSong.map { it?.id }.distinctUntilChanged(),
                 identificationAuto,
                 geminiAudioActif,
-                wifiValide,
+                reseauAutorise,
                 geminiKeyConfigured
-            ) { id, acoustIdActif, geminiActif, wifi, cleConfiguree ->
-                IdentificationTrigger(id, acoustIdActif, geminiActif, wifi, cleConfiguree)
+            ) { id, acoustIdActif, geminiActif, reseau, cleConfiguree ->
+                IdentificationTrigger(id, acoustIdActif, geminiActif, reseau, cleConfiguree)
             }.collectLatest { trigger ->
                 val id = trigger.songId
                 if ((!trigger.acoustIdActif && !trigger.geminiActif) || id == null) {
@@ -516,7 +551,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     return@collectLatest
                 }
                 if (_propositionIdentification.value?.songId != id) _propositionIdentification.value = null
-                if (!trigger.wifi) return@collectLatest
+                if (!trigger.reseauAutorise) return@collectLatest
                 val acoustIdDejaFait = !trigger.acoustIdActif || id in recherchesTerminees
                 val geminiDejaFait = !trigger.geminiActif || !trigger.cleConfiguree || id in recherchesGeminiTerminees
                 if (acoustIdDejaFait && geminiDejaFait) return@collectLatest
@@ -529,12 +564,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         try {
                             val empreinte = LocalChromaprintFingerprinter(getApplication()).fingerprint(song)
                             currentCoroutineContext().ensureActive()
-                            if (!identificationAuto.value || !acoustId.hasValidatedWifi() || _currentSong.value?.id != id) return@collectLatest
+                            if (!identificationAuto.value || !acoustId.hasAllowedNetwork() || _currentSong.value?.id != id) return@collectLatest
                             // AcoustID autorise au plus trois requêtes par seconde.
                             val attente = (dernierEnvoiAcoustIdMs + 400L - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
                             if (attente > 0L) delay(attente)
                             currentCoroutineContext().ensureActive()
-                            if (!identificationAuto.value || !acoustId.hasValidatedWifi() || _currentSong.value?.id != id) return@collectLatest
+                            if (!identificationAuto.value || !acoustId.hasAllowedNetwork() || _currentSong.value?.id != id) return@collectLatest
                             dernierEnvoiAcoustIdMs = SystemClock.elapsedRealtime()
                             when (val resultat = acoustId.lookup(empreinte.encodedFingerprint, empreinte.durationSeconds, AcoustIdClientConfig.CLIENT_KEY)) {
                                 is AcoustIdLookupResult.Success -> {
@@ -565,7 +600,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
 
                     if (!geminiAudioActif.value || !geminiKeyConfigured.value || id in recherchesGeminiTerminees) return@collectLatest
-                    if (!geminiAnalyzer.hasValidatedWifi() || _currentSong.value?.id != id) return@collectLatest
+                    if (!geminiAnalyzer.hasAllowedNetwork() || _currentSong.value?.id != id) return@collectLatest
                     val key = withContext(Dispatchers.IO) { geminiVault.read() } ?: return@collectLatest
                     val uri = song.contentUri ?: return@collectLatest
                     val mime = getApplication<Application>().contentResolver.getType(uri)
@@ -575,7 +610,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         is GeminiAudioResult.Success -> {
                             recherchesGeminiTerminees.add(id)
                             currentCoroutineContext().ensureActive()
-                            if (!geminiAudioActif.value || _currentSong.value?.id != id || !geminiAnalyzer.hasValidatedWifi()) return@collectLatest
+                            if (!geminiAudioActif.value || _currentSong.value?.id != id || !geminiAnalyzer.hasAllowedNetwork()) return@collectLatest
                             when (val catalogue = musicBrainz.lookup(analyse.guess)) {
                                 is MusicBrainzResult.Failure -> Unit
                                 is MusicBrainzResult.Success -> {
@@ -620,7 +655,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val songId: Long?,
         val acoustIdActif: Boolean,
         val geminiActif: Boolean,
-        val wifi: Boolean,
+        val reseauAutorise: Boolean,
         val cleConfiguree: Boolean
     )
 
@@ -642,6 +677,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         preferences.setGeminiAudioActif(actif)
+    }
+
+    fun setDonneesMobilesAutorisees(autorisees: Boolean) {
+        preferences.setDonneesMobilesAutorisees(autorisees)
+        actualiserReseauAutorise()
     }
 
     fun setEqualizerEnabled(enabled: Boolean) {
@@ -707,7 +747,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun ignorerPropositionIdentification() { _propositionIdentification.value = null }
 
-    fun appliquerPropositionIdentification(index: Int) {
+    fun appliquerPropositionIdentification(
+        index: Int,
+        onRequestMediaStoreWrite: ((IdentifiedMetadataTagWrite) -> Unit)? = null
+    ) {
         val proposition = _propositionIdentification.value ?: return
         val suggestion = proposition.suggestions.getOrNull(index) ?: return
         _propositionIdentification.value = null
@@ -715,13 +758,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val song = (_songs.value + _queue.value + listOfNotNull(_currentSong.value))
                 .firstOrNull { it.id == proposition.songId } ?: return@launch
             val manque = MetadataQuality.inspect(song.title, song.artist, song.album, song.path)
-            fun valeurUtile(value: String): String? = value.trim().takeIf { it.isNotBlank() && it != "Inconnu" }
             val ancien = db.getAllMetadataOverrides()[song.id]
             // Une surcharge non vide est considérée comme un choix local explicite,
             // même si son texte ressemble au nom du fichier.
-            val titre = if (manque.title && ancien?.title.isNullOrBlank()) valeurUtile(suggestion.title) else null
-            val artiste = if (manque.artist && ancien?.artist.isNullOrBlank()) valeurUtile(suggestion.artist) else null
-            val album = if (manque.album && ancien?.album.isNullOrBlank()) valeurUtile(suggestion.releaseGroup) else null
+            val update = MetadataSuggestionUpdate.resolve(
+                missing = manque,
+                suggestion = suggestion,
+                hasExplicitTitle = !ancien?.title.isNullOrBlank(),
+                hasExplicitArtist = !ancien?.artist.isNullOrBlank(),
+                hasExplicitAlbum = !ancien?.album.isNullOrBlank()
+            )
+            val titre = update.title
+            val artiste = update.artist
+            val album = update.album
 
             val anciennePochetteExiste = ancien?.coverPath?.let { File(it).isFile } == true
             val pochetteManquante = song.albumArtUri == null && !anciennePochetteExiste
@@ -758,6 +807,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _queue.value = _queue.value.map(transformer)
             _songsPlaylistSelectionnee.value = _songsPlaylistSelectionnee.value.map(transformer)
             _currentSong.value = _currentSong.value?.let(transformer)
+
+            val tagWrite = IdentifiedMetadataTagWrite(
+                songId = song.id,
+                title = titre ?: song.title,
+                artist = artiste ?: song.artist,
+                album = album ?: song.album,
+                genre = song.genre,
+                sourcePath = song.path,
+                contentUri = song.contentUri,
+                artworkPath = cheminPochette,
+                renameFileToTitle = titre != null && titre.trim() != song.title.trim()
+            )
+            val sourceFile = song.path?.let(::File)
+            val canWriteDirectly = sourceFile != null && sourceFile.isFile && sourceFile.canRead() &&
+                sourceFile.canWrite() && sourceFile.parentFile?.canWrite() == true
+            val mustRequestMediaStorePermission = MediaStoreWritePermission.isRequired(
+                Build.VERSION.SDK_INT,
+                tagWrite.contentUri?.scheme,
+                tagWrite.contentUri?.authority
+            )
+            if ((!canWriteDirectly || mustRequestMediaStorePermission) && onRequestMediaStoreWrite != null) {
+                // La surcharge locale et la pochette privée sont déjà persistées avant l’autorisation Android.
+                onRequestMediaStoreWrite(tagWrite)
+                return@launch
+            }
+
+            val resultatEcriture = ecrireTagsIdentifies(tagWrite, allowMediaStoreWrite = false)
             val changements = buildList {
                 if (titre != null) add("titre")
                 if (artiste != null) add("artiste")
@@ -766,10 +842,109 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             val description = changements.joinToString(", ")
             val notePochette = if (pochetteManquante && nouvellePochette == null) {
-                " La pochette n’a pas pu être récupérée (Wi-Fi validé ou image indisponible)."
+                " La pochette n’a pas pu être récupérée (réseau autorisé ou image indisponible)."
             } else ""
-            _uiMessages.tryEmit("Mis à jour dans KINTANA : $description. Le fichier audio et ses tags n’ont pas été modifiés.$notePochette")
+            _uiMessages.tryEmit(messageEcritureIdentification(resultatEcriture, description, notePochette))
         }
+    }
+
+    fun ecrireTagsIdentification(
+        request: IdentifiedMetadataTagWrite,
+        allowMediaStoreWrite: Boolean
+    ) {
+        viewModelScope.launch {
+            val result = ecrireTagsIdentifies(request, allowMediaStoreWrite)
+            withContext(Dispatchers.Main) {
+                _uiMessages.tryEmit(messageEcritureIdentification(result, "métadonnées", ""))
+            }
+        }
+    }
+
+    private suspend fun ecrireTagsIdentifies(
+        request: IdentifiedMetadataTagWrite,
+        allowMediaStoreWrite: Boolean
+    ): IdentifiedMetadataWriteOutcome {
+        val source = request.sourcePath?.let(::File)
+        val tagResult = withContext(Dispatchers.IO) {
+            AudioTagWriter.writeSafely(
+                context = getApplication<Application>(),
+                source = source,
+                contentUri = request.contentUri,
+                allowMediaStoreWrite = allowMediaStoreWrite,
+                title = request.title,
+                artist = request.artist,
+                album = request.album,
+                genre = request.genre,
+                artwork = request.artworkPath?.let(::File)
+            )
+        }
+        val renameResult = if (tagResult == AudioTagWriter.Result.SUCCESS && request.renameFileToTitle) {
+            withContext(Dispatchers.IO) {
+                AudioFileRenamer.renameToTitle(
+                    context = getApplication<Application>(),
+                    source = source,
+                    contentUri = request.contentUri,
+                    title = request.title,
+                    allowMediaStoreWrite = allowMediaStoreWrite
+                )
+            }
+        } else null
+        val renamedPath = renameResult
+            ?.takeIf { it.status == AudioFileRenamer.Status.RENAMED }
+            ?.newPath
+        if (renamedPath != null) updateSongPathInMemory(request.songId, renamedPath)
+        if (tagResult == AudioTagWriter.Result.SUCCESS) {
+            val pathToScan = renamedPath ?: source?.absolutePath
+            if (pathToScan != null) {
+                MediaScannerConnection.scanFile(getApplication(), arrayOf(pathToScan), null, null)
+            }
+        }
+        return IdentifiedMetadataWriteOutcome(tagResult, renameResult, request.renameFileToTitle)
+    }
+
+    private fun messageEcritureIdentification(
+        outcome: IdentifiedMetadataWriteOutcome,
+        changes: String,
+        coverNote: String
+    ): String {
+        val prefix = "Mis à jour dans KINTANA : $changes. "
+        val message = when (outcome.tagResult) {
+            AudioTagWriter.Result.SUCCESS -> "Les tags du fichier audio, dont le titre, ont été écrits et vérifiés."
+            AudioTagWriter.Result.PERMISSION_REQUIRED -> "L’autorisation Android n’a pas été accordée ou la demande n’a pas pu être affichée; les tags et le nom du fichier n’ont pas été modifiés. Les métadonnées restent dans KINTANA."
+            AudioTagWriter.Result.UNSUPPORTED_FORMAT -> "Ce format ne permet pas l’écriture des tags; les métadonnées restent dans KINTANA et le fichier est intact."
+            AudioTagWriter.Result.SOURCE_UNAVAILABLE -> "Le fichier source est inaccessible; les métadonnées restent dans KINTANA."
+            AudioTagWriter.Result.WRITE_FAILED -> "L’écriture ou sa vérification a échoué; les métadonnées restent dans KINTANA et le fichier original a été préservé."
+        }
+        val renameNote = if (outcome.tagResult == AudioTagWriter.Result.SUCCESS) {
+            messageRenommageAudio(outcome.renameResult, outcome.renameRequested)
+        } else if (outcome.renameRequested) " Le fichier physique n’a pas été renommé." else ""
+        return prefix + message + renameNote + coverNote
+    }
+
+    private fun messageRenommageAudio(
+        result: AudioFileRenamer.Result?,
+        requested: Boolean
+    ): String {
+        if (!requested) return ""
+        return when (result?.status) {
+            AudioFileRenamer.Status.RENAMED -> " Le fichier a aussi été renommé en « ${result.displayName.orEmpty()} »." +
+                if (result.matchingLyricsSidecar) " Le fichier de paroles local .lrc/.txt garde son ancien nom; renommez-le avec le même nom de base pour que KINTANA le retrouve." else ""
+            AudioFileRenamer.Status.ALREADY_MATCHED -> " Le nom physique du fichier correspond déjà au titre."
+            AudioFileRenamer.Status.PERMISSION_REQUIRED -> " Les tags ont été vérifiés, mais Android n’a pas autorisé le renommage du nom physique."
+            AudioFileRenamer.Status.SOURCE_UNAVAILABLE -> " Les tags ont été écrits, mais le fichier source n’a pas pu être renommé."
+            AudioFileRenamer.Status.INVALID_TITLE -> " Les tags ont été écrits, mais ce titre ne peut pas servir de nom de fichier."
+            AudioFileRenamer.Status.NAME_CONFLICT -> " Les tags ont été écrits, mais un fichier portant ce nom existe déjà; l’ancien nom est conservé."
+            AudioFileRenamer.Status.FAILED -> " Les tags ont été écrits, mais le renommage du fichier a échoué; l’ancien nom est conservé."
+            null -> " Le nom physique du fichier n’a pas été modifié."
+        }
+    }
+
+    private fun updateSongPathInMemory(songId: Long, newPath: String) {
+        val transformer: (Song) -> Song = { if (it.id == songId) it.copy(path = newPath) else it }
+        _songs.value = _songs.value.map(transformer)
+        _queue.value = _queue.value.map(transformer)
+        _songsPlaylistSelectionnee.value = _songsPlaylistSelectionnee.value.map(transformer)
+        _currentSong.value = _currentSong.value?.let(transformer)
     }
 
     private suspend fun enregistrerPochetteIdentifiee(
@@ -869,7 +1044,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (controller !== lecteur || playbackState != Player.STATE_ENDED ||
-                    lecteur.playbackState != Player.STATE_ENDED) return
+                    lecteur.playbackState != Player.STATE_ENDED || playbackService?.detachedQueueActive == true) return
                 val mediaId = lecteur.currentMediaItem?.mediaId ?: return
                 gererFinDeMorceau(lecteur, mediaId)
             }
@@ -903,7 +1078,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _videos.value = videosTriees
             restaurerFileVideo(videosTriees)
             verifierExamenMensuel(chansonsTriees)
-            withContext(Dispatchers.Main) { restaurerDernieresLectures(chansonsTriees) }
+            withContext(Dispatchers.Main) {
+                playbackService?.returnQueueControlToUi()
+                restaurerDernieresLectures(chansonsTriees)
+            }
             rechargerPlaylistsInterne()
             rafraichirPlaylistSelectionnee()
         }
@@ -950,10 +1128,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val nouveauDepart = if (_modeLecture.value == ModeLecture.ALEATOIRE) 0 else depart
 
         invaliderReservationFile()
+        _manualQueueActive.value = false
         _queue.value = ordonnee
         _queueIndex.value = nouveauDepart
         _queueLabel.value = libelle
         lecteurMorceau(ordonnee[nouveauDepart])
+    }
+
+    fun playRandomPlaylist(playlist: Playlist) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val songsById = _songs.value.associateBy { it.id }
+            val songs = db.getChansonsPlaylist(playlist.id).mapNotNull(songsById::get)
+            if (songs.isEmpty()) {
+                withContext(Dispatchers.Main) {
+                    _uiMessages.tryEmit("Aucun morceau disponible dans cette playlist.")
+                }
+                return@launch
+            }
+            val index = songs.indices.random()
+            withContext(Dispatchers.Main) {
+                playSongs(songs, index, playlist.name)
+            }
+        }
     }
 
     private fun synchroniserEtatDepuisControleur(mediaItem: MediaItem? = controller?.currentMediaItem) {
@@ -1130,14 +1326,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         nextSongJob?.cancel()
         crossfadeAttemptMediaId = null
         val courante = _currentSong.value ?: return
+        val file = _queue.value
+        val index = _queueIndex.value
+        if (_manualQueueActive.value) {
+            val prochainIndex = QueuePlayback.nextIndex(
+                file.size,
+                index,
+                repeatQueue = false,
+                manualQueue = true
+            )
+            if (prochainIndex != null) {
+                _queueIndex.value = prochainIndex
+                lecteurMorceau(file[prochainIndex])
+            } else if (auto) {
+                _isPlaying.value = false
+            }
+            return
+        }
 
         if (auto && _modeRepetition.value == ModeRepetition.REPETER_MORCEAU) {
             lecteurMorceau(courante)
             return
         }
 
-        val file = _queue.value
-        val index = _queueIndex.value
         val repeterFile = _modeRepetition.value == ModeRepetition.REPETER_FILE
 
         if (repeterFile) {
@@ -1276,7 +1487,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setModeLecture(mode: ModeLecture) {
         if (_modeLecture.value != mode) {
             invaliderReservationFile()
-            if (mode == ModeLecture.ALEATOIRE && _queue.value.isNotEmpty()) {
+            if (mode == ModeLecture.ALEATOIRE && !_manualQueueActive.value && _queue.value.isNotEmpty()) {
                 val index = _queueIndex.value
                 if (index in _queue.value.indices && index < _queue.value.lastIndex) {
                     val file = _queue.value
@@ -1303,12 +1514,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * ========================================================================= */
 
     fun ajouterFileAttente(song: Song) {
+        val courante = _currentSong.value
+        if (courante?.id == song.id) return
         val file = _queue.value
-        if (file.none { it.id == song.id }) {
+        if (_manualQueueActive.value && file.any { it.id == song.id }) return
+
+        val lecteurTermine = controller?.playbackState == Player.STATE_ENDED
+        if (courante == null || lecteurTermine) {
             invaliderReservationFile()
-            _queue.value = file + song
-            if (_queueIndex.value < 0) _queueIndex.value = 0
+            _manualQueueActive.value = true
+            _queue.value = listOf(song)
+            _queueIndex.value = 0
+            _queueLabel.value = "File personnalisée"
+            lecteurMorceau(song)
+            return
         }
+
+        val etat = QueuePlayback.addManually(
+            state = QueuePlaybackState(file, _queueIndex.value),
+            currentSong = courante,
+            song = song,
+            manualQueueActive = _manualQueueActive.value
+        )
+        invaliderReservationFile()
+        _manualQueueActive.value = true
+        _queue.value = etat.songs
+        _queueIndex.value = etat.currentIndex
+        _queueLabel.value = "File personnalisée"
     }
 
     fun lireEnsuite(song: Song) {
@@ -1362,6 +1594,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (courante == null) {
             _queue.value = emptyList()
             _queueIndex.value = -1
+            _manualQueueActive.value = false
         } else {
             _queue.value = listOf(courante)
             _queueIndex.value = 0
@@ -1496,7 +1729,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         album: String,
         genre: String,
         artworkUri: Uri? = null,
-        allowMediaStoreWrite: Boolean = false
+        allowMediaStoreWrite: Boolean = false,
+        writeAudioTags: Boolean = true,
+        onLocalSave: (() -> Unit)? = null,
+        renameFileToTitle: Boolean = false
     ) {
         viewModelScope.launch(Dispatchers.IO) {
             val ancienneSurcharge = db.getAllMetadataOverrides()[songId]
@@ -1517,57 +1753,79 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val albumEffectif = album.trim().ifBlank { chansonSource?.album.orEmpty() }
             val genreEffectif = genre.trim().ifBlank { chansonSource?.genre.orEmpty() }
             val fichierSource = chansonSource?.path?.let(::File)
-            val resultatEcriture = AudioTagWriter.writeSafely(
-                context = getApplication<Application>(),
-                source = fichierSource,
-                contentUri = chansonSource?.contentUri,
-                allowMediaStoreWrite = allowMediaStoreWrite,
-                title = titreEffectif,
-                artist = artisteEffectif,
-                album = albumEffectif,
-                genre = genreEffectif,
-                artwork = cheminPochette?.let(::File)
-            )
-            if (resultatEcriture == AudioTagWriter.Result.SUCCESS && fichierSource != null) {
-                // MediaStore actualise ce fichier; l'état KINTANA sera actualisé ci-dessous.
-                // Éviter un scan complet ici, qui réinitialise inutilement les états transitoires de l'écran.
-                MediaScannerConnection.scanFile(
-                    getApplication(),
-                    arrayOf(fichierSource.absolutePath),
-                    null,
-                    null
-                )
+            val titrePhysiqueChange = renameFileToTitle ||
+                (chansonSource != null && titre.trim().isNotEmpty() && titre.trim() != chansonSource.title.trim())
+            val transformer: (Song) -> Song = {
+                if (it.id == songId) {
+                    it.copy(
+                        title = titre.trim().ifEmpty { it.title },
+                        artist = artiste.trim().ifEmpty { it.artist },
+                        titleManuallyEdited = titre.trim().isNotEmpty() || it.titleManuallyEdited,
+                        artistManuallyEdited = artiste.trim().isNotEmpty() || it.artistManuallyEdited,
+                        album = album.trim().ifEmpty { it.album },
+                        genre = genre.trim().ifEmpty { it.genre },
+                        coverPath = cheminPochette,
+                        albumArtUri = cheminPochette?.let { chemin -> Uri.fromFile(File(chemin)) } ?: it.albumArtUri
+                    )
+                } else it
             }
-            launch(Dispatchers.Main) {
-                val transformer: (Song) -> Song = {
-                    if (it.id == songId) {
-                        it.copy(
-                            title = titre.trim().ifEmpty { it.title },
-                            artist = artiste.trim().ifEmpty { it.artist },
-                            titleManuallyEdited = titre.trim().isNotEmpty() || it.titleManuallyEdited,
-                            artistManuallyEdited = artiste.trim().isNotEmpty() || it.artistManuallyEdited,
-                            album = album.trim().ifEmpty { it.album },
-                            genre = genre.trim().ifEmpty { it.genre },
-                            coverPath = cheminPochette,
-                            albumArtUri = cheminPochette?.let { chemin -> Uri.fromFile(File(chemin)) } ?: it.albumArtUri
-                        )
-                    } else it
-                }
+            withContext(Dispatchers.Main) {
                 _songs.value = _songs.value.map(transformer)
                 _queue.value = _queue.value.map(transformer)
                 _songsPlaylistSelectionnee.value = _songsPlaylistSelectionnee.value.map(transformer)
                 _currentSong.value = _currentSong.value?.let(transformer)
+                onLocalSave?.invoke()
+            }
+
+            val resultatEcriture = if (writeAudioTags) {
+                AudioTagWriter.writeSafely(
+                    context = getApplication<Application>(),
+                    source = fichierSource,
+                    contentUri = chansonSource?.contentUri,
+                    allowMediaStoreWrite = allowMediaStoreWrite,
+                    title = titreEffectif,
+                    artist = artisteEffectif,
+                    album = albumEffectif,
+                    genre = genreEffectif,
+                    artwork = cheminPochette?.let(::File)
+                )
+            } else null
+            val resultatRenommage = if (resultatEcriture == AudioTagWriter.Result.SUCCESS && titrePhysiqueChange) {
+                AudioFileRenamer.renameToTitle(
+                    context = getApplication<Application>(),
+                    source = fichierSource,
+                    contentUri = chansonSource?.contentUri,
+                    title = titreEffectif,
+                    allowMediaStoreWrite = allowMediaStoreWrite
+                )
+            } else null
+            val cheminRenomme = resultatRenommage
+                ?.takeIf { it.status == AudioFileRenamer.Status.RENAMED }
+                ?.newPath
+            if (resultatEcriture == AudioTagWriter.Result.SUCCESS) {
+                // Rescan the file tags without replacing the user's in-memory metadata or UI state.
+                val pathToScan = cheminRenomme ?: fichierSource?.absolutePath
+                if (pathToScan != null) MediaScannerConnection.scanFile(getApplication(), arrayOf(pathToScan), null, null)
+            }
+            withContext(Dispatchers.Main) {
+                if (cheminRenomme != null) updateSongPathInMemory(songId, cheminRenomme)
                 val messageEcriture = when (resultatEcriture) {
-                    AudioTagWriter.Result.SUCCESS -> "Métadonnées écrites dans KINTANA et dans le fichier audio."
-                    AudioTagWriter.Result.PERMISSION_REQUIRED -> "L’accès en écriture au fichier n’a pas été accordé. Vos métadonnées restent dans KINTANA; vous pouvez autoriser l’accès Android puis réessayer."
+                    null -> "Modifications enregistrées dans KINTANA; l’écriture du fichier dépend de l’autorisation Android."
+                    AudioTagWriter.Result.SUCCESS -> "Les tags du fichier audio, dont le titre, ont été écrits et vérifiés."
+                    AudioTagWriter.Result.PERMISSION_REQUIRED -> "L’autorisation Android n’a pas été accordée ou la demande n’a pas pu être affichée; les tags et le nom du fichier n’ont pas été modifiés. Vos métadonnées restent dans KINTANA."
                     AudioTagWriter.Result.UNSUPPORTED_FORMAT -> "Ce format audio n'est pas pris en charge par l'écriture de tags de KINTANA. Les changements restent dans l'application; l'original est intact."
                     AudioTagWriter.Result.SOURCE_UNAVAILABLE -> "Le fichier source n'est pas accessible en écriture depuis KINTANA. Les changements restent dans l'application; l'original est intact."
-                    AudioTagWriter.Result.WRITE_FAILED -> "L’écriture ou sa validation des tags a échoué. Les métadonnées restent dans KINTANA; vérifiez le fichier avant de réessayer."
+                    AudioTagWriter.Result.WRITE_FAILED -> "L’écriture ou sa validation des tags a échoué. Les métadonnées restent dans KINTANA; le fichier original et son nom sont conservés."
                 }
+                val noteRenommage = if (resultatEcriture == AudioTagWriter.Result.SUCCESS) {
+                    messageRenommageAudio(resultatRenommage, titrePhysiqueChange)
+                } else if (resultatEcriture != null && titrePhysiqueChange) {
+                    " Le fichier physique n’a pas été renommé."
+                } else ""
                 val messagePochette = if (artworkUri != null && nouveauCheminPochette == null) {
                     " La nouvelle pochette n'a pas pu être copiée."
                 } else ""
-                _uiMessages.tryEmit(messageEcriture + messagePochette)
+                _uiMessages.tryEmit(messageEcriture + noteRenommage + messagePochette)
             }
         }
     }
@@ -2315,7 +2573,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val dureeConfiguree = crossfadeDureeSec.value.coerceIn(1, 12) * 1_000L
         if (duree - position > dureeConfiguree) return
         crossfadeAttemptMediaId = mediaId
-        if (_modeRepetition.value == ModeRepetition.REPETER_MORCEAU) return
+        if (!_manualQueueActive.value && _modeRepetition.value == ModeRepetition.REPETER_MORCEAU) return
         val ticket = transitionGuard.reserve(mediaId, revisionFile) ?: return
         crossfadeTicket = ticket
         val mode = _modeLecture.value
@@ -2328,8 +2586,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val decouverte = preferences.decouvertePrioritaire.value
         crossfadePreparationJob = viewModelScope.launch(Dispatchers.Main) {
             try {
-                val suivante = if (mode != ModeLecture.SELON_MES_NOTES || repetition == ModeRepetition.REPETER_FILE) {
-                    QueuePlayback.nextIndex(file.size, index, repetition == ModeRepetition.REPETER_FILE)?.let { file[it] }
+                val suivante = if (_manualQueueActive.value || mode != ModeLecture.SELON_MES_NOTES || repetition == ModeRepetition.REPETER_FILE) {
+                    QueuePlayback.nextIndex(
+                        file.size,
+                        index,
+                        repeatQueue = !_manualQueueActive.value && repetition == ModeRepetition.REPETER_FILE,
+                        manualQueue = _manualQueueActive.value
+                    )?.let { file[it] }
                 } else withContext(Dispatchers.IO) {
                     orchestrateur.choisirSuivante(mode, pool, courante, file, k, anti, decouverte)
                 }
@@ -2496,6 +2759,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         lyricsJob?.cancel()
         nextSongJob?.cancel()
         lecteurObserve?.let { lecteur -> listenerLecteur?.let(lecteur::removeListener) }
+        val snapshot = preferences.getPlaybackQueueSnapshot()
+        var queuePourService = _queue.value
+        if (queuePourService.isEmpty()) {
+            queuePourService = snapshot?.songIds.orEmpty().mapNotNull { id -> _songs.value.firstOrNull { it.id == id } }
+        }
+        val courante = _currentSong.value
+        if (courante != null && queuePourService.none { it.id == courante.id }) {
+            queuePourService = queuePourService + courante
+        }
+        if (queuePourService.isNotEmpty()) {
+            val indexCourant = courante?.let { song -> queuePourService.indexOfLast { it.id == song.id } }
+                ?.takeIf { it >= 0 }
+                ?: snapshot?.currentIndex
+                ?: _queueIndex.value.coerceAtLeast(0)
+            playbackService?.takeOverQueue(
+                queue = queuePourService.map(::mediaItemPour),
+                currentIndex = indexCourant,
+                label = _queueLabel.value.ifBlank { snapshot?.label ?: "File d’attente" },
+                repeatTrack = _modeRepetition.value == ModeRepetition.REPETER_MORCEAU,
+                repeatQueue = _modeRepetition.value == ModeRepetition.REPETER_FILE,
+                manualQueue = _manualQueueActive.value
+            )
+        }
         playbackService?.setNotificationPlaybackCallbacks(null, null)
         if (serviceLie) getApplication<Application>().unbindService(connexionService)
         playbackService = null

@@ -1,10 +1,8 @@
 package com.omik.myapplication.data.recognition
 
 import android.content.Context
-import android.net.ConnectivityManager
-import android.net.Network
-import android.net.NetworkCapabilities
 import android.os.SystemClock
+import com.omik.myapplication.data.network.NetworkAccessPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -33,19 +31,19 @@ sealed class MusicBrainzResult {
     data class Failure(val message: String) : MusicBrainzResult()
 }
 
-/** Public MusicBrainz recording search. One request per second maximum, bound to validated Wi-Fi. */
-class MusicBrainzLookupClient(context: Context) {
-    private val connectivity = context.applicationContext
-        .getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+/** Public MusicBrainz recording search. One request per second maximum, bound to the selected validated network. */
+class MusicBrainzLookupClient(
+    context: Context,
+    private val networkPolicy: NetworkAccessPolicy = NetworkAccessPolicy(context)
+) {
 
     suspend fun lookup(guess: GeminiAudioGuess): MusicBrainzResult = withContext(Dispatchers.IO) {
         currentCoroutineContext().ensureActive()
         val title = guess.title?.trim().orEmpty()
         val artist = guess.artist?.trim().orEmpty()
         if (title.isBlank() || artist.isBlank()) return@withContext MusicBrainzResult.Success(emptyList())
-        val manager = connectivity ?: return@withContext MusicBrainzResult.Failure("Le service MusicBrainz est indisponible.")
-        val network = manager.activeNetwork ?: return@withContext MusicBrainzResult.Failure("Aucun Wi-Fi actif; aucune recherche catalogue n’a été envoyée.")
-        if (!validatedWifi(manager, network)) return@withContext MusicBrainzResult.Failure("La recherche MusicBrainz est limitée au Wi-Fi validé.")
+        val network = networkPolicy.activeValidatedNetwork()
+            ?: return@withContext MusicBrainzResult.Failure("Aucun réseau autorisé n’est disponible pour MusicBrainz.")
 
         synchronized(rateLock) {
             val wait = (lastRequestAtMs + 1_100L - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
@@ -57,7 +55,7 @@ class MusicBrainzLookupClient(context: Context) {
         val wait = synchronized(rateLock) { pendingDelayMs.also { pendingDelayMs = 0L } }
         if (wait > 0L) delay(wait)
         currentCoroutineContext().ensureActive()
-        if (!validatedWifi(manager, network)) return@withContext MusicBrainzResult.Failure("Le Wi-Fi s’est interrompu avant la recherche; aucun autre réseau n’a été utilisé.")
+        if (!networkPolicy.isAllowed(network)) return@withContext MusicBrainzResult.Failure("Le réseau autorisé s’est interrompu avant la recherche; aucun autre réseau n’a été utilisé.")
         synchronized(rateLock) { lastRequestAtMs = SystemClock.elapsedRealtime() }
 
         val query = "recording:\"${escapeLucene(title)}\" AND artist:\"${escapeLucene(artist)}\""
@@ -96,7 +94,7 @@ class MusicBrainzLookupClient(context: Context) {
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: IOException) {
-            MusicBrainzResult.Failure("La recherche MusicBrainz a échoué sur le Wi-Fi actif; aucun réseau cellulaire n’a été utilisé.")
+            MusicBrainzResult.Failure("La recherche MusicBrainz a échoué sur le réseau actif; aucun basculement vers un autre réseau n’a été tenté.")
         } catch (_: Exception) {
             MusicBrainzResult.Failure("La recherche du catalogue MusicBrainz n’a pas pu aboutir.")
         } finally {
@@ -136,11 +134,6 @@ class MusicBrainzLookupClient(context: Context) {
 
     private fun normalize(text: String): String = text.lowercase(Locale.ROOT).filter(Char::isLetterOrDigit)
     private fun escapeLucene(text: String): String = text.replace("\\", "\\\\").replace("\"", "\\\"")
-    private fun validatedWifi(manager: ConnectivityManager, network: Network): Boolean =
-        manager.getNetworkCapabilities(network)?.let {
-            it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) && it.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-        } == true
-
     private companion object {
         const val USER_AGENT = "KINTANA/1.3 (https://github.com/OMI-IK/Kintana)"
         const val MAX_RESPONSE_BYTES = 1_048_576

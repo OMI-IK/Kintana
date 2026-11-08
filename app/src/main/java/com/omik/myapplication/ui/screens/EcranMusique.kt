@@ -134,6 +134,7 @@ fun EcranMusique(
     onSubTabSelected: (Int) -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onPlaySongs: (List<Song>, Int, String) -> Unit,
+    onPlayRandomPlaylist: (Playlist) -> Unit,
     onLireEnsuite: (Song) -> Unit,
     onAjouterFile: (Song) -> Unit,
     onAjouterPlaylist: (Song) -> Unit,
@@ -252,15 +253,31 @@ fun EcranMusique(
         7 -> podcasts
         else -> titresPersonnalises
     }
-    val titresGeneraux = songs.filter {
-        val classification = it.contentClassification
-        classification == null || (
-            classification.type != ContentType.PODCAST &&
-                !classification.isClassical && !classification.isInstrumental &&
-                classification.customCategoryIds.isEmpty()
-        )
-    }
     val sectionSelectionnable = selectedSubTab == 0 || selectedSubTab in 5..7 || selectedSubTab >= 8
+    val groupesLectureAleatoire: List<Pair<String, List<Song>>> = when {
+        playlistSelectionnee != null -> listOf(playlistSelectionnee.name to songsPlaylistSelectionnee)
+        groupe != null -> listOf(groupe!!.nom to groupe!!.chansons)
+        selectedSubTab == 1 -> chansonsFiltrees
+            .filter { it.displayAlbum() != null }
+            .groupBy { it.album }.toList()
+        selectedSubTab == 2 -> chansonsFiltrees.groupBy { it.artist }.toList()
+        selectedSubTab == 3 -> chansonsFiltrees.groupBy { it.genre }.toList()
+        selectedSubTab == 4 -> emptyList()
+        else -> listOf(
+            when (selectedSubTab) {
+                0 -> "Titres aléatoires"
+                5 -> "Classique"
+                6 -> "Instrumental"
+                7 -> "Podcasts"
+                else -> categorieSelectionnee?.name ?: "Catégorie"
+            } to chansonsSection
+        )
+    }.filter { it.second.isNotEmpty() }
+    val afficherLectureAleatoire = !modeSelection && when {
+        selectedSubTab == 4 && playlistSelectionnee == null -> playlists.count { it.songCount > 0 } >= 2
+        selectedSubTab in 1..3 && groupe == null -> groupesLectureAleatoire.size >= 2
+        else -> groupesLectureAleatoire.any { it.second.size >= 2 }
+    }
 
     LaunchedEffect(customCategories, categorieAjouteeEnAttente) {
         val nomEnAttente = categorieAjouteeEnAttente ?: return@LaunchedEffect
@@ -738,13 +755,16 @@ fun EcranMusique(
             }
         }
                 }
-                    if (
-        selectedSubTab == 0 && groupe == null && playlistSelectionnee == null &&
-        !modeSelection && titresGeneraux.isNotEmpty()
-    ) {
+                    if (afficherLectureAleatoire) {
         FloatingActionButton(
             onClick = {
-                onPlaySongs(titresGeneraux, Random.nextInt(titresGeneraux.size), "Titres aléatoires")
+                if (selectedSubTab == 4 && playlistSelectionnee == null) {
+                    playlists.filter { it.songCount > 0 }.randomOrNull()?.let(onPlayRandomPlaylist)
+                } else {
+                    groupesLectureAleatoire.randomOrNull()?.let { (libelle, chansons) ->
+                        onPlaySongs(chansons, Random.nextInt(chansons.size), libelle)
+                    }
+                }
             },
             modifier = Modifier
                 .align(Alignment.BottomEnd)

@@ -1,9 +1,7 @@
 package com.omik.myapplication.data.recognition
 
 import android.content.Context
-import android.net.ConnectivityManager
-import android.net.Network
-import android.net.NetworkCapabilities
+import com.omik.myapplication.data.network.NetworkAccessPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -19,21 +17,18 @@ import javax.net.ssl.HttpsURLConnection
  * Explicitly consented AcoustID lookup client. Only the fingerprint and its duration are sent;
  * audio samples or audio files are never read or transmitted by this class.
  */
-class AcoustIdLookupClient(context: Context) {
-    private val connectivityManager =
-        context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+class AcoustIdLookupClient(
+    context: Context,
+    private val networkPolicy: NetworkAccessPolicy = NetworkAccessPolicy(context)
+) {
 
-    /** Returns whether the currently active network is validated Wi-Fi; never accepts cellular. */
-    fun hasValidatedWifi(): Boolean {
-        val manager = connectivityManager ?: return false
-        val network = manager.activeNetwork ?: return false
-        return isValidatedWifi(manager, network)
-    }
+    /** Wi-Fi is allowed by default; validated cellular requires the explicit mobile-data setting. */
+    fun hasAllowedNetwork(): Boolean = networkPolicy.hasAllowedNetwork()
 
     /**
      * Looks up a Chromaprint-encoded fingerprint. The application client key is supplied by the
-     * caller and is never stored in this class. Requests are bound to the currently validated Wi-Fi
-     * Network using Network.openConnection, so a disconnect cannot transparently fall back to cell.
+     * caller and is never stored in this class. Requests are bound to the selected validated
+     * Network, so a disconnect cannot transparently fall back to another transport.
      */
     suspend fun lookup(
         fingerprint: String,
@@ -48,20 +43,10 @@ class AcoustIdLookupClient(context: Context) {
             )
         }
 
-        val manager = connectivityManager ?: return@withContext failure(
+        val network = networkPolicy.activeValidatedNetwork() ?: return@withContext failure(
             AcoustIdLookupError.Kind.WIFI_UNAVAILABLE,
-            "Le gestionnaire réseau est indisponible; la recherche AcoustID nécessite le Wi-Fi."
+            "Aucun réseau autorisé n’est disponible; activez les données mobiles dans les réglages pour les utiliser."
         )
-        val network = manager.activeNetwork ?: return@withContext failure(
-            AcoustIdLookupError.Kind.WIFI_UNAVAILABLE,
-            "Aucun réseau Wi-Fi actif; la recherche AcoustID n’a pas été envoyée."
-        )
-        if (!isValidatedWifi(manager, network)) {
-            return@withContext failure(
-                AcoustIdLookupError.Kind.WIFI_UNAVAILABLE,
-                "Un Wi-Fi actif et validé est requis; aucun réseau cellulaire ne sera utilisé."
-            )
-        }
 
         var connection: HttpsURLConnection? = null
         try {
@@ -129,7 +114,7 @@ class AcoustIdLookupClient(context: Context) {
         } catch (error: IOException) {
             failure(
                 AcoustIdLookupError.Kind.NETWORK,
-                "La recherche AcoustID a échoué sur le Wi-Fi actif; aucun basculement cellulaire n’est tenté."
+                "La recherche AcoustID a échoué sur le réseau actif; aucun basculement vers un autre réseau n’est tenté."
             )
         } catch (error: SecurityException) {
             failure(
@@ -144,12 +129,6 @@ class AcoustIdLookupClient(context: Context) {
         } finally {
             connection?.disconnect()
         }
-    }
-
-    private fun isValidatedWifi(manager: ConnectivityManager, network: Network): Boolean {
-        val capabilities = manager.getNetworkCapabilities(network) ?: return false
-        return capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
-            capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
     }
 
     private fun formBody(fingerprint: String, durationSeconds: Int, clientKey: String): ByteArray {

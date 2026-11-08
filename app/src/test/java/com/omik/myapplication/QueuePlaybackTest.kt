@@ -27,6 +27,37 @@ class QueuePlaybackTest {
     }
 
     @Test
+    fun manualAddsReplaceSectionScopeThenAppendInTheSelectedOrder() {
+        val section = QueuePlaybackState(listOf(song(1), song(2), song(3), song(4)), currentIndex = 1)
+        val firstAdd = QueuePlayback.addManually(section, currentSong = song(2), song = song(4), manualQueueActive = false)
+        val secondAdd = QueuePlayback.addManually(firstAdd, currentSong = song(2), song = song(3), manualQueueActive = true)
+
+        assertEquals(listOf(2L, 4L, 3L), secondAdd.songs.map { it.id })
+        assertEquals(0, secondAdd.currentIndex)
+        assertEquals(2L, secondAdd.songs[secondAdd.currentIndex].id)
+    }
+
+    @Test
+    fun manualQueueNeverWrapsEvenWhenRepeatQueueWasPreviouslyEnabled() {
+        assertEquals(1, QueuePlayback.nextIndex(size = 3, currentIndex = 0, repeatQueue = true, manualQueue = true))
+        assertNull(QueuePlayback.nextIndex(size = 3, currentIndex = 2, repeatQueue = true, manualQueue = true))
+    }
+
+    @Test
+    fun addingOneSongWithoutAnActiveSongCreatesAOnePassQueue() {
+        val queue = QueuePlayback.addManually(
+            QueuePlaybackState(emptyList(), currentIndex = -1),
+            currentSong = null,
+            song = song(7),
+            manualQueueActive = false
+        )
+
+        assertEquals(listOf(7L), queue.songs.map { it.id })
+        assertEquals(0, queue.currentIndex)
+        assertNull(QueuePlayback.nextIndex(size = 1, currentIndex = 0, repeatQueue = true, manualQueue = true))
+    }
+
+    @Test
     fun movingTracksKeepsTheSameCurrentSongSelected() {
         val initial = QueuePlaybackState(listOf(song(1), song(2), song(3), song(4)), 2)
         val moved = QueuePlayback.move(initial, from = 0, to = 3)

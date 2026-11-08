@@ -90,6 +90,8 @@ import com.omik.myapplication.data.model.Song
 import com.omik.myapplication.data.model.Video
 import com.omik.myapplication.data.model.MediaSortOrder
 import com.omik.myapplication.data.model.MediaViewMode
+import com.omik.myapplication.data.metadata.MediaStoreWritePermission
+import com.omik.myapplication.ui.IdentifiedMetadataTagWrite
 import com.omik.myapplication.ui.MainViewModel
 import com.omik.myapplication.player.PlaybackService
 import com.omik.myapplication.ui.components.AddToPlaylistDialog
@@ -123,7 +125,7 @@ private data class PendingMetadataEdit(
     val artist: String,
     val album: String,
     val genre: String,
-    val artworkUri: Uri?
+    val renameFileToTitle: Boolean = false
 )
 
 class MainActivity : ComponentActivity() {
@@ -352,6 +354,7 @@ private fun KintanaApp(viewModel: MainViewModel, onOpenVideo: (Video, VideoOpenM
     val equalizerBandsDb by viewModel.equalizerBandsDb.collectAsState()
     val identificationAuto by viewModel.identificationAuto.collectAsState()
     val geminiAudioActif by viewModel.geminiAudioActif.collectAsState()
+    val donneesMobilesAutorisees by viewModel.donneesMobilesAutorisees.collectAsState()
     val geminiKeyConfigured by viewModel.geminiKeyConfigured.collectAsState()
     val propositionIdentification by viewModel.propositionIdentification.collectAsState()
     val compteGoogle by viewModel.googleAccountEmail.collectAsState()
@@ -389,6 +392,7 @@ private fun KintanaApp(viewModel: MainViewModel, onOpenVideo: (Video, VideoOpenM
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri -> if (uri != null) pochetteSelectionnee = uri }
     var pendingMetadataEdit by remember { mutableStateOf<PendingMetadataEdit?>(null) }
+    var pendingIdentifiedTagWrite by remember { mutableStateOf<IdentifiedMetadataTagWrite?>(null) }
     val deleteVideoLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) viewModel.rechargerBibliotheque()
     }
@@ -397,16 +401,35 @@ private fun KintanaApp(viewModel: MainViewModel, onOpenVideo: (Video, VideoOpenM
     ) { result ->
         val pending = pendingMetadataEdit
         pendingMetadataEdit = null
+        val pendingIdentification = pendingIdentifiedTagWrite
+        pendingIdentifiedTagWrite = null
         pending?.let {
-            viewModel.modifierMetadonnees(
-                songId = it.songId,
-                titre = it.title,
-                artiste = it.artist,
-                album = it.album,
-                genre = it.genre,
-                artworkUri = it.artworkUri,
-                allowMediaStoreWrite = result.resultCode == Activity.RESULT_OK
-            )
+            if (result.resultCode == Activity.RESULT_OK) {
+                // The local override and private cover have already been saved before this system prompt.
+                // Pass no artwork URI so the saved cover is reused instead of copied again.
+                viewModel.modifierMetadonnees(
+                    songId = it.songId,
+                    titre = it.title,
+                    artiste = it.artist,
+                    album = it.album,
+                    genre = it.genre,
+                    allowMediaStoreWrite = true,
+                    renameFileToTitle = it.renameFileToTitle
+                )
+            } else {
+                uiScope.launch {
+                    snackbarHostState.showSnackbar("Titre et pochette conservés dans KINTANA; les tags et le nom du fichier audio n’ont pas été modifiés.")
+                }
+            }
+        }
+        if (pendingIdentification != null) {
+            if (result.resultCode == Activity.RESULT_OK) {
+                viewModel.ecrireTagsIdentification(pendingIdentification, allowMediaStoreWrite = true)
+            } else {
+                uiScope.launch {
+                    snackbarHostState.showSnackbar("Les métadonnées restent enregistrées dans KINTANA; les tags et le nom du fichier audio n’ont pas été modifiés.")
+                }
+            }
         }
     }
 
@@ -556,6 +579,7 @@ private fun KintanaApp(viewModel: MainViewModel, onOpenVideo: (Video, VideoOpenM
                         onPlaySongs = { liste, index, libelle ->
                             viewModel.playSongs(liste, index, libelle)
                         },
+                        onPlayRandomPlaylist = { viewModel.playRandomPlaylist(it) },
                         onLireEnsuite = { viewModel.lireEnsuite(it) },
                         onAjouterFile = { viewModel.ajouterFileAttente(it) },
                         onAjouterPlaylist = { songPourPlaylist = it },
@@ -629,6 +653,7 @@ private fun KintanaApp(viewModel: MainViewModel, onOpenVideo: (Video, VideoOpenM
                         equalizerBandsDb = equalizerBandsDb,
                         identificationAuto = identificationAuto,
                         geminiAudioActif = geminiAudioActif,
+                        donneesMobilesAutorisees = donneesMobilesAutorisees,
                         geminiKeyConfigured = geminiKeyConfigured,
                         videoModuleEnabled = videoModuleEnabled,
                         totalSongs = songs.size,
@@ -646,6 +671,7 @@ private fun KintanaApp(viewModel: MainViewModel, onOpenVideo: (Video, VideoOpenM
                         onEqualizerBandChange = { index, db -> viewModel.setEqualizerBandDb(index, db) },
                         onIdentificationAutoChange = { viewModel.setIdentificationAuto(it) },
                         onGeminiAudioChange = { viewModel.setGeminiAudioActif(it) },
+                        onDonneesMobilesChange = { viewModel.setDonneesMobilesAutorisees(it) },
                         onVideoModuleEnabledChange = { viewModel.setVideoModuleEnabled(it) },
                         onSaveGeminiKey = { viewModel.enregistrerCleGemini(it) },
                         onDeleteGeminiKey = { viewModel.supprimerCleGemini() },
@@ -736,13 +762,19 @@ private fun KintanaApp(viewModel: MainViewModel, onOpenVideo: (Video, VideoOpenM
                     )
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        "Les corrections manuelles de titre, artiste, album, genre et pochette sont écrites dans les tags du fichier lorsque le format et les autorisations Android le permettent.",
+                        "Les corrections manuelles de titre, artiste, album, genre et pochette sont écrites dans les tags lorsque le format et les autorisations Android le permettent. Quand le titre change, KINTANA tente aussi de renommer le fichier en conservant son extension.",
                         color = KintanaBlanc
                     )
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        "La reconnaissance musicale est facultative. AcoustID reçoit une empreinte audio, pas le fichier; Gemini est une option séparée qui peut envoyer l’audio après consentement, sur Wi-Fi validé.",
+                        "La reconnaissance musicale est facultative. AcoustID reçoit une empreinte audio, pas le fichier; Gemini est une option séparée qui peut envoyer l’audio après consentement. Les données mobiles nécessitent leur autorisation explicite dans les réglages.",
                         color = KintanaBlanc
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        "Créateur : LAHINIRIKO Odilon Michel",
+                        color = KintanaBlanc,
+                        fontWeight = FontWeight.SemiBold
                     )
                     Spacer(Modifier.height(12.dp))
                     Text(
@@ -767,7 +799,7 @@ private fun KintanaApp(viewModel: MainViewModel, onOpenVideo: (Video, VideoOpenM
             title = { Text("Morceau identifié ?") },
             text = {
                 Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
-                    Text("Pour « ${proposition.titreActuel} », choisissez une proposition à vérifier. Une chanson peut figurer sur plusieurs disques. Seuls les champs incomplets dans KINTANA seront remplis ; le fichier audio restera intact.")
+                    Text("Pour « ${proposition.titreActuel} », choisissez une proposition à vérifier. Une chanson peut figurer sur plusieurs disques. Seuls les champs incomplets seront complétés. KINTANA les enregistre d’abord localement, puis essaie d’écrire et de vérifier les tags du fichier; si le titre change, elle tente aussi de renommer le fichier. Android peut demander une autorisation. Si l’accès est refusé ou le format incompatible, les corrections restent dans KINTANA et le fichier n’est pas modifié.")
                     Text("Source : ${proposition.sourceLabel}. ${proposition.explication}")
                     proposition.suggestions.forEachIndexed { index, suggestion ->
                         val type = when (suggestion.releaseGroupType) {
@@ -781,7 +813,40 @@ private fun KintanaApp(viewModel: MainViewModel, onOpenVideo: (Video, VideoOpenM
                         } else "Fiche catalogue MusicBrainz — proposition IA à confirmer"
                         TextButton(
                             modifier = Modifier.fillMaxWidth(),
-                            onClick = { viewModel.appliquerPropositionIdentification(index) }
+                            onClick = {
+                                viewModel.appliquerPropositionIdentification(index) { request ->
+                                    val mediaUri = request.contentUri?.takeIf {
+                                        it.scheme == "content" && it.authority == "media"
+                                    }
+                                    val mustRequestPermission = MediaStoreWritePermission.isRequired(
+                                        Build.VERSION.SDK_INT,
+                                        mediaUri?.scheme,
+                                        mediaUri?.authority
+                                    )
+                                    val writeRequest = if (mustRequestPermission) {
+                                        activity?.let { currentActivity ->
+                                            runCatching {
+                                                MediaStore.createWriteRequest(currentActivity.contentResolver, listOf(mediaUri!!))
+                                            }.getOrNull()
+                                        }
+                                    } else null
+
+                                    if (writeRequest != null) {
+                                        pendingIdentifiedTagWrite = request
+                                        val launched = runCatching {
+                                            mediaStoreWriteLauncher.launch(
+                                                IntentSenderRequest.Builder(writeRequest.intentSender).build()
+                                            )
+                                        }.isSuccess
+                                        if (!launched) {
+                                            pendingIdentifiedTagWrite = null
+                                            viewModel.ecrireTagsIdentification(request, allowMediaStoreWrite = false)
+                                        }
+                                    } else {
+                                        viewModel.ecrireTagsIdentification(request, allowMediaStoreWrite = false)
+                                    }
+                                }
+                            }
                         ) {
                             Text("${suggestion.title} — ${suggestion.artist}\n$type : ${suggestion.releaseGroup}\n$evidence")
                         }
@@ -817,31 +882,55 @@ private fun KintanaApp(viewModel: MainViewModel, onOpenVideo: (Video, VideoOpenM
             },
             onDismiss = { songMetadonnees = null },
             onSave = { titre, artiste, album, genre, artworkUri ->
-                val source = song.path?.let(::File)
-                val sourceInscriptible = source?.let {
-                    it.isFile && it.canWrite() && it.parentFile?.canWrite() == true
-                } == true
                 val mediaUri = song.contentUri?.takeIf {
                     it.scheme == "content" && it.authority == "media"
                 }
-                val payload = PendingMetadataEdit(song.id, titre, artiste, album, genre, artworkUri)
-                val writeRequest = if (
-                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !sourceInscriptible && mediaUri != null
-                ) {
+                val payload = PendingMetadataEdit(
+                    songId = song.id,
+                    title = titre,
+                    artist = artiste,
+                    album = album,
+                    genre = genre,
+                    renameFileToTitle = titre.trim().isNotEmpty() && titre.trim() != song.title.trim()
+                )
+                val mustRequestPermission = MediaStoreWritePermission.isRequired(
+                    Build.VERSION.SDK_INT,
+                    mediaUri?.scheme,
+                    mediaUri?.authority
+                )
+                val writeRequest = if (mustRequestPermission) {
                     activity?.let { currentActivity ->
-                        runCatching { MediaStore.createWriteRequest(currentActivity.contentResolver, listOf(mediaUri)) }.getOrNull()
+                        runCatching { MediaStore.createWriteRequest(currentActivity.contentResolver, listOf(mediaUri!!)) }.getOrNull()
                     }
                 } else null
 
                 if (writeRequest != null) {
                     pendingMetadataEdit = payload
-                    val launched = runCatching {
-                        mediaStoreWriteLauncher.launch(IntentSenderRequest.Builder(writeRequest.intentSender).build())
-                    }.isSuccess
-                    if (!launched) {
-                        pendingMetadataEdit = null
-                        viewModel.modifierMetadonnees(song.id, titre, artiste, album, genre, artworkUri)
-                    }
+                    viewModel.modifierMetadonnees(
+                        songId = song.id,
+                        titre = titre,
+                        artiste = artiste,
+                        album = album,
+                        genre = genre,
+                        artworkUri = artworkUri,
+                        writeAudioTags = false,
+                        onLocalSave = {
+                            val launched = runCatching {
+                                mediaStoreWriteLauncher.launch(IntentSenderRequest.Builder(writeRequest.intentSender).build())
+                            }.isSuccess
+                            if (!launched) {
+                                pendingMetadataEdit = null
+                                viewModel.modifierMetadonnees(
+                                    song.id,
+                                    titre,
+                                    artiste,
+                                    album,
+                                    genre,
+                                    renameFileToTitle = payload.renameFileToTitle
+                                )
+                            }
+                        }
+                    )
                 } else {
                     viewModel.modifierMetadonnees(song.id, titre, artiste, album, genre, artworkUri)
                 }

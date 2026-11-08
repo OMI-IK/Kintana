@@ -3,6 +3,7 @@ package com.omik.myapplication.data.metadata
 import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.os.ParcelFileDescriptor
 import org.jaudiotagger.audio.AudioFileIO
 import org.jaudiotagger.tag.FieldKey
@@ -14,7 +15,7 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 
 /**
- * Écrit les tags après édition explicite et validation d'une copie de travail.
+ * Écrit les tags après édition explicite et vérifie leur relecture depuis la copie puis MediaStore.
  * Le remplacement par chemin est atomique; MediaStore est utilisé seulement après
  * l'autorisation système de l'utilisateur pour l'URI concernée.
  */
@@ -45,14 +46,26 @@ object AudioTagWriter {
     ): Result {
         val resolver = context.contentResolver
         if ((source == null || !source.isFile) && contentUri == null) return Result.SOURCE_UNAVAILABLE
+        val requiresMediaStoreConsent = MediaStoreWritePermission.isRequired(
+            Build.VERSION.SDK_INT,
+            contentUri?.scheme,
+            contentUri?.authority
+        )
+        if (requiresMediaStoreConsent && !allowMediaStoreWrite) return Result.PERMISSION_REQUIRED
         val extension = source?.extension?.lowercase()?.takeIf { it.isNotBlank() }
             ?: extensionFromMime(resolver.getType(contentUri!!))
             ?: return Result.UNSUPPORTED_FORMAT
         if (extension !in extensionsSupportees) return Result.UNSUPPORTED_FORMAT
 
         val parent = source?.parentFile
-        val remplacementDirectPossible = source != null && source.isFile && source.canRead() &&
+        val sourceEtParentInscriptibles = source != null && source.isFile && source.canRead() &&
             source.canWrite() && parent?.canWrite() == true
+        val remplacementDirectPossible = MediaStoreWritePermission.canReplaceByPath(
+            Build.VERSION.SDK_INT,
+            contentUri?.scheme,
+            contentUri?.authority,
+            sourceEtParentInscriptibles
+        )
         if (!remplacementDirectPossible && (!allowMediaStoreWrite || contentUri == null)) {
             return if (source?.isFile == true || contentUri != null) Result.PERMISSION_REQUIRED
             else Result.SOURCE_UNAVAILABLE
@@ -63,7 +76,7 @@ object AudioTagWriter {
         var sauvegardeOriginale: File? = null
         return try {
             temporaire = File.createTempFile(".kintana-", ".$extension", dossierTravail)
-            if (source != null && source.isFile && source.canRead()) {
+            if (!requiresMediaStoreConsent && source != null && source.isFile && source.canRead()) {
                 source.inputStream().use { input ->
                     temporaire.outputStream().use { output -> input.copyTo(output) }
                 }
@@ -87,7 +100,9 @@ object AudioTagWriter {
             }
 
             audio.commit()
-            AudioFileIO.read(temporaire)
+            if (!containsRequestedTags(temporaire, title, artist, album, genre)) {
+                throw IOException("Les tags demandés n’ont pas été relus comme prévu")
+            }
 
             if (remplacementDirectPossible) {
                 Files.move(
@@ -99,7 +114,7 @@ object AudioTagWriter {
                 temporaire = null
             } else {
                 sauvegardeOriginale = File.createTempFile(".kintana-original-", ".$extension", context.cacheDir)
-                if (source != null && source.isFile && source.canRead()) {
+                if (!requiresMediaStoreConsent && source != null && source.isFile && source.canRead()) {
                     source.inputStream().use { input ->
                         sauvegardeOriginale.outputStream().use { output -> input.copyTo(output) }
                     }
@@ -111,7 +126,9 @@ object AudioTagWriter {
                     val verification = File.createTempFile(".kintana-check-", ".$extension", context.cacheDir)
                     try {
                         copyFromUri(resolver, contentUri, verification)
-                        AudioFileIO.read(verification)
+                        if (!containsRequestedTags(verification, title, artist, album, genre)) {
+                            throw IOException("Les tags écrits dans MediaStore n’ont pas été confirmés")
+                        }
                     } finally {
                         verification.delete()
                     }
@@ -141,6 +158,20 @@ object AudioTagWriter {
         input.use { stream ->
             destination.outputStream().use { output -> stream.copyTo(output) }
         }
+    }
+
+    private fun containsRequestedTags(file: File, title: String, artist: String, album: String, genre: String): Boolean {
+        val tag = AudioFileIO.read(file).tag ?: return false
+        return AudioTagVerification.matches(
+            actualTitle = tag.getFirst(FieldKey.TITLE),
+            actualArtist = tag.getFirst(FieldKey.ARTIST),
+            actualAlbum = tag.getFirst(FieldKey.ALBUM),
+            actualGenre = tag.getFirst(FieldKey.GENRE),
+            expectedTitle = title,
+            expectedArtist = artist,
+            expectedAlbum = album,
+            expectedGenre = genre
+        )
     }
 
     private fun replaceUri(resolver: ContentResolver, uri: Uri, replacement: File) {

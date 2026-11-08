@@ -16,7 +16,8 @@ class PreferencesKintana(context: Context) {
     data class PlaybackQueueSnapshot(
         val songIds: List<Long>,
         val currentIndex: Int,
-        val label: String
+        val label: String,
+        val manualQueue: Boolean = false
     )
 
 
@@ -31,6 +32,8 @@ class PreferencesKintana(context: Context) {
 
     private val prefs = context.applicationContext
         .getSharedPreferences(NOM_FICHIER, Context.MODE_PRIVATE)
+    private val networkPrefs = context.applicationContext
+        .getSharedPreferences(NOM_FICHIER_RESEAU, Context.MODE_PRIVATE)
 
     private val _googleAccountEmail = MutableStateFlow(prefs.getString(CLE_COMPTE_GOOGLE, null))
     val googleAccountEmail: StateFlow<String?> = _googleAccountEmail.asStateFlow()
@@ -75,6 +78,10 @@ class PreferencesKintana(context: Context) {
     // Ce consentement séparé autorise l'envoi explicite d'audio à Gemini; il n'est pas synchronisé.
     private val _geminiAudioActif = MutableStateFlow(prefs.getBoolean(CLE_GEMINI_AUDIO_ACTIF, false))
     val geminiAudioActif: StateFlow<Boolean> = _geminiAudioActif.asStateFlow()
+
+    // L'utilisation des données mobiles est un choix explicite, local à cet appareil et exclu des sauvegardes.
+    private val _donneesMobilesAutorisees = MutableStateFlow(networkPrefs.getBoolean(CLE_DONNEES_MOBILES_AUTORISEES, false))
+    val donneesMobilesAutorisees: StateFlow<Boolean> = _donneesMobilesAutorisees.asStateFlow()
 
     fun snapshot(): Snapshot = Snapshot(
         themeMode = _themeMode.value,
@@ -186,6 +193,11 @@ class PreferencesKintana(context: Context) {
         _geminiAudioActif.value = actif
     }
 
+    fun setDonneesMobilesAutorisees(autorisees: Boolean) {
+        networkPrefs.edit().putBoolean(CLE_DONNEES_MOBILES_AUTORISEES, autorisees).apply()
+        _donneesMobilesAutorisees.value = autorisees
+    }
+
     fun getPlaybackQueueSnapshot(): PlaybackQueueSnapshot? {
         val ids = prefs.getString(CLE_FILE_IDS, null)
             ?.split(',')
@@ -195,16 +207,18 @@ class PreferencesKintana(context: Context) {
         return PlaybackQueueSnapshot(
             songIds = ids,
             currentIndex = prefs.getInt(CLE_FILE_INDEX, 0).coerceIn(0, ids.lastIndex),
-            label = prefs.getString(CLE_FILE_LABEL, null)?.takeIf { it.isNotBlank() } ?: "File d’attente"
+            label = prefs.getString(CLE_FILE_LABEL, null)?.takeIf { it.isNotBlank() } ?: "File d’attente",
+            manualQueue = prefs.getBoolean(CLE_FILE_MANUELLE, false)
         )
     }
 
-    fun savePlaybackQueueSnapshot(songIds: List<Long>, currentIndex: Int, label: String) {
+    fun savePlaybackQueueSnapshot(songIds: List<Long>, currentIndex: Int, label: String, manualQueue: Boolean = false) {
         if (songIds.isEmpty()) {
             prefs.edit()
                 .remove(CLE_FILE_IDS)
                 .remove(CLE_FILE_INDEX)
                 .remove(CLE_FILE_LABEL)
+                .remove(CLE_FILE_MANUELLE)
                 .apply()
             return
         }
@@ -212,6 +226,7 @@ class PreferencesKintana(context: Context) {
             .putString(CLE_FILE_IDS, songIds.joinToString(","))
             .putInt(CLE_FILE_INDEX, currentIndex.coerceIn(0, songIds.lastIndex))
             .putString(CLE_FILE_LABEL, label)
+            .putBoolean(CLE_FILE_MANUELLE, manualQueue)
             .apply()
     }
 
@@ -330,6 +345,7 @@ class PreferencesKintana(context: Context) {
 
     companion object {
         private const val NOM_FICHIER = "kintana_settings"
+        private const val NOM_FICHIER_RESEAU = "kintana_network_settings"
 
         private const val CLE_THEME = "theme"
         private const val CLE_CROSSFADE = "crossfade_actif"
@@ -342,9 +358,11 @@ class PreferencesKintana(context: Context) {
         private const val CLE_COMPTE_GOOGLE = "google_account_email"
         private const val CLE_IDENTIFICATION_AUTO = "identification_auto_wifi"
         private const val CLE_GEMINI_AUDIO_ACTIF = "gemini_audio_actif"
+        private const val CLE_DONNEES_MOBILES_AUTORISEES = "donnees_mobiles_autorisees"
         private const val CLE_FILE_IDS = "playback_queue_song_ids"
         private const val CLE_FILE_INDEX = "playback_queue_current_index"
         private const val CLE_FILE_LABEL = "playback_queue_label"
+        private const val CLE_FILE_MANUELLE = "playback_queue_manual"
         const val DUREE_CROSSFADE_DEFAUT = 4
         const val DUREE_CROSSFADE_MIN = 2
         const val DUREE_CROSSFADE_MAX = 12

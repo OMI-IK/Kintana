@@ -68,6 +68,7 @@ fun EcranParametres(
     equalizerBandsDb: List<Float>,
     identificationAuto: Boolean,
     geminiAudioActif: Boolean,
+    donneesMobilesAutorisees: Boolean,
     geminiKeyConfigured: Boolean,
     videoModuleEnabled: Boolean,
     totalSongs: Int,
@@ -85,6 +86,7 @@ fun EcranParametres(
     onEqualizerBandChange: (Int, Float) -> Unit,
     onIdentificationAutoChange: (Boolean) -> Unit,
     onGeminiAudioChange: (Boolean) -> Unit,
+    onDonneesMobilesChange: (Boolean) -> Unit,
     onVideoModuleEnabledChange: (Boolean) -> Unit,
     onSaveGeminiKey: (String) -> Unit,
     onDeleteGeminiKey: () -> Unit,
@@ -102,6 +104,7 @@ fun EcranParametres(
     var confirmerRestauration by remember { mutableStateOf(false) }
     var confirmerIdentification by remember { mutableStateOf(false) }
     var confirmerGemini by remember { mutableStateOf(false) }
+    var confirmerDonneesMobiles by remember { mutableStateOf(false) }
     var confirmerSuppressionCleGemini by remember { mutableStateOf(false) }
     var dialogCleGemini by remember { mutableStateOf(false) }
     var cleGeminiSaisie by remember { mutableStateOf("") }
@@ -111,7 +114,7 @@ fun EcranParametres(
             onDismissRequest = { confirmerIdentification = false },
             title = { Text("Activer l’identification musicale ?") },
             text = {
-                Text("KINTANA analyse localement les morceaux dont les informations sont incomplètes et envoie leur empreinte numérique et leur durée à AcoustID uniquement en Wi-Fi. Aucun fichier audio n’est envoyé. Vous choisissez si les suggestions sont appliquées. Le service gratuit est réservé à un usage non commercial et ce consentement reste propre à cet appareil.")
+                Text("KINTANA analyse localement les morceaux dont les informations sont incomplètes et envoie leur empreinte numérique et leur durée à AcoustID sur Wi-Fi, ou sur données mobiles si vous les avez autorisées. Aucun fichier audio n’est envoyé. Vous choisissez si les suggestions sont appliquées. Le service gratuit est réservé à un usage non commercial et ce consentement reste propre à cet appareil.")
             },
             confirmButton = {
                 TextButton(onClick = {
@@ -147,7 +150,7 @@ fun EcranParametres(
             onDismissRequest = { confirmerGemini = false },
             title = { Text("Autoriser l’analyse audio Gemini ?") },
             text = {
-                Text("Si AcoustID ne trouve rien, KINTANA enverra le fichier audio à Gemini uniquement sur un Wi-Fi validé. L’offre gratuite de Google peut utiliser les requêtes, les fichiers audio et les réponses pour améliorer ses produits; des personnes peuvent les examiner. N’activez pas cette option pour des enregistrements privés ou confidentiels. Gemini peut se tromper : les résultats seront vérifiés dans MusicBrainz et proposés à confirmer; rien ne modifie le fichier audio. Ce réglage reste propre à cet appareil.")
+                Text("Si AcoustID ne trouve rien, KINTANA enverra le fichier audio à Gemini sur Wi-Fi ou sur données mobiles si vous les avez autorisées. L’offre gratuite de Google peut utiliser les requêtes, les fichiers audio et les réponses pour améliorer ses produits; des personnes peuvent les examiner. N’activez pas cette option pour des enregistrements privés ou confidentiels. Gemini peut se tromper : les résultats seront vérifiés dans MusicBrainz et proposés à confirmer; rien ne modifie le fichier audio. Ce réglage reste propre à cet appareil.")
             },
             confirmButton = {
                 TextButton(onClick = {
@@ -157,6 +160,24 @@ fun EcranParametres(
             },
             dismissButton = {
                 TextButton(onClick = { confirmerGemini = false }) { Text("Annuler") }
+            }
+        )
+    }
+    if (confirmerDonneesMobiles) {
+        AlertDialog(
+            onDismissRequest = { confirmerDonneesMobiles = false },
+            title = { Text("Autoriser les données mobiles ?") },
+            text = {
+                Text("Les fonctions de reconnaissance musicale et le téléchargement de pochettes pourront utiliser une connexion mobile validée. Cela peut consommer votre forfait. Gemini n’enverra de l’audio que si son autorisation distincte est aussi active. KINTANA reste utilisable hors ligne et ne bascule pas une requête en cours vers un autre réseau. Ce choix reste sur cet appareil et n’est pas inclus dans les sauvegardes.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmerDonneesMobiles = false
+                    onDonneesMobilesChange(true)
+                }) { Text("Autoriser les données mobiles") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmerDonneesMobiles = false }) { Text("Annuler") }
             }
         )
     }
@@ -365,10 +386,29 @@ fun EcranParametres(
 
         Spacer(modifier = Modifier.height(12.dp))
 
+        Section("Réseau et données") {
+            LigneReglageAvecSwitch(
+                titre = "Autoriser les données mobiles",
+                sousTitre = "Désactivé par défaut; activez pour les fonctions qui utilisent le Wi-Fi.",
+                actif = donneesMobilesAutorisees,
+                onChange = { actif ->
+                    if (actif) confirmerDonneesMobiles = true else onDonneesMobilesChange(false)
+                }
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Les fonctions locales et la lecture hors ligne ne changent pas. Ce réglage n’autorise pas à lui seul l’envoi audio à Gemini.",
+                color = KintanaGrisTexte,
+                fontSize = 11.sp
+            )
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
         Section("Identification musicale") {
             LigneReglageAvecSwitch(
                 titre = "Reconnaître les morceaux incomplets",
-                sousTitre = "Empreinte locale et recherche AcoustID sur Wi-Fi uniquement.",
+                sousTitre = "Empreinte locale; recherche sur Wi-Fi ou données mobiles autorisées.",
                 actif = identificationAuto,
                 onChange = { actif ->
                     if (actif) confirmerIdentification = true else onIdentificationAutoChange(false)
@@ -398,7 +438,7 @@ fun EcranParametres(
             }
             LigneReglageAvecSwitch(
                 titre = "Envoyer l’audio à Gemini",
-                sousTitre = "Secours après AcoustID, Wi-Fi uniquement; compte Google AI Studio personnel.",
+                sousTitre = "Secours après AcoustID; réseau mobile soumis au réglage ci-dessus et consentement audio distinct.",
                 actif = geminiAudioActif,
                 onChange = { actif ->
                     if (!actif) onGeminiAudioChange(false)
@@ -514,9 +554,16 @@ fun EcranParametres(
                 fontWeight = FontWeight.SemiBold
             )
             Text(
-                text = "Version 1.3 · Interface Compose · Lecture Media3",
+                text = "Version 1.4.1 · Interface Compose · Lecture Media3",
                 color = KintanaGrisTexte,
                 fontSize = 12.sp
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = "Créateur : LAHINIRIKO Odilon Michel",
+                color = KintanaBlanc,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(

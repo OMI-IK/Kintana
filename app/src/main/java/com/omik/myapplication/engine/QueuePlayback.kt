@@ -14,10 +14,35 @@ data class QueuePlaybackState(
  */
 object QueuePlayback {
 
-    fun nextIndex(size: Int, currentIndex: Int, repeatQueue: Boolean): Int? {
+    fun nextIndex(size: Int, currentIndex: Int, repeatQueue: Boolean): Int? =
+        nextIndex(size, currentIndex, repeatQueue, manualQueue = false)
+
+    fun nextIndex(size: Int, currentIndex: Int, repeatQueue: Boolean, manualQueue: Boolean): Int? {
         if (size <= 0 || currentIndex !in 0 until size) return null
         if (currentIndex < size - 1) return currentIndex + 1
-        return if (repeatQueue) 0 else null
+        return if (repeatQueue && !manualQueue) 0 else null
+    }
+
+    /**
+     * Remplace la portée de lecture par la sélection manuelle au premier ajout ;
+     * les ajouts suivants prolongent cette file sans déplacer le morceau courant.
+     */
+    fun addManually(
+        state: QueuePlaybackState,
+        currentSong: Song?,
+        song: Song,
+        manualQueueActive: Boolean
+    ): QueuePlaybackState {
+        val songs = if (manualQueueActive) state.songs.toMutableList() else mutableListOf()
+        if (currentSong != null && songs.none { it.id == currentSong.id }) {
+            songs.add(0, currentSong)
+        }
+        if (songs.none { it.id == song.id }) songs.add(song)
+        val currentIndex = currentSong?.let { current -> songs.indexOfFirst { it.id == current.id } }
+            ?.takeIf { it >= 0 }
+            ?: state.currentIndex.takeIf { it in songs.indices }
+            ?: 0
+        return QueuePlaybackState(songs, currentIndex)
     }
 
     fun move(state: QueuePlaybackState, from: Int, to: Int): QueuePlaybackState {

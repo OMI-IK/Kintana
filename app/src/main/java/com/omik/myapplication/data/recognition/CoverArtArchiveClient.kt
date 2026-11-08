@@ -1,9 +1,7 @@
 package com.omik.myapplication.data.recognition
 
 import android.content.Context
-import android.net.ConnectivityManager
-import android.net.Network
-import android.net.NetworkCapabilities
+import com.omik.myapplication.data.network.NetworkAccessPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -14,23 +12,22 @@ import java.io.IOException
 import java.net.URL
 import javax.net.ssl.HttpsURLConnection
 
-/** Downloads public cover art only over the currently validated Wi-Fi network. */
-class CoverArtArchiveClient(context: Context) {
-    private val connectivity = context.applicationContext
-        .getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+/** Downloads public cover art only over an explicitly allowed validated network. */
+class CoverArtArchiveClient(
+    context: Context,
+    private val networkPolicy: NetworkAccessPolicy = NetworkAccessPolicy(context)
+) {
 
     data class DownloadedCover(val bytes: ByteArray, val extension: String)
 
     suspend fun downloadFront(releaseGroupMbid: String): DownloadedCover? = withContext(Dispatchers.IO) {
         if (!MBID_REGEX.matches(releaseGroupMbid)) return@withContext null
-        val manager = connectivity ?: return@withContext null
-        val network = manager.activeNetwork ?: return@withContext null
-        if (!validatedWifi(manager, network)) return@withContext null
+        val network = networkPolicy.activeValidatedNetwork() ?: return@withContext null
 
         var url = URL("https://coverartarchive.org/release-group/$releaseGroupMbid/front-500")
         repeat(MAX_REDIRECTS + 1) { redirectCount ->
             currentCoroutineContext().ensureActive()
-            if (!validatedWifi(manager, network) || !isAllowedHost(url)) return@withContext null
+            if (!networkPolicy.isAllowed(network) || !isAllowedHost(url)) return@withContext null
 
             var connection: HttpsURLConnection? = null
             var redirect: URL? = null
@@ -91,12 +88,6 @@ class CoverArtArchiveClient(context: Context) {
         }
         null
     }
-
-    private fun validatedWifi(manager: ConnectivityManager, network: Network): Boolean =
-        manager.getNetworkCapabilities(network)?.let {
-            it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
-                it.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-        } == true
 
     private fun isAllowedHost(url: URL): Boolean {
         if (!url.protocol.equals("https", ignoreCase = true)) return false
