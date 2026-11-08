@@ -78,6 +78,7 @@ import com.omik.myapplication.engine.CrossfadeGuard
 import com.omik.myapplication.engine.FadeProgress
 import com.omik.myapplication.engine.QueuePlayback
 import com.omik.myapplication.engine.QueuePlaybackState
+import com.omik.myapplication.player.QueueControlHandoff
 import com.omik.myapplication.player.PlaybackService
 import com.omik.myapplication.ui.theme.ThemeMode
 import java.io.File
@@ -315,6 +316,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var playbackService: PlaybackService? = null
+    private val queueControlHandoff = QueueControlHandoff()
     private val controller: ExoPlayer? get() = playbackService?.currentPlayer
     private var serviceLie = false
     private var lecteurObserve: ExoPlayer? = null
@@ -354,6 +356,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
             val service = (binder as? PlaybackService.LocalBinder)?.service ?: return
             playbackService = service
+            queueControlHandoff.onServiceConnected { service.returnQueueControlToUi() }
             service.setNotificationPlaybackCallbacks(
                 onPrevious = { jouerPrecedente() },
                 onNext = { jouerSuivante() }
@@ -362,9 +365,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val lecteur = service.currentPlayer
             lecteur.currentMediaItem?.mediaId?.let { transitionGuard.startOccurrence(it) }
             observerLecteur(lecteur)
-            synchroniserEtatDepuisControleur()
-            morceauEnAttente?.let { enAttente ->
+            val enAttente = morceauEnAttente
+            synchroniserEtatDepuisControleur(ajouterPisteAbsenteALaFile = enAttente == null)
+            if (enAttente != null) {
                 morceauEnAttente = null
+                _queue.value.indexOfLast { it.id == enAttente.id }
+                    .takeIf { it >= 0 }
+                    ?.let { _queueIndex.value = it }
                 lecteurMorceau(enAttente, positionAudioEnAttenteMs, lectureAudioEnAttente)
             }
             pendingVideoStart?.let { request ->
@@ -1079,7 +1086,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             restaurerFileVideo(videosTriees)
             verifierExamenMensuel(chansonsTriees)
             withContext(Dispatchers.Main) {
-                playbackService?.returnQueueControlToUi()
+                demanderControleFileUI()
                 restaurerDernieresLectures(chansonsTriees)
             }
             rechargerPlaylistsInterne()
@@ -1132,7 +1139,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _queue.value = ordonnee
         _queueIndex.value = nouveauDepart
         _queueLabel.value = libelle
+        demanderControleFileUI()
         lecteurMorceau(ordonnee[nouveauDepart])
+    }
+
+    private fun demanderControleFileUI() {
+        queueControlHandoff.requestUiOwnership {
+            playbackService?.returnQueueControlToUi()
+        }
     }
 
     fun playRandomPlaylist(playlist: Playlist) {
@@ -1152,7 +1166,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun synchroniserEtatDepuisControleur(mediaItem: MediaItem? = controller?.currentMediaItem) {
+    private fun synchroniserEtatDepuisControleur(
+        mediaItem: MediaItem? = controller?.currentMediaItem,
+        ajouterPisteAbsenteALaFile: Boolean = true
+    ) {
         val ctrl = controller ?: return
         val item = mediaItem ?: return
         if (item.mediaId != ctrl.currentMediaItem?.mediaId) return
@@ -1180,10 +1197,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (queueRestored) {
             val indexDansFile = _queue.value.indexOfLast { it.id == chanson.id }
             if (indexDansFile < 0) {
-                val insertion = (_queueIndex.value + 1).coerceIn(0, _queue.value.size)
-                _queue.value = _queue.value.toMutableList().apply { add(insertion, chanson) }
-                _queueIndex.value = insertion
-                if (_queueLabel.value.isBlank()) _queueLabel.value = "En cours"
+                if (ajouterPisteAbsenteALaFile) {
+                    val insertion = (_queueIndex.value + 1).coerceIn(0, _queue.value.size)
+                    _queue.value = _queue.value.toMutableList().apply { add(insertion, chanson) }
+                    _queueIndex.value = insertion
+                    if (_queueLabel.value.isBlank()) _queueLabel.value = "En cours"
+                }
             } else {
                 _queueIndex.value = indexDansFile
             }
