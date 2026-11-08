@@ -12,13 +12,14 @@ android {
 
     defaultConfig {
         applicationId = "com.omik.myapplication"
+        buildConfigField("boolean", "DIAGNOSTICS_ENABLED", "false")
         minSdk = 26
         targetSdk = 37
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
         }
-        versionCode = 4
-        versionName = "1.3"
+        versionCode = 5
+        versionName = "1.4"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -31,6 +32,11 @@ android {
     }
 
     buildTypes {
+        create("diagnostic") {
+            initWith(getByName("debug"))
+            versionNameSuffix = "-diag"
+            buildConfigField("boolean", "DIAGNOSTICS_ENABLED", "true")
+        }
         release {
             optimization {
                 enable = true
@@ -44,6 +50,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
     testOptions {
         unitTests {
@@ -75,6 +82,11 @@ dependencies {
     implementation(libs.media3.session)
     implementation(libs.media3.ui)
     implementation(libs.media3.extractor)
+
+    // La reprise vidéo a sa propre base Room; la base musicale existante reste intacte.
+    implementation("androidx.room:room-runtime:2.7.2")
+    annotationProcessor("androidx.room:room-compiler:2.7.2")
+    implementation("androidx.navigation:navigation-compose:2.9.0")
 
     // Images
     implementation(libs.coil.compose)

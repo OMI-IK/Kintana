@@ -23,6 +23,7 @@ class MediaStoreScanner(private val context: Context) {
         val genres = chargerGenres()
 
         val songs = mutableListOf<Song>()
+        val albumArtsByAlbumId = mutableMapOf<Long, Uri?>()
         val uri = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
         val projection = arrayOf(
             MediaStore.Audio.Media._ID,
@@ -31,7 +32,8 @@ class MediaStoreScanner(private val context: Context) {
             MediaStore.Audio.Media.ALBUM,
             MediaStore.Audio.Media.DURATION,
             MediaStore.Audio.Media.ALBUM_ID,
-            MediaStore.Audio.Media.DATA
+            MediaStore.Audio.Media.DATA,
+            MediaStore.Audio.Media.DATE_ADDED
         )
         val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0 OR ${MediaStore.Audio.Media.IS_PODCAST} != 0"
         val sortOrder = "${MediaStore.Audio.Media.TITLE} ASC"
@@ -45,6 +47,7 @@ class MediaStoreScanner(private val context: Context) {
                 val durationCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
                 val albumIdCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM_ID)
                 val dataCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DATA)
+                val dateAddedCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DATE_ADDED)
 
                 while (cursor.moveToNext()) {
                     val id = cursor.getLong(idCol)
@@ -77,7 +80,18 @@ class MediaStoreScanner(private val context: Context) {
                         albumId
                     )
                     val coverPath = override?.coverPath?.takeIf { File(it).isFile }
-                    val albumArtUri = coverPath?.let { Uri.fromFile(File(it)) } ?: mediaStoreAlbumArtUri
+                    val albumArtUri = coverPath?.let { Uri.fromFile(File(it)) } ?: run {
+                        if (albumArtsByAlbumId.containsKey(albumId)) {
+                            albumArtsByAlbumId[albumId]
+                        } else {
+                            val availableArt = runCatching {
+                                context.contentResolver.openAssetFileDescriptor(mediaStoreAlbumArtUri, "r")
+                                    ?.use { mediaStoreAlbumArtUri }
+                            }.getOrNull()
+                            albumArtsByAlbumId[albumId] = availableArt
+                            availableArt
+                        }
+                    }
 
                     val rating = ratings[id] ?: 0.0f
                     val stat = stats[id]
@@ -99,7 +113,10 @@ class MediaStoreScanner(private val context: Context) {
                             rating = rating,
                             playCount = playCount,
                             lastPlayed = lastPlayed,
-                            contentClassification = classifications[id]
+                            contentClassification = classifications[id],
+                            dateAddedMs = cursor.getLong(dateAddedCol) * 1_000L,
+                            titleManuallyEdited = !override?.title.isNullOrBlank(),
+                            artistManuallyEdited = !override?.artist.isNullOrBlank()
                         )
                     )
                 }
@@ -118,7 +135,9 @@ class MediaStoreScanner(private val context: Context) {
             MediaStore.Video.Media.TITLE,
             MediaStore.Video.Media.DURATION,
             MediaStore.Video.Media.DATA,
-            MediaStore.Video.Media.MIME_TYPE
+            MediaStore.Video.Media.MIME_TYPE,
+            MediaStore.Video.Media.DATE_ADDED,
+            MediaStore.Video.Media.RESOLUTION
         )
         val sortOrder = "${MediaStore.Video.Media.DATE_ADDED} DESC"
 
@@ -129,6 +148,8 @@ class MediaStoreScanner(private val context: Context) {
                 val durationCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DURATION)
                 val dataCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DATA)
                 val mimeCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.MIME_TYPE)
+                val dateAddedCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_ADDED)
+                val resolutionCol = cursor.getColumnIndex(MediaStore.Video.Media.RESOLUTION)
 
                 while (cursor.moveToNext()) {
                     val id = cursor.getLong(idCol)
@@ -145,7 +166,9 @@ class MediaStoreScanner(private val context: Context) {
                             durationMs = duration,
                             contentUri = contentUri,
                             path = path,
-                            mimeType = mime
+                            mimeType = mime,
+                            dateAddedMs = cursor.getLong(dateAddedCol) * 1_000L,
+                            resolution = resolutionCol.takeIf { it >= 0 }?.let { cursor.getString(it) }
                         )
                     )
                 }

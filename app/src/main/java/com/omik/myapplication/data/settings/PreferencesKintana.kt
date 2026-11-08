@@ -215,6 +215,119 @@ class PreferencesKintana(context: Context) {
             .apply()
     }
 
+    private val _musicSortOrder = MutableStateFlow(
+        com.omik.myapplication.data.model.MediaSortOrder.fromStored(prefs.getString("music_sort_order", null))
+    )
+    val musicSortOrder: StateFlow<com.omik.myapplication.data.model.MediaSortOrder> = _musicSortOrder.asStateFlow()
+
+    private val _videoSortOrder = MutableStateFlow(
+        com.omik.myapplication.data.model.MediaSortOrder.fromStored(prefs.getString("video_sort_order", null))
+    )
+    val videoSortOrder: StateFlow<com.omik.myapplication.data.model.MediaSortOrder> = _videoSortOrder.asStateFlow()
+
+    private val _musicViewMode = MutableStateFlow(
+        com.omik.myapplication.data.model.MediaViewMode.fromStored(prefs.getString("music_view_mode", null))
+    )
+    val musicViewMode: StateFlow<com.omik.myapplication.data.model.MediaViewMode> = _musicViewMode.asStateFlow()
+
+    private val _videoViewMode = MutableStateFlow(
+        com.omik.myapplication.data.model.MediaViewMode.fromStored(prefs.getString("video_view_mode", null))
+    )
+    val videoViewMode: StateFlow<com.omik.myapplication.data.model.MediaViewMode> = _videoViewMode.asStateFlow()
+
+    private val _videoModuleEnabled = MutableStateFlow(prefs.getBoolean("video_module_enabled", true))
+    val videoModuleEnabled: StateFlow<Boolean> = _videoModuleEnabled.asStateFlow()
+
+    fun setVideoModuleEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("video_module_enabled", enabled).apply()
+        _videoModuleEnabled.value = enabled
+    }
+
+    private val _recentVideoIds = MutableStateFlow(readVideoHistory())
+    val recentVideoIds: StateFlow<List<Long>> = _recentVideoIds.asStateFlow()
+
+    private fun readVideoHistory(): List<Long> = prefs.getString("video_history_ids", null)
+        ?.split(',')
+        ?.mapNotNull(String::toLongOrNull)
+        ?.distinct()
+        ?.take(30)
+        .orEmpty()
+
+    fun recordVideoOpened(mediaId: Long) {
+        if (mediaId < 0L) return
+        val updated = (listOf(mediaId) + _recentVideoIds.value.filterNot { it == mediaId }).take(30)
+        prefs.edit().putString("video_history_ids", updated.joinToString(",")).apply()
+        _recentVideoIds.value = updated
+    }
+
+    private fun readVideoIds(key: String): List<Long> = prefs.getString(key, null)
+        ?.split(',')?.mapNotNull(String::toLongOrNull)?.distinct().orEmpty()
+
+    private val _favoriteVideoIds = MutableStateFlow(readVideoIds("video_favorite_ids"))
+    val favoriteVideoIds: StateFlow<List<Long>> = _favoriteVideoIds.asStateFlow()
+
+    fun toggleVideoFavorite(mediaId: Long) {
+        if (mediaId < 0L) return
+        val updated = if (mediaId in _favoriteVideoIds.value) _favoriteVideoIds.value - mediaId
+        else listOf(mediaId) + _favoriteVideoIds.value
+        prefs.edit().putString("video_favorite_ids", updated.joinToString(",")).apply()
+        _favoriteVideoIds.value = updated
+    }
+
+    fun getVideoQueueIds(): List<Long> = readVideoIds("video_queue_ids")
+
+    fun saveVideoQueueIds(ids: List<Long>) {
+        prefs.edit().putString("video_queue_ids", ids.distinct().joinToString(",")).apply()
+    }
+
+    fun setMusicSortOrder(order: com.omik.myapplication.data.model.MediaSortOrder) {
+        prefs.edit().putString("music_sort_order", order.name).apply()
+        _musicSortOrder.value = order
+    }
+
+    fun setVideoSortOrder(order: com.omik.myapplication.data.model.MediaSortOrder) {
+        prefs.edit().putString("video_sort_order", order.name).apply()
+        _videoSortOrder.value = order
+    }
+
+    fun setMusicViewMode(mode: com.omik.myapplication.data.model.MediaViewMode) {
+        prefs.edit().putString("music_view_mode", mode.name).apply()
+        _musicViewMode.value = mode
+    }
+
+    fun setVideoViewMode(mode: com.omik.myapplication.data.model.MediaViewMode) {
+        prefs.edit().putString("video_view_mode", mode.name).apply()
+        _videoViewMode.value = mode
+    }
+
+    data class PlaybackResumeSnapshot(val mediaId: Long, val positionMs: Long)
+
+    fun getAudioResumeSnapshot(): PlaybackResumeSnapshot? =
+        prefs.getLong("audio_resume_media_id", -1L).takeIf { it >= 0L }?.let { id ->
+            PlaybackResumeSnapshot(id, prefs.getLong("audio_resume_position_ms", 0L).coerceAtLeast(0L))
+        }
+
+    fun saveAudioResume(mediaId: Long, positionMs: Long) {
+        if (mediaId < 0L) return
+        prefs.edit()
+            .putLong("audio_resume_media_id", mediaId)
+            .putLong("audio_resume_position_ms", positionMs.coerceAtLeast(0L))
+            .apply()
+    }
+
+    fun getVideoResumeSnapshot(): PlaybackResumeSnapshot? =
+        prefs.getLong("video_resume_media_id", -1L).takeIf { it >= 0L }?.let { id ->
+            PlaybackResumeSnapshot(id, prefs.getLong("video_resume_position_ms", 0L).coerceAtLeast(0L))
+        }
+
+    fun saveVideoResume(mediaId: Long, positionMs: Long) {
+        if (mediaId < 0L) return
+        prefs.edit()
+            .putLong("video_resume_media_id", mediaId)
+            .putLong("video_resume_position_ms", positionMs.coerceAtLeast(0L))
+            .apply()
+    }
+
     companion object {
         private const val NOM_FICHIER = "kintana_settings"
 

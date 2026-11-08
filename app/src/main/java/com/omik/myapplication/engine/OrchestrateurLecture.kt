@@ -14,6 +14,7 @@ import kotlinx.coroutines.withContext
  */
 class OrchestrateurLecture(context: Context) {
 
+    private val appContext = context.applicationContext
     private val db = KintanaDb.getInstance(context)
     val insistance = GestionnaireInsistance(db)
     private val mutex = Mutex()
@@ -28,7 +29,9 @@ class OrchestrateurLecture(context: Context) {
         fileEnCours: List<Song> = emptyList(),
         k: Double = MoteurTirageDeuxTemps.K_PAR_DEFAUT,
         antiRepetition: Boolean = true,
-        decouvertePrioritaire: Boolean = true
+        decouvertePrioritaire: Boolean = true,
+        diagnosticBibliotheque: List<Song> = bibliotheque,
+        fileActive: Boolean = fileEnCours.isNotEmpty()
     ): Song? = mutex.withLock {
         withContext(Dispatchers.Default) {
             if (bibliotheque.isEmpty()) return@withContext null
@@ -57,7 +60,9 @@ class OrchestrateurLecture(context: Context) {
                     chansonCourante = chansonCourante,
                     k = k,
                     antiRepetition = antiRepetition,
-                    decouvertePrioritaire = decouvertePrioritaire
+                    decouvertePrioritaire = decouvertePrioritaire,
+                    diagnosticBibliotheque = diagnosticBibliotheque,
+                    fileActive = fileActive
                 )
             }
         }
@@ -68,7 +73,9 @@ class OrchestrateurLecture(context: Context) {
         chansonCourante: Song?,
         k: Double,
         antiRepetition: Boolean,
-        decouvertePrioritaire: Boolean
+        decouvertePrioritaire: Boolean,
+        diagnosticBibliotheque: List<Song>,
+        fileActive: Boolean
     ): Song? {
         val recentIds = if (antiRepetition) {
             db.getRecentSongIds(MoteurTirageDeuxTemps.HISTORIQUE_MAX)
@@ -86,7 +93,10 @@ class OrchestrateurLecture(context: Context) {
             k = k,
             insistants = insistants,
             antiRepetition = antiRepetition,
-            decouvertePrioritaire = decouvertePrioritaire
+            decouvertePrioritaire = decouvertePrioritaire,
+            diagnosticLibrary = diagnosticBibliotheque,
+            activeQueue = fileActive,
+            onDiagnostic = { diagnostic -> ShuffleDiagnosticLogger.record(appContext, diagnostic) }
         )
     }
 

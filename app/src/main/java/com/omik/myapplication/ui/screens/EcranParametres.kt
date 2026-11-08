@@ -69,6 +69,7 @@ fun EcranParametres(
     identificationAuto: Boolean,
     geminiAudioActif: Boolean,
     geminiKeyConfigured: Boolean,
+    videoModuleEnabled: Boolean,
     totalSongs: Int,
     totalAlbums: Int,
     totalArtistes: Int,
@@ -84,6 +85,7 @@ fun EcranParametres(
     onEqualizerBandChange: (Int, Float) -> Unit,
     onIdentificationAutoChange: (Boolean) -> Unit,
     onGeminiAudioChange: (Boolean) -> Unit,
+    onVideoModuleEnabledChange: (Boolean) -> Unit,
     onSaveGeminiKey: (String) -> Unit,
     onDeleteGeminiKey: () -> Unit,
     onRefresh: () -> Unit,
@@ -469,6 +471,13 @@ fun EcranParametres(
         Spacer(modifier = Modifier.height(12.dp))
 
         Section("Bibliothèque") {
+            LigneReglageAvecSwitch(
+                titre = "Module vidéos",
+                sousTitre = "Afficher la bibliothèque vidéo, indépendante de la lecture musicale.",
+                actif = videoModuleEnabled,
+                onChange = onVideoModuleEnabledChange
+            )
+            Spacer(modifier = Modifier.height(10.dp))
             LigneStatistique("Morceaux", totalSongs)
             LigneStatistique("Albums", totalAlbums)
             LigneStatistique("Artistes", totalArtistes)

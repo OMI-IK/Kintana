@@ -8,5 +8,7 @@ data class Video(
     val durationMs: Long,
     val contentUri: Uri,
     val path: String,
-    val mimeType: String? = null
+    val mimeType: String? = null,
+    val dateAddedMs: Long = 0L,
+    val resolution: String? = null
 )

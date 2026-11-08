@@ -16,7 +16,9 @@ import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.activity.result.IntentSenderRequest
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -37,7 +39,10 @@ import com.omik.myapplication.data.lyrics.LyricsRepository
 import com.omik.myapplication.data.lyrics.RemoteLyricsLookup
 import com.omik.myapplication.data.lyrics.RemoteLyricsRepository
 import com.omik.myapplication.data.metadata.AudioTagWriter
+import com.omik.myapplication.data.metadata.RingtoneInstaller
 import com.omik.myapplication.data.model.LyricsUiState
+import com.omik.myapplication.data.model.MediaSortOrder
+import com.omik.myapplication.data.model.MediaViewMode
 import com.omik.myapplication.data.model.ModeLecture
 import com.omik.myapplication.data.model.ModeRepetition
 import com.omik.myapplication.data.model.ContentClassification
@@ -45,6 +50,8 @@ import com.omik.myapplication.data.model.CustomCategory
 import com.omik.myapplication.data.model.Playlist
 import com.omik.myapplication.data.model.Song
 import com.omik.myapplication.data.model.Video
+import com.omik.myapplication.data.model.sortSongs
+import com.omik.myapplication.data.model.sortVideos
 import com.omik.myapplication.data.recognition.AcoustIdClientConfig
 import com.omik.myapplication.data.recognition.AcoustIdLookupClient
 import com.omik.myapplication.data.recognition.AcoustIdLookupResult
@@ -59,7 +66,9 @@ import com.omik.myapplication.data.recognition.MusicBrainzLookupClient
 import com.omik.myapplication.data.recognition.MusicBrainzResult
 import com.omik.myapplication.data.scanner.MediaStoreScanner
 import com.omik.myapplication.data.settings.PreferencesKintana
+import com.omik.myapplication.data.video.VideoResumeRepository
 import com.omik.myapplication.engine.OrchestrateurLecture
+import com.omik.myapplication.engine.ShuffleDiagnosticLogger
 import com.omik.myapplication.engine.CrossfadeGuard
 import com.omik.myapplication.engine.FadeProgress
 import com.omik.myapplication.engine.QueuePlayback
@@ -104,6 +113,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val scanner = MediaStoreScanner(application)
     private val orchestrateur = OrchestrateurLecture(application)
     private val preferences = PreferencesKintana(application)
+    private val videoResumeRepository = VideoResumeRepository.getInstance(application)
     private val localBackup = KintanaLocalBackup(db, preferences)
     private val acoustId = AcoustIdLookupClient(application)
     private val geminiVault = GeminiKeyVault(application)
@@ -151,6 +161,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val decouvertePrioritaire = preferences.decouvertePrioritaire
     val identificationAuto = preferences.identificationAuto
     val geminiAudioActif = preferences.geminiAudioActif
+    val musicSortOrder = preferences.musicSortOrder
+    val videoSortOrder = preferences.videoSortOrder
+    val musicViewMode = preferences.musicViewMode
+    val videoViewMode = preferences.videoViewMode
+    val recentVideoIds = preferences.recentVideoIds
+    val favoriteVideoIds = preferences.favoriteVideoIds
+    val videoModuleEnabled = preferences.videoModuleEnabled
+    val videoResumes = videoResumeRepository.progress
 
     // Bibliothèque
     private val _songs = MutableStateFlow<List<Song>>(emptyList())
@@ -242,6 +260,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _videoError = MutableStateFlow<String?>(null)
     val videoError = _videoError.asStateFlow()
+    private val _videoRepeat = MutableStateFlow(false)
+    val videoRepeat = _videoRepeat.asStateFlow()
+    private val _videoPlaybackSpeed = MutableStateFlow(1f)
+    val videoPlaybackSpeed = _videoPlaybackSpeed.asStateFlow()
+    private val _videoAudioOnly = MutableStateFlow(false)
+    val videoAudioOnly = _videoAudioOnly.asStateFlow()
+    private val _videoQueue = MutableStateFlow<List<Video>>(emptyList())
+    val videoQueue = _videoQueue.asStateFlow()
+    private val _videoPlayer = MutableStateFlow<ExoPlayer?>(null)
+    val videoPlayer = _videoPlayer.asStateFlow()
+    private var externalSubtitleUri: Uri? = null
+    private var externalSubtitleVideoId: Long? = null
+    private data class VideoStartRequest(
+        val video: Video,
+        val positionMs: Long,
+        val startPlayback: Boolean,
+        val audioOnly: Boolean
+    )
+    private var videoStartJob: Job? = null
+    private var pendingVideoStart: VideoStartRequest? = null
+    private var videoRequestGeneration = 0L
+    private var videoForeground = true
 
     // Examen mensuel (0,5 étoile)
     private val _examenMensuelActif = MutableStateFlow(false)
@@ -273,6 +313,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Morceau demandé avant que le MediaController soit connecté. */
     private var morceauEnAttente: Song? = null
+    private var positionAudioEnAttenteMs = 0L
+    private var lectureAudioEnAttente = true
+    private var lastAudioResumeWriteAtMs = 0L
+    private var lastVideoResumeWriteAtMs = 0L
 
     private var crossfadeTarget: Song? = null
     private var crossfadeReadyToCommit = false
@@ -284,6 +328,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
             val service = (binder as? PlaybackService.LocalBinder)?.service ?: return
             playbackService = service
+            service.setNotificationPlaybackCallbacks(
+                onPrevious = { jouerPrecedente() },
+                onNext = { jouerSuivante() }
+            )
             service.setEqualizerSettings(preferences.equalizerEnabled.value, preferences.equalizerBandsDb.value)
             val lecteur = service.currentPlayer
             lecteur.currentMediaItem?.mediaId?.let { transitionGuard.startOccurrence(it) }
@@ -291,41 +339,60 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             synchroniserEtatDepuisControleur()
             morceauEnAttente?.let { enAttente ->
                 morceauEnAttente = null
-                lecteurMorceau(enAttente)
+                lecteurMorceau(enAttente, positionAudioEnAttenteMs, lectureAudioEnAttente)
+            }
+            pendingVideoStart?.let { request ->
+                pendingVideoStart = null
+                demarrerVideoDansService(request)
             }
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
             annulerCrossfade()
+            playbackService?.setNotificationPlaybackCallbacks(null, null)
             lecteurObserve?.let { lecteur -> listenerLecteur?.let(lecteur::removeListener) }
             lecteurObserve = null
             listenerLecteur = null
             playbackService = null
             arreterPollingPosition()
+            arreterPollingVideo()
+            _videoPlayer.value = null
+            _isVideoPlaying.value = false
         }
     }
 
-    private val exoVideoPlayer: ExoPlayer by lazy {
-        ExoPlayer.Builder(getApplication()).build().apply {
-            addListener(object : Player.Listener {
-                override fun onIsPlayingChanged(isPlaying: Boolean) {
-                    _isVideoPlaying.value = isPlaying
-                    if (isPlaying) demarrerPollingVideo() else arreterPollingVideo()
-                }
+    private val videoListener = object : Player.Listener {
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (playWhenReady) mettreMusiqueEnPausePourVideo() else sauvegarderPositionVideo()
+        }
 
-                override fun onPlaybackStateChanged(playbackState: Int) {
-                    if (playbackState == Player.STATE_ENDED) jouerVideoSuivante()
-                }
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            _isVideoPlaying.value = isPlaying
+            if (isPlaying) demarrerPollingVideo() else {
+                sauvegarderPositionVideo()
+                arreterPollingVideo()
+            }
+        }
 
-                override fun onPlayerError(error: PlaybackException) {
-                    _videoError.value = messageErreurVideo(error)
-                    _isVideoPlaying.value = false
-                }
-            })
+        override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+            if (reason == Player.DISCONTINUITY_REASON_SEEK) sauvegarderPositionVideo()
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState != Player.STATE_ENDED) return
+            sauvegarderPositionVideo(ended = true)
+            val player = _videoPlayer.value ?: return
+            if (_videoRepeat.value) {
+                player.seekTo(0L)
+                player.play()
+            } else jouerVideoSuivante()
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            _videoError.value = messageErreurVideo(error)
+            _isVideoPlaying.value = false
         }
     }
-
-    val videoPlayer: ExoPlayer get() = exoVideoPlayer
 
     init {
         observerPersistanceFile()
@@ -383,6 +450,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Resynchronise l’écran avec la session Android quand l’activité revient au premier plan. */
     fun onActivityResumed() {
+        videoForeground = true
         val player = playbackService?.currentPlayer ?: return
         if (lecteurObserve !== player) observerLecteur(player)
         synchroniserEtatDepuisControleur()
@@ -390,6 +458,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             ?: _currentSong.value?.id
             ?: return
         rafraichirNoteDepuisBase(songId)
+    }
+
+    /** Pas de son vidéo hors écran; l'instance reste disponible au retour au premier plan. */
+    fun onActivityStopped(changingConfigurations: Boolean) {
+        if (changingConfigurations) return
+        videoForeground = false
+        pendingVideoStart = pendingVideoStart?.copy(startPlayback = false)
+        sauvegarderPositionVideo()
+        _videoPlayer.value?.pause()
     }
 
     private fun rafraichirNoteDepuisBase(songId: Long) {
@@ -670,6 +747,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val transformer: (Song) -> Song = {
                 if (it.id == song.id) it.copy(
                     title = titre ?: it.title,
+                    titleManuallyEdited = titre != null || it.titleManuallyEdited,
                     artist = artiste ?: it.artist,
                     album = album ?: it.album,
                     coverPath = nouvellePochette ?: it.coverPath,
@@ -813,17 +891,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val chansonsAvecLectureEnCours = if (
                 chansonEnCours != null && nouvellesChansons.none { it.id == chansonEnCours.id }
             ) nouvellesChansons + chansonEnCours else nouvellesChansons
-            _songs.value = chansonsAvecLectureEnCours
+            val chansonsTriees = sortSongs(chansonsAvecLectureEnCours, preferences.musicSortOrder.value)
+            _songs.value = chansonsTriees
             if (chansonEnCours != null && _currentSong.value?.id == chansonEnCours.id) {
                 _currentSong.value = chansonEnCours
             }
             _queue.value = _queue.value.map { chansonsParId[it.id] ?: it }
-            restaurerFileDepuisPreferences(chansonsAvecLectureEnCours)
+            restaurerFileDepuisPreferences(chansonsTriees)
             _customCategories.value = db.getCustomCategories()
-            _videos.value = scanner.scanVideos()
-            verifierExamenMensuel(chansonsAvecLectureEnCours)
+            val videosTriees = sortVideos(scanner.scanVideos(), preferences.videoSortOrder.value)
+            _videos.value = videosTriees
+            restaurerFileVideo(videosTriees)
+            verifierExamenMensuel(chansonsTriees)
+            withContext(Dispatchers.Main) { restaurerDernieresLectures(chansonsTriees) }
             rechargerPlaylistsInterne()
             rafraichirPlaylistSelectionnee()
+        }
+    }
+
+    private fun restaurerDernieresLectures(chansons: List<Song>) {
+        if (_currentSong.value == null && controller?.currentMediaItem == null) {
+            val snapshot = preferences.getAudioResumeSnapshot()
+            val song = snapshot?.let { saved -> chansons.firstOrNull { it.id == saved.mediaId } }
+            if (song != null) {
+                val queueIndex = _queue.value.indexOfFirst { it.id == song.id }
+                if (queueIndex >= 0) _queueIndex.value = queueIndex
+                lecteurMorceau(song, snapshot.positionMs.coerceAtMost(song.durationMs.coerceAtLeast(0L)), startPlayback = false)
+            }
         }
     }
 
@@ -909,28 +1003,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun lecteurMorceau(song: Song, startPositionMs: Long = 0L) {
+    private fun lecteurMorceau(song: Song, startPositionMs: Long = 0L, startPlayback: Boolean = true) {
         val ancienne = _currentSong.value
         annulerCrossfade()
         nextSongJob?.cancel()
         crossfadeAttemptMediaId = null
         if (ancienne != null && ancienne.id != song.id) {
+            saveAudioResume(ancienne.id, controller?.currentPosition ?: _currentPositionMs.value)
             finaliserChanson(ancienne)
         }
+        sauvegarderPositionVideo()
 
         _currentSong.value = song
         ecoute50Comptabilisee = false
         chansonFinaliseeId = null
-        _isPlaying.value = true
+        _isPlaying.value = startPlayback
         _durationMs.value = song.durationMs
         _currentPositionMs.value = startPositionMs.coerceAtLeast(0)
+        saveAudioResume(song.id, startPositionMs)
         chargerParoles(song)
 
-        if (_isVideoPlaying.value) exoVideoPlayer.pause()
+        if (startPlayback && _isVideoPlaying.value) _videoPlayer.value?.pause()
 
         val ctrl = controller
         if (ctrl == null) {
             morceauEnAttente = song
+            positionAudioEnAttenteMs = startPositionMs.coerceAtLeast(0)
+            lectureAudioEnAttente = startPlayback
             return
         }
 
@@ -939,22 +1038,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         transitionGuard.startOccurrence(item.mediaId)
         ctrl.setMediaItem(item, startPositionMs.coerceAtLeast(0))
         ctrl.prepare()
-        ctrl.play()
-        demarrerPollingPosition()
+        if (startPlayback) {
+            ctrl.play()
+            demarrerPollingPosition()
+        } else {
+            ctrl.pause()
+            arreterPollingPosition()
+        }
     }
 
-    private fun mediaItemPour(song: Song): MediaItem = MediaItem.Builder()
-        .setMediaId("${song.id}:${UUID.randomUUID()}")
-        .setUri(song.contentUri)
-        .setMediaMetadata(
-            MediaMetadata.Builder()
-                .setTitle(song.title)
-                .setArtist(song.artist)
-                .setAlbumTitle(song.album)
-                .setArtworkUri(song.albumArtUri)
-                .build()
+    private fun mediaItemPour(song: Song): MediaItem {
+        val display = song.displayMetadata()
+        val defaultArtworkUri = Uri.parse(
+            "android.resource://${getApplication<Application>().packageName}/drawable/ic_notification_default_disc"
         )
-        .build()
+        return MediaItem.Builder()
+            .setMediaId("${song.id}:${UUID.randomUUID()}")
+            .setUri(song.contentUri)
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(display.title)
+                    .setArtist(display.artist)
+                    .setAlbumTitle(display.album)
+                    .setArtworkUri(song.albumArtUri ?: defaultArtworkUri)
+                    .build()
+            )
+            .build()
+    }
 
     fun togglePlayPause() {
         val ctrl = controller ?: return
@@ -976,8 +1086,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _sleepTimerRemainingSeconds.value = remaining - 1
             }
             annulerCrossfade()
+            savePlaybackProgress()
             controller?.pause()
             playbackService?.sparePlayer?.pause()
+            _videoPlayer.value?.pause()
             _isPlaying.value = false
             arreterPollingPosition()
             _sleepTimerRemainingSeconds.value = null
@@ -1030,6 +1142,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         if (repeterFile) {
             val prochainIndex = QueuePlayback.nextIndex(file.size, index, repeatQueue = true) ?: return
+            ShuffleDiagnosticLogger.recordDirectChoice(
+                getApplication(), "REPETER_FILE", _songs.value, file, file.isNotEmpty(),
+                file[prochainIndex], antiRepetition = false
+            )
             _queueIndex.value = prochainIndex
             lecteurMorceau(file[prochainIndex])
             return
@@ -1039,6 +1155,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             ModeLecture.DANS_LORDRE -> {
                 val prochainIndex = QueuePlayback.nextIndex(file.size, index, repeatQueue = false)
                 if (prochainIndex != null) {
+                    ShuffleDiagnosticLogger.recordDirectChoice(
+                        getApplication(), "DANS_L_ORDRE", _songs.value, file, file.isNotEmpty(),
+                        file[prochainIndex], antiRepetition = false
+                    )
                     _queueIndex.value = prochainIndex
                     lecteurMorceau(file[prochainIndex])
                 } else if (auto) _isPlaying.value = false
@@ -1047,6 +1167,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             ModeLecture.ALEATOIRE -> {
                 val prochainIndex = QueuePlayback.nextIndex(file.size, index, repeatQueue = false)
                 if (prochainIndex != null) {
+                    ShuffleDiagnosticLogger.recordDirectChoice(
+                        getApplication(), "ALEATOIRE_SIMPLE", _songs.value, file, file.isNotEmpty(),
+                        file[prochainIndex], antiRepetition = false
+                    )
                     _queueIndex.value = prochainIndex
                     lecteurMorceau(file[prochainIndex])
                 } else if (auto) _isPlaying.value = false
@@ -1068,7 +1192,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             fileEnCours = file,
                             k = preferences.ponderationNotes.value.toDouble(),
                             antiRepetition = preferences.antiRepetition.value,
-                            decouvertePrioritaire = preferences.decouvertePrioritaire.value
+                            decouvertePrioritaire = preferences.decouvertePrioritaire.value,
+                            diagnosticBibliotheque = _songs.value,
+                            fileActive = file.isNotEmpty()
                         )
                     }
                     if (suivante == null || _currentSong.value?.id != courante.id ||
@@ -1403,11 +1529,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 artwork = cheminPochette?.let(::File)
             )
             if (resultatEcriture == AudioTagWriter.Result.SUCCESS && fichierSource != null) {
+                // MediaStore actualise ce fichier; l'état KINTANA sera actualisé ci-dessous.
+                // Éviter un scan complet ici, qui réinitialise inutilement les états transitoires de l'écran.
                 MediaScannerConnection.scanFile(
                     getApplication(),
                     arrayOf(fichierSource.absolutePath),
+                    null,
                     null
-                ) { _, _ -> rechargerBibliotheque() }
+                )
             }
             launch(Dispatchers.Main) {
                 val transformer: (Song) -> Song = {
@@ -1415,6 +1544,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         it.copy(
                             title = titre.trim().ifEmpty { it.title },
                             artist = artiste.trim().ifEmpty { it.artist },
+                            titleManuallyEdited = titre.trim().isNotEmpty() || it.titleManuallyEdited,
+                            artistManuallyEdited = artiste.trim().isNotEmpty() || it.artistManuallyEdited,
                             album = album.trim().ifEmpty { it.album },
                             genre = genre.trim().ifEmpty { it.genre },
                             coverPath = cheminPochette,
@@ -1578,60 +1709,230 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * VIDÉOS
      * ========================================================================= */
 
-    fun playVideo(video: Video) {
+    private fun restaurerFileVideo(videos: List<Video>) {
+        // A zero-result scan can be transient while Android is still asking for media permission.
+        if (videos.isEmpty() || _videoQueue.value.isNotEmpty()) return
+        val restored = preferences.getVideoQueueIds().mapNotNull { id -> videos.firstOrNull { it.id == id } }
+        _videoQueue.value = restored
+        if (restored.size != preferences.getVideoQueueIds().size) preferences.saveVideoQueueIds(restored.map { it.id })
+    }
+
+    fun ajouterVideoFile(video: Video) {
+        val updated = (_videoQueue.value + video).distinctBy { it.id }
+        _videoQueue.value = updated
+        preferences.saveVideoQueueIds(updated.map { it.id })
+        _uiMessages.tryEmit("« ${video.title} » ajouté à la file vidéo.")
+    }
+
+    fun viderFileVideo() {
+        _videoQueue.value = emptyList()
+        preferences.saveVideoQueueIds(emptyList())
+        _uiMessages.tryEmit("File vidéo vidée; la file musicale n’a pas été modifiée.")
+    }
+
+    fun toggleFavoriVideo(video: Video) {
+        preferences.toggleVideoFavorite(video.id)
+        _uiMessages.tryEmit(if (video.id in preferences.favoriteVideoIds.value) "Vidéo ajoutée aux favoris." else "Vidéo retirée des favoris.")
+    }
+
+    fun lireToutesLesVideosDepuis(video: Video, recordHistory: Boolean = true) {
+        val index = _videos.value.indexOfFirst { it.id == video.id }
+        if (index < 0) return
+        val queue = _videos.value.drop(index)
+        _videoQueue.value = queue
+        preferences.saveVideoQueueIds(queue.map { it.id })
+        playVideo(video, startPositionMs = 0L, recordHistory = recordHistory)
+    }
+
+    fun playVideoAsAudio(video: Video, recordHistory: Boolean = true) {
+        demanderVideo(video, null, true, recordHistory, audioOnly = true)
+    }
+
+    fun chargerSousTitres(uri: Uri) {
+        val video = _currentVideo.value ?: return
+        externalSubtitleUri = uri
+        externalSubtitleVideoId = video.id
+        val player = _videoPlayer.value
+        val position = player?.currentPosition ?: _videoPositionMs.value
+        val wasPlaying = player?.playWhenReady == true
+        demanderVideo(video, position, wasPlaying, recordHistory = false, audioOnly = _videoAudioOnly.value)
+        _uiMessages.tryEmit("Sous-titres chargés pour « ${video.title} ».")
+    }
+
+    fun playVideo(video: Video, startPositionMs: Long? = null, startPlayback: Boolean = true, recordHistory: Boolean = true) {
+        demanderVideo(video, startPositionMs, startPlayback, recordHistory, audioOnly = false)
+    }
+
+    private fun mettreMusiqueEnPausePourVideo() {
         annulerCrossfade()
+        nextSongJob?.cancel()
+        if (morceauEnAttente != null) lectureAudioEnAttente = false
+        _currentSong.value?.let { song -> saveAudioResume(song.id, controller?.currentPosition ?: _currentPositionMs.value) }
         controller?.pause()
+        playbackService?.sparePlayer?.pause()
         _isPlaying.value = false
+    }
+
+    private fun demanderVideo(video: Video, startPositionMs: Long?, startPlayback: Boolean, recordHistory: Boolean, audioOnly: Boolean) {
+        if (!videoModuleEnabled.value) return
+        val previous = _currentVideo.value
+        val player = _videoPlayer.value
+        val previousPosition = if (previous?.id == video.id && player?.currentMediaItem?.mediaId == "video-${video.id}") player.currentPosition else null
+        sauvegarderPositionVideo()
+        player?.pause()
+        videoStartJob?.cancel()
+        pendingVideoStart = null
+        val generation = ++videoRequestGeneration
         _currentVideo.value = video
+        _videoAudioOnly.value = audioOnly
+        if (recordHistory) preferences.recordVideoOpened(video.id)
         _videoError.value = null
         _videoDurationMs.value = video.durationMs
         _videoPositionMs.value = 0L
-
-        val item = MediaItem.Builder()
-            .setMediaId("video-${video.id}")
-            .setUri(video.contentUri)
-            .apply { video.mimeType?.let { setMimeType(it) } }
-            .setMediaMetadata(
-                MediaMetadata.Builder()
-                    .setTitle(video.title)
-                    .build()
-            )
-            .build()
-
-        exoVideoPlayer.setMediaItem(item)
-        exoVideoPlayer.prepare()
-        exoVideoPlayer.play()
-        demarrerPollingVideo()
+        if (startPlayback) mettreMusiqueEnPausePourVideo()
+        videoStartJob = viewModelScope.launch {
+            val saved = try {
+                startPositionMs ?: previousPosition ?: videoResumeRepository.positionFor(video.id)
+            } catch (_: Exception) {
+                _videoError.value = "La position enregistrée n’a pas pu être chargée ; lecture depuis le début."
+                0L
+            }
+            if (generation != videoRequestGeneration) return@launch
+            val position = saved.coerceAtLeast(0L).let { if (video.durationMs > 0L) it.coerceAtMost(video.durationMs) else it }
+            if (startPositionMs == 0L) videoResumeRepository.save(video.id, 0L, video.durationMs)
+            val request = VideoStartRequest(video, position, startPlayback, audioOnly)
+            if (playbackService == null) pendingVideoStart = request else demarrerVideoDansService(request)
+        }
     }
 
+    private fun demarrerVideoDansService(request: VideoStartRequest) {
+        val service = playbackService ?: return
+        if (_currentVideo.value?.id != request.video.id) return
+        val player = _videoPlayer.value ?: service.acquireVideoPlayer().also {
+            _videoPlayer.value = it
+            it.addListener(videoListener)
+        }
+        val subtitle = externalSubtitleUri?.takeIf { externalSubtitleVideoId == request.video.id }?.let { uri ->
+            MediaItem.SubtitleConfiguration.Builder(uri)
+                .setMimeType(getApplication<Application>().contentResolver.getType(uri) ?: MimeTypes.APPLICATION_SUBRIP)
+                .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                .setLanguage("und")
+                .build()
+        }
+        val item = MediaItem.Builder()
+            .setMediaId("video-${request.video.id}")
+            .setUri(request.video.contentUri)
+            .apply {
+                request.video.mimeType?.let { setMimeType(it) }
+                if (subtitle != null) setSubtitleConfigurations(listOf(subtitle))
+            }
+            .setMediaMetadata(MediaMetadata.Builder().setTitle(request.video.title).build())
+            .build()
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, request.audioOnly).build()
+        player.setMediaItem(item, request.positionMs)
+        _videoPositionMs.value = request.positionMs
+        player.setPlaybackSpeed(_videoPlaybackSpeed.value)
+        player.prepare()
+        if (request.startPlayback && videoForeground) player.play() else player.pause()
+    }
+
+    fun playVideoFromStart(video: Video, recordHistory: Boolean = true) = playVideo(video, startPositionMs = 0L, startPlayback = true, recordHistory = recordHistory)
+
     fun toggleVideoPlayPause() {
-        val player = exoVideoPlayer
+        val player = _videoPlayer.value ?: return
         if (player.isPlaying) player.pause() else player.play()
     }
 
     fun seekVideoTo(positionMs: Long) {
-        exoVideoPlayer.seekTo(positionMs)
-        _videoPositionMs.value = positionMs
+        _videoPlayer.value?.seekTo(positionMs.coerceAtLeast(0L))
+        _videoPositionMs.value = positionMs.coerceAtLeast(0L)
+        sauvegarderPositionVideo()
+    }
+
+    fun setVideoRepeat(enabled: Boolean) {
+        _videoRepeat.value = enabled
+    }
+
+    fun setVideoAudioOnly(enabled: Boolean) {
+        _videoAudioOnly.value = enabled
+        _videoPlayer.value?.let { player ->
+            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, enabled).build()
+        }
+    }
+
+    fun setVideoPlaybackSpeed(speed: Float) {
+        val accepted = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f).minBy { kotlin.math.abs(it - speed) }
+        _videoPlaybackSpeed.value = accepted
+        _videoPlayer.value?.setPlaybackSpeed(accepted)
     }
 
     fun jouerVideoSuivante() {
-        val vidéos = _videos.value
-        if (vidéos.isEmpty()) return
-        val index = vidéos.indexOfFirst { it.id == _currentVideo.value?.id }
-        val suivant = if (index < 0 || index + 1 >= vidéos.size) {
-            if (_modeRepetition.value == ModeRepetition.REPETER_FILE) vidéos.first() else return
-        } else vidéos[index + 1]
-        playVideo(suivant)
+        val videos = _videoQueue.value.ifEmpty { _videos.value }
+        if (videos.isEmpty()) return
+        val index = videos.indexOfFirst { it.id == _currentVideo.value?.id }
+        val suivant = if (index < 0 || index + 1 >= videos.size) {
+            if (_videoRepeat.value) videos.first() else return
+        } else videos[index + 1]
+        playVideo(suivant, startPositionMs = 0L)
     }
 
     fun jouerVideoPrecedente() {
-        val vidéos = _videos.value
-        if (vidéos.isEmpty()) return
-        val index = vidéos.indexOfFirst { it.id == _currentVideo.value?.id }
+        val videos = _videoQueue.value.ifEmpty { _videos.value }
+        if (videos.isEmpty()) return
+        val index = videos.indexOfFirst { it.id == _currentVideo.value?.id }
         val precedent = if (index <= 0) {
-            if (_modeRepetition.value == ModeRepetition.REPETER_FILE) vidéos.last() else return
-        } else vidéos[index - 1]
-        playVideo(precedent)
+            if (_videoRepeat.value) videos.last() else return
+        } else videos[index - 1]
+        playVideo(precedent, startPositionMs = 0L)
+    }
+
+    private fun saveAudioResume(mediaId: Long, positionMs: Long) {
+        preferences.saveAudioResume(mediaId, positionMs)
+    }
+
+    private fun sauvegarderPositionVideo(ended: Boolean = false) {
+        val video = _currentVideo.value ?: return
+        val player = _videoPlayer.value ?: return
+        if (player.currentMediaItem?.mediaId != "video-${video.id}") return
+        val position = player.currentPosition.coerceAtLeast(0L)
+        val duration = player.duration.takeIf { it > 0L } ?: video.durationMs
+        _videoPositionMs.value = position
+        _videoDurationMs.value = duration
+        videoResumeRepository.save(video.id, position, duration, ended || player.playbackState == Player.STATE_ENDED)
+    }
+
+    /** Capture avant release; l'écriture Room continue dans le scope de l'application. */
+    fun fermerLecteurVideo() {
+        videoRequestGeneration++
+        videoStartJob?.cancel()
+        videoStartJob = null
+        pendingVideoStart = null
+        sauvegarderPositionVideo()
+        arreterPollingVideo()
+        _videoPlayer.value?.let { player ->
+            player.removeListener(videoListener)
+            player.pause()
+            player.clearVideoSurface()
+        }
+        _videoPlayer.value = null
+        playbackService?.releaseVideoPlayer()
+        _currentVideo.value = null
+        _isVideoPlaying.value = false
+        _videoPositionMs.value = 0L
+        _videoDurationMs.value = 0L
+        _videoError.value = null
+    }
+
+    fun savePlaybackProgress() {
+        _currentSong.value?.let { song ->
+            val player = controller
+            val activeId = player?.currentMediaItem?.mediaId?.substringBefore(':')?.toLongOrNull()
+            val position = if (activeId == song.id) player?.currentPosition ?: _currentPositionMs.value else _currentPositionMs.value
+            saveAudioResume(song.id, position)
+        }
+        sauvegarderPositionVideo()
     }
 
     fun effacerErreurVideo() {
@@ -1664,9 +1965,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (videoPollingJob?.isActive == true) return
         videoPollingJob = viewModelScope.launch(Dispatchers.Main) {
             while (isActive) {
-                val player = exoVideoPlayer
+                val player = _videoPlayer.value ?: break
                 _videoPositionMs.value = player.currentPosition.coerceAtLeast(0)
                 if (player.duration > 0) _videoDurationMs.value = player.duration
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastVideoResumeWriteAtMs >= 1_500L) {
+                    sauvegarderPositionVideo()
+                    lastVideoResumeWriteAtMs = now
+                }
                 delay(500)
             }
         }
@@ -1682,7 +1988,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * ========================================================================= */
 
     fun selectTab(tab: Int) {
+        if (tab == 1 && !videoModuleEnabled.value) return
         _currentTab.value = tab
+    }
+
+    fun setVideoModuleEnabled(enabled: Boolean) {
+        preferences.setVideoModuleEnabled(enabled)
+        if (!enabled) {
+            fermerLecteurVideo()
+            if (_currentTab.value == 1) _currentTab.value = 0
+        }
     }
 
     fun ouvrirParametres() {
@@ -1706,7 +2021,38 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _isNowPlayingExpanded.value = expanded
     }
 
+    fun ouvrirMiniLecteurDepuisNotification() {
+        selectTab(0)
+        setNowPlayingExpanded(false)
+    }
+
+    fun setAsRingtone(song: Song) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val result = runCatching { RingtoneInstaller.install(getApplication(), song) }
+            withContext(Dispatchers.Main) {
+                val message = result.fold(
+                    { "« ${song.title} » est maintenant la sonnerie d’appel." },
+                    { error -> "Impossible de définir la sonnerie : ${error.message ?: "fichier inaccessible"}" }
+                )
+                _uiMessages.tryEmit(message)
+            }
+        }
+    }
+
     fun setThemeMode(mode: ThemeMode) = preferences.setThemeMode(mode)
+
+    fun setMusicSortOrder(order: MediaSortOrder) {
+        preferences.setMusicSortOrder(order)
+        _songs.value = sortSongs(_songs.value, order)
+    }
+
+    fun setVideoSortOrder(order: MediaSortOrder) {
+        preferences.setVideoSortOrder(order)
+        _videos.value = sortVideos(_videos.value, order)
+    }
+
+    fun setMusicViewMode(mode: MediaViewMode) = preferences.setMusicViewMode(mode)
+    fun setVideoViewMode(mode: MediaViewMode) = preferences.setVideoViewMode(mode)
 
     fun setCrossfadeActif(actif: Boolean) {
         preferences.setCrossfadeActif(actif)
@@ -1909,6 +2255,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 controller?.let { ctrl ->
                     _currentPositionMs.value = ctrl.currentPosition.coerceAtLeast(0)
                     if (ctrl.duration > 0) _durationMs.value = ctrl.duration
+                    val now = SystemClock.elapsedRealtime()
+                    if (now - lastAudioResumeWriteAtMs >= 1_500L) {
+                        _currentSong.value?.let { saveAudioResume(it.id, _currentPositionMs.value) }
+                        lastAudioResumeWriteAtMs = now
+                    }
 
                     val duree = _durationMs.value
                     val position = _currentPositionMs.value
@@ -2134,6 +2485,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
+        savePlaybackProgress()
+        fermerLecteurVideo()
         if (wifiCallbackInscrit) runCatching { connectivity?.unregisterNetworkCallback(wifiCallback) }
         arreterPollingPosition()
         arreterPollingVideo()
@@ -2143,9 +2496,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         lyricsJob?.cancel()
         nextSongJob?.cancel()
         lecteurObserve?.let { lecteur -> listenerLecteur?.let(lecteur::removeListener) }
+        playbackService?.setNotificationPlaybackCallbacks(null, null)
         if (serviceLie) getApplication<Application>().unbindService(connexionService)
         playbackService = null
         controllerFuture?.let { MediaController.releaseFuture(it) }
-        exoVideoPlayer.release()
     }
 }

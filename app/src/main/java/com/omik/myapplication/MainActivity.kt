@@ -2,12 +2,15 @@ package com.omik.myapplication
 
 import android.Manifest
 import android.app.Activity
+import android.app.PictureInPictureParams
+import android.util.Rational
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -18,6 +21,8 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
@@ -56,6 +61,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Info
@@ -75,8 +81,17 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
 import com.omik.myapplication.data.model.Song
+import com.omik.myapplication.data.model.Video
+import com.omik.myapplication.data.model.MediaSortOrder
+import com.omik.myapplication.data.model.MediaViewMode
 import com.omik.myapplication.ui.MainViewModel
+import com.omik.myapplication.player.PlaybackService
 import com.omik.myapplication.ui.components.AddToPlaylistDialog
 import com.omik.myapplication.ui.components.KintanaBottomNavBar
 import com.omik.myapplication.ui.components.LyricsEditDialog
@@ -85,10 +100,12 @@ import com.omik.myapplication.ui.components.MiniPlayerBar
 import com.omik.myapplication.ui.components.QueueBottomSheet
 import com.omik.myapplication.ui.screens.EcranEnCours
 import com.omik.myapplication.ui.screens.EcranEnCoursActions
+import com.omik.myapplication.ui.screens.EcranLecteurVideo
 import com.omik.myapplication.ui.screens.EcranMusique
 import com.omik.myapplication.ui.screens.EcranNotes
 import com.omik.myapplication.ui.screens.EcranParametres
 import com.omik.myapplication.ui.screens.EcranVideo
+import com.omik.myapplication.ui.screens.KintanaSplashScreen
 import com.omik.myapplication.ui.theme.KintanaNoirFond
 import com.omik.myapplication.ui.theme.KintanaNoirSurface
 import com.omik.myapplication.ui.theme.KintanaNoirBordure
@@ -112,12 +129,13 @@ private data class PendingMetadataEdit(
 class MainActivity : ComponentActivity() {
 
     private val viewModel: MainViewModel by viewModels()
+    private var scanBibliothequeLancee = false
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { permissions ->
-        val granted = permissions.values.any { it }
-        if (granted) {
+        if (audioPermissionAccordee() && !scanBibliothequeLancee) {
+            scanBibliothequeLancee = true
             viewModel.rechargerBibliotheque()
         }
     }
@@ -132,28 +150,59 @@ class MainActivity : ComponentActivity() {
             }
         viewModel.setDriveResolutionRequester { request -> driveResolutionLauncher.launch(request) }
 
+        val ouvertureNotation = intent?.action == PlaybackService.ACTION_OPEN_NOTIFICATION_RATING
+        if (ouvertureNotation) viewModel.ouvrirMiniLecteurDepuisNotification()
+
         setContent {
             val themeMode by viewModel.themeMode.collectAsState()
+            val splashSongs by viewModel.songs.collectAsState()
             KintanaTheme(themeMode = themeMode) {
-                var afficherEcranDemarrage by remember { mutableStateOf(true) }
+                var afficherEcranDemarrage by rememberSaveable {
+                    mutableStateOf(savedInstanceState == null && !ouvertureNotation)
+                }
                 LaunchedEffect(Unit) {
-                    delay(1_400L)
-                    afficherEcranDemarrage = false
-                    delay(150L)
+                    if (audioPermissionAccordee() && !scanBibliothequeLancee) {
+                        scanBibliothequeLancee = true
+                        viewModel.rechargerBibliotheque()
+                    }
+                    if (afficherEcranDemarrage) {
+                        delay(2_650L)
+                        afficherEcranDemarrage = false
+                    }
                     demanderPermissions()
                 }
-                if (afficherEcranDemarrage) {
-                    KintanaSplashScreen()
-                } else {
-                    KintanaApp(viewModel = viewModel)
+                Crossfade(
+                    targetState = afficherEcranDemarrage,
+                    animationSpec = tween(durationMillis = 300),
+                    label = "kintana-launch-transition"
+                ) { afficherSplash ->
+                    if (afficherSplash) {
+                        KintanaSplashScreen(songs = splashSongs)
+                    } else {
+                        KintanaNavigation(viewModel = viewModel)
+                    }
                 }
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.action == PlaybackService.ACTION_OPEN_NOTIFICATION_RATING) {
+            viewModel.ouvrirMiniLecteurDepuisNotification()
         }
     }
 
     override fun onResume() {
         super.onResume()
         viewModel.onActivityResumed()
+    }
+
+    override fun onStop() {
+        viewModel.onActivityStopped(isChangingConfigurations)
+        viewModel.savePlaybackProgress()
+        super.onStop()
     }
 
     private fun demanderPermissions() {
@@ -172,45 +221,94 @@ class MainActivity : ComponentActivity() {
 
         if (!allGranted) {
             permissionLauncher.launch(permissions)
-        } else {
+        } else if (!scanBibliothequeLancee) {
+            scanBibliothequeLancee = true
             viewModel.rechargerBibliotheque()
+        }
+    }
+
+    private fun audioPermissionAccordee(): Boolean {
+        val permission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Manifest.permission.READ_MEDIA_AUDIO
+        } else {
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+        return ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
+    }
+}
+
+private enum class VideoOpenMode { PLAY, AUDIO, ALL, RESTART, SUBTITLES }
+
+@Composable
+private fun KintanaNavigation(viewModel: MainViewModel) {
+    val navController = rememberNavController()
+    val activity = LocalContext.current as? Activity
+    val subtitlePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching { activity?.contentResolver?.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            viewModel.chargerSousTitres(uri)
+        }
+    }
+    NavHost(navController = navController, startDestination = "library") {
+        composable("library") {
+            KintanaApp(viewModel = viewModel, onOpenVideo = { video, mode, saveHistory ->
+                when (mode) {
+                    VideoOpenMode.PLAY -> viewModel.playVideo(video, recordHistory = saveHistory)
+                    VideoOpenMode.AUDIO -> viewModel.playVideoAsAudio(video, saveHistory)
+                    VideoOpenMode.ALL -> viewModel.lireToutesLesVideosDepuis(video, saveHistory)
+                    VideoOpenMode.RESTART -> viewModel.playVideoFromStart(video, saveHistory)
+                    VideoOpenMode.SUBTITLES -> viewModel.playVideo(video, startPlayback = false, recordHistory = saveHistory)
+                }
+                navController.navigate("video_player/${video.id}") { launchSingleTop = true }
+                if (mode == VideoOpenMode.SUBTITLES) subtitlePicker.launch(arrayOf("text/*", "application/x-subrip", "application/octet-stream"))
+            })
+        }
+        composable("video_player/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
+            val videos by viewModel.videos.collectAsState()
+            val currentVideo by viewModel.currentVideo.collectAsState()
+            val player by viewModel.videoPlayer.collectAsState()
+            val videoError by viewModel.videoError.collectAsState()
+            val audioOnly by viewModel.videoAudioOnly.collectAsState()
+            val repeat by viewModel.videoRepeat.collectAsState()
+            val speed by viewModel.videoPlaybackSpeed.collectAsState()
+            val enabled by viewModel.videoModuleEnabled.collectAsState()
+            val selectedId = entry.savedStateHandle.get<Long>("currentVideoId") ?: entry.arguments?.getLong("id")
+            LaunchedEffect(enabled, videos, currentVideo, selectedId) {
+                if (!enabled) {
+                    viewModel.fermerLecteurVideo()
+                    navController.popBackStack()
+                } else if (currentVideo == null && videos.isNotEmpty()) {
+                    val restored = videos.firstOrNull { it.id == selectedId }
+                    if (restored != null) viewModel.playVideo(restored, startPlayback = false, recordHistory = false)
+                    else navController.popBackStack()
+                }
+            }
+            LaunchedEffect(currentVideo?.id) {
+                currentVideo?.id?.let { entry.savedStateHandle["currentVideoId"] = it }
+            }
+            EcranLecteurVideo(
+                video = currentVideo, player = player, error = videoError,
+                audioOnly = audioOnly, repeat = repeat, playbackSpeed = speed,
+                onClose = { viewModel.fermerLecteurVideo(); navController.popBackStack() },
+                onPrevious = viewModel::jouerVideoPrecedente,
+                onNext = viewModel::jouerVideoSuivante,
+                onSetRepeat = viewModel::setVideoRepeat,
+                onSetAudioOnly = viewModel::setVideoAudioOnly,
+                onSetSpeed = viewModel::setVideoPlaybackSpeed,
+                onStartSleepTimer = viewModel::demarrerMinuteurSommeil,
+                onClearQueue = viewModel::viderFileVideo,
+                onEnterPictureInPicture = {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        activity?.enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build())
+                    }
+                }
+            )
         }
     }
 }
 
 @Composable
-private fun KintanaSplashScreen() {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0xFFF7F3EA))
-            .padding(horizontal = 24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Image(
-            painter = painterResource(R.drawable.kintana_wordmark),
-            contentDescription = null,
-            contentScale = ContentScale.Fit,
-            modifier = Modifier
-                .widthIn(max = 340.dp)
-                .fillMaxWidth()
-                .aspectRatio(1509f / 494f)
-        )
-        Spacer(modifier = Modifier.height(20.dp))
-        Text(
-            text = stringResource(R.string.slogan),
-            modifier = Modifier.fillMaxWidth(),
-            color = Color(0xFF111B27),
-            fontSize = 17.sp,
-            fontWeight = FontWeight.Medium,
-            textAlign = TextAlign.Center
-        )
-    }
-}
-
-@Composable
-fun KintanaApp(viewModel: MainViewModel) {
+private fun KintanaApp(viewModel: MainViewModel, onOpenVideo: (Video, VideoOpenMode, Boolean) -> Unit) {
     val activity = LocalContext.current as? Activity
     val songs by viewModel.songs.collectAsState()
     val videos by viewModel.videos.collectAsState()
@@ -237,11 +335,15 @@ fun KintanaApp(viewModel: MainViewModel) {
     val queueLabel by viewModel.queueLabel.collectAsState()
     val lyrics by viewModel.lyrics.collectAsState()
 
-    val currentVideo by viewModel.currentVideo.collectAsState()
-    val isVideoPlaying by viewModel.isVideoPlaying.collectAsState()
-    val videoPositionMs by viewModel.videoPositionMs.collectAsState()
-    val videoDurationMs by viewModel.videoDurationMs.collectAsState()
-    val videoError by viewModel.videoError.collectAsState()
+    val videoResumes by viewModel.videoResumes.collectAsState()
+    val videoModuleEnabled by viewModel.videoModuleEnabled.collectAsState()
+    val musicSortOrder by viewModel.musicSortOrder.collectAsState()
+    val videoSortOrder by viewModel.videoSortOrder.collectAsState()
+    val musicViewMode by viewModel.musicViewMode.collectAsState()
+    val videoViewMode by viewModel.videoViewMode.collectAsState()
+    val recentVideoIds by viewModel.recentVideoIds.collectAsState()
+    val favoriteVideoIds by viewModel.favoriteVideoIds.collectAsState()
+    val videoQueue by viewModel.videoQueue.collectAsState()
 
     val themeMode by viewModel.themeMode.collectAsState()
     val crossfadeActif by viewModel.crossfadeActif.collectAsState()
@@ -267,13 +369,29 @@ fun KintanaApp(viewModel: MainViewModel) {
     var pochetteSelectionnee by remember(songMetadonnees?.id) { mutableStateOf<Uri?>(null) }
     var songPourPlaylist by remember { mutableStateOf<Song?>(null) }
     var songPourParoles by remember { mutableStateOf<Song?>(null) }
+    var songPourSonnerie by remember { mutableStateOf<Song?>(null) }
     var parolesInitiales by remember { mutableStateOf("") }
     var fileOuverte by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
+    val ringtoneSettingsLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        val selectedSong = songPourSonnerie
+        songPourSonnerie = null
+        val currentActivity = activity
+        if (selectedSong != null && currentActivity != null && Settings.System.canWrite(currentActivity)) {
+            viewModel.setAsRingtone(selectedSong)
+        } else if (selectedSong != null) {
+            uiScope.launch { snackbarHostState.showSnackbar("Autorisation de modification des paramètres système non accordée; la sonnerie n’a pas changé.") }
+        }
+    }
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri -> if (uri != null) pochetteSelectionnee = uri }
     var pendingMetadataEdit by remember { mutableStateOf<PendingMetadataEdit?>(null) }
+    val deleteVideoLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+        if (result.resultCode == Activity.RESULT_OK) viewModel.rechargerBibliotheque()
+    }
     val mediaStoreWriteLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
@@ -405,6 +523,7 @@ fun KintanaApp(viewModel: MainViewModel) {
                                 song = currentSong!!,
                                 isPlaying = isPlaying,
                                 onPlayPauseClick = { viewModel.togglePlayPause() },
+                                onRatingChange = { rating -> viewModel.setRating(currentSong!!.id, rating) },
                                 onClick = { viewModel.setNowPlayingExpanded(true) }
                             )
                         }
@@ -412,7 +531,8 @@ fun KintanaApp(viewModel: MainViewModel) {
 
                     KintanaBottomNavBar(
                         selectedTab = currentTab,
-                        onTabSelected = { viewModel.selectTab(it) }
+                        onTabSelected = { viewModel.selectTab(it) },
+                        videoEnabled = videoModuleEnabled
                     )
                 }
             }
@@ -454,23 +574,44 @@ fun KintanaApp(viewModel: MainViewModel) {
                         onOpenSettings = ouvrirTiroirProfil,
                         onClassifyManually = { ids, classification ->
                             viewModel.classerManuellement(ids, classification)
-                        }
+                        },
+                        sortOrder = musicSortOrder,
+                        viewMode = musicViewMode,
+                        onSortOrderChange = { viewModel.setMusicSortOrder(it) },
+                        onViewModeChange = { viewModel.setMusicViewMode(it) },
+                        onSetRingtone = { songPourSonnerie = it }
                     )
 
                     1 -> EcranVideo(
                         videos = videos,
-                        currentVideo = currentVideo,
-                        isPlaying = isVideoPlaying,
-                        currentPositionMs = videoPositionMs,
-                        durationMs = videoDurationMs,
-                        errorMessage = videoError,
-                        player = viewModel.videoPlayer,
-                        onVideoClick = { viewModel.playVideo(it) },
-                        onPlayPauseClick = { viewModel.toggleVideoPlayPause() },
-                        onPreviousClick = { viewModel.jouerVideoPrecedente() },
-                        onNextClick = { viewModel.jouerVideoSuivante() },
-                        onSeekTo = { viewModel.seekVideoTo(it) },
-                        onOpenSettings = ouvrirTiroirProfil
+                        resumePositions = videoResumes,
+                        onVideoClick = { video, saveHistory -> onOpenVideo(video, VideoOpenMode.PLAY, saveHistory) },
+                        onPlayAsAudio = { video, saveHistory -> onOpenVideo(video, VideoOpenMode.AUDIO, saveHistory) },
+                        onPlayAllFrom = { video, saveHistory -> onOpenVideo(video, VideoOpenMode.ALL, saveHistory) },
+                        onQueueVideo = { viewModel.ajouterVideoFile(it) },
+                        onToggleFavorite = { viewModel.toggleFavoriVideo(it) },
+                        onChooseSubtitles = { video -> onOpenVideo(video, VideoOpenMode.SUBTITLES, true) },
+                        onDeleteVideo = { video ->
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                runCatching {
+                                    val currentActivity = activity ?: return@runCatching
+                                    val request = MediaStore.createDeleteRequest(currentActivity.contentResolver, listOf(video.contentUri))
+                                    deleteVideoLauncher.launch(IntentSenderRequest.Builder(request.intentSender).build())
+                                }.onFailure { uiScope.launch { snackbarHostState.showSnackbar("Android n’a pas pu ouvrir la confirmation de suppression.") } }
+                            } else {
+                                uiScope.launch { snackbarHostState.showSnackbar("La suppression sécurisée des vidéos nécessite Android 11 ou plus récent.") }
+                            }
+                        },
+                        onOpenSettings = ouvrirTiroirProfil,
+                        sortOrder = videoSortOrder,
+                        viewMode = videoViewMode,
+                        recentVideoIds = recentVideoIds,
+                        favoriteVideoIds = favoriteVideoIds,
+                        videoQueueSize = videoQueue.size,
+                        onSortOrderChange = { viewModel.setVideoSortOrder(it) },
+                        onViewModeChange = { viewModel.setVideoViewMode(it) },
+                        onRefresh = { viewModel.rechargerBibliotheque() },
+                        onPlayFromStart = { video, saveHistory -> onOpenVideo(video, VideoOpenMode.RESTART, saveHistory) }
                     )
 
                     2 -> EcranNotes(
@@ -489,6 +630,7 @@ fun KintanaApp(viewModel: MainViewModel) {
                         identificationAuto = identificationAuto,
                         geminiAudioActif = geminiAudioActif,
                         geminiKeyConfigured = geminiKeyConfigured,
+                        videoModuleEnabled = videoModuleEnabled,
                         totalSongs = songs.size,
                         totalAlbums = songs.map { it.album }.distinct().size,
                         totalArtistes = songs.map { it.artist }.distinct().size,
@@ -504,6 +646,7 @@ fun KintanaApp(viewModel: MainViewModel) {
                         onEqualizerBandChange = { index, db -> viewModel.setEqualizerBandDb(index, db) },
                         onIdentificationAutoChange = { viewModel.setIdentificationAuto(it) },
                         onGeminiAudioChange = { viewModel.setGeminiAudioActif(it) },
+                        onVideoModuleEnabledChange = { viewModel.setVideoModuleEnabled(it) },
                         onSaveGeminiKey = { viewModel.enregistrerCleGemini(it) },
                         onDeleteGeminiKey = { viewModel.supprimerCleGemini() },
                         onRefresh = { viewModel.rechargerBibliotheque() },
@@ -728,6 +871,38 @@ fun KintanaApp(viewModel: MainViewModel) {
             onDismiss = { songPourParoles = null },
             onSave = { contenu ->
                 viewModel.enregistrerParoles(song.id, contenu)
+            }
+        )
+    }
+
+    songPourSonnerie?.let { song ->
+        AlertDialog(
+            onDismissRequest = { songPourSonnerie = null },
+            containerColor = KintanaNoirSurface,
+            title = { Text("Définir comme sonnerie ?", color = KintanaOr, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "La chanson « ${song.title} » sera copiée dans la collection Sonneries de l’appareil puis proposée comme sonnerie d’appel. Android peut demander l’autorisation de modifier ce réglage système.",
+                    color = KintanaGrisTexte
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val currentActivity = activity
+                    if (currentActivity == null) {
+                        songPourSonnerie = null
+                    } else if (Settings.System.canWrite(currentActivity)) {
+                        songPourSonnerie = null
+                        viewModel.setAsRingtone(song)
+                    } else {
+                        ringtoneSettingsLauncher.launch(
+                            Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:${currentActivity.packageName}"))
+                        )
+                    }
+                }) { Text("Continuer", color = KintanaOr, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { songPourSonnerie = null }) { Text("Annuler", color = KintanaGrisTexte) }
             }
         )
     }

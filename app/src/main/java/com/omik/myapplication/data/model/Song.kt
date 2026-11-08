@@ -33,7 +33,10 @@ data class Song(
     val rating: Float = 0.0f,
     val playCount: Int = 0,
     val lastPlayed: Long = 0L,
-    val contentClassification: ContentClassification? = null
+    val contentClassification: ContentClassification? = null,
+    val dateAddedMs: Long = 0L,
+    val titleManuallyEdited: Boolean = false,
+    val artistManuallyEdited: Boolean = false
 ) {
     /** Demi-étoiles : 0 = non noté, 1 à 10 pour 0.5 à 5.0 */
     val demiEtoiles: Int

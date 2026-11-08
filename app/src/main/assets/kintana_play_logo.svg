@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="150 150 724 724" role="img" aria-labelledby="title desc">
+  <title id="title">Icône Kintana</title>
+  <desc id="desc">Disque vinyle turquoise et bleu nuit avec triangle lecture doré, sur fond transparent.</desc>
+  <circle cx="512" cy="512" r="350" fill="#23C4B7"/>
+  <circle cx="512" cy="512" r="282" fill="#111B27"/>
+  <circle cx="512" cy="512" r="230" fill="none" stroke="#24524D" stroke-width="5"/>
+  <circle cx="512" cy="512" r="184" fill="none" stroke="#24524D" stroke-width="5"/>
+  <circle cx="512" cy="512" r="116" fill="#F2B846"/>
+  <path d="M486 438 Q478 433 478 444 L478 580 Q478 591 487 585 L580 520 Q590 513 580 506 Z" fill="#111B27"/>
+</svg>

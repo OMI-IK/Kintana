@@ -1,14 +1,27 @@
 package com.omik.myapplication.ui.screens
 
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Sort
+import androidx.compose.material.icons.filled.ViewList
+import androidx.compose.foundation.layout.heightIn
+import com.omik.myapplication.ui.components.EnterAlwaysHeaderLayout
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -21,6 +34,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -43,6 +60,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -62,22 +81,29 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
+import androidx.compose.ui.res.painterResource
+import com.omik.myapplication.R
 import com.omik.myapplication.data.model.Playlist
+import com.omik.myapplication.data.model.MediaSortOrder
+import com.omik.myapplication.data.model.MediaViewMode
 import com.omik.myapplication.data.model.ContentClassification
 import com.omik.myapplication.data.model.ContentType
 import com.omik.myapplication.data.model.CustomCategory
 import com.omik.myapplication.data.model.Song
+import com.omik.myapplication.ui.displayAlbum
+import com.omik.myapplication.ui.displayArtist
+import com.omik.myapplication.ui.displaySubtitle
+import com.omik.myapplication.ui.displayTitle
 import com.omik.myapplication.ui.components.ContentClassificationDialog
 import com.omik.myapplication.ui.components.FastScrollLazyColumn as LazyColumn
 import com.omik.myapplication.ui.components.RatingBar
+import com.omik.myapplication.ui.components.SongArtwork
 import com.omik.myapplication.ui.components.refletVerre
 import com.omik.myapplication.ui.components.SongOptionsMenu
 import com.omik.myapplication.ui.theme.KintanaBlanc
@@ -123,6 +149,11 @@ fun EcranMusique(
     onRefresh: () -> Unit,
     onOpenSettings: () -> Unit,
     onClassifyManually: (Set<Long>, ContentClassification) -> Unit,
+    sortOrder: MediaSortOrder,
+    viewMode: MediaViewMode,
+    onSortOrderChange: (MediaSortOrder) -> Unit,
+    onViewModeChange: (MediaViewMode) -> Unit,
+    onSetRingtone: (Song) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var groupe by remember { mutableStateOf<GroupeVue?>(null) }
@@ -134,6 +165,21 @@ fun EcranMusique(
     var modeSelection by remember { mutableStateOf(false) }
     var selectedSongIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var montrerDialogueClassement by remember { mutableStateOf(false) }
+    var menuTriOuvert by remember { mutableStateOf(false) }
+    var searchOpen by remember { mutableStateOf(false) }
+    val searchFocusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    LaunchedEffect(searchOpen) {
+        if (searchOpen) {
+            searchFocusRequester.requestFocus()
+            keyboardController?.show()
+        }
+    }
+    BackHandler(enabled = searchOpen) {
+        searchOpen = false
+        onSearchQueryChange("")
+        keyboardController?.hide()
+    }
 
     // Garde le détail ouvert synchronisé après une édition de métadonnées,
     // une note ou un nouveau scan de la bibliothèque.
@@ -153,7 +199,8 @@ fun EcranMusique(
         ajouterFile = onAjouterFile,
         ajouterPlaylist = onAjouterPlaylist,
         modifierMetadonnees = onModifierMetadonnees,
-        paroles = onParoles
+        paroles = onParoles,
+        definirSonnerie = onSetRingtone
     )
 
     val toggleSelectionTitre: (Long) -> Unit = { id ->
@@ -233,82 +280,102 @@ fun EcranMusique(
         if (groupe != null) groupe = null else onFermerPlaylist()
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(KintanaNoirFond)
-            .padding(horizontal = 16.dp)
-    ) {
-        Spacer(modifier = Modifier.height(14.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(onClick = onOpenSettings) {
-                Icon(
-                    imageVector = Icons.Default.Person,
-                    contentDescription = "Ouvrir le profil et le menu latéral",
-                    tint = KintanaGrisTexte
-                )
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Musique",
-                    fontSize = 32.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = KintanaBlanc
-                )
-                Text(
-                    text = "${songs.size} morceaux sur l'appareil · $nbAlbums albums · $nbArtistes artistes",
-                    fontSize = 12.sp,
-                    color = KintanaGrisTexte,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            IconButton(onClick = onRefresh) {
-                Icon(
-                    imageVector = Icons.Default.Refresh,
-                    contentDescription = "Actualiser la bibliothèque",
-                    tint = KintanaGrisTexte
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
-
-        TextField(
-            value = searchQuery,
-            onValueChange = onSearchQueryChange,
-            placeholder = {
-                Text(text = "Rechercher un titre, un album, un artiste…", color = KintanaGrisTexte, fontSize = 14.sp)
-            },
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Default.Search,
-                    contentDescription = "Recherche",
-                    tint = KintanaGrisTexte
-                )
-            },
-            singleLine = true,
-            shape = RoundedCornerShape(24.dp),
-            colors = TextFieldDefaults.colors(
-                focusedContainerColor = KintanaNoirSurface,
-                unfocusedContainerColor = KintanaNoirSurface,
-                focusedIndicatorColor = Color.Transparent,
-                unfocusedIndicatorColor = Color.Transparent,
-                focusedTextColor = KintanaBlanc,
-                unfocusedTextColor = KintanaBlanc
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-                .refletVerre(24.dp)
-        )
-
-        if (sectionSelectionnable && groupe == null && playlistSelectionnee == null && modeSelection) {
+    EnterAlwaysHeaderLayout(
+        modifier = modifier.fillMaxSize(),
+        header = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(KintanaNoirFond)
+                    .padding(horizontal = 16.dp)
+            ) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = onOpenSettings, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Default.Person, "Ouvrir le profil et le menu latéral", tint = KintanaGrisTexte)
+                    }
+                    if (searchOpen) {
+                        BasicTextField(
+                            value = searchQuery,
+                            onValueChange = onSearchQueryChange,
+                            singleLine = true,
+                            textStyle = TextStyle(color = KintanaBlanc, fontSize = 15.sp),
+                            modifier = Modifier.weight(1f).focusRequester(searchFocusRequester),
+                            decorationBox = { innerTextField ->
+                                Box(contentAlignment = Alignment.CenterStart) {
+                                    if (searchQuery.isBlank()) {
+                                        Text("Rechercher un titre, un album…", color = KintanaGrisTexte, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    innerTextField()
+                                }
+                            }
+                        )
+                    } else {
+                        Text(
+                            text = "Musique",
+                            fontSize = 28.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = KintanaBlanc,
+                            maxLines = 1,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            if (searchOpen) {
+                                searchOpen = false
+                                onSearchQueryChange("")
+                                keyboardController?.hide()
+                            } else searchOpen = true
+                        },
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (searchOpen) Icons.Default.Close else Icons.Default.Search,
+                            contentDescription = if (searchOpen) "Fermer la recherche" else "Rechercher dans la bibliothèque",
+                            tint = KintanaGrisTexte
+                        )
+                    }
+                    Box {
+                        IconButton(onClick = { menuTriOuvert = true }, modifier = Modifier.size(48.dp)) {
+                            Icon(Icons.Default.Sort, "Trier la bibliothèque", tint = KintanaGrisTexte)
+                        }
+                        DropdownMenu(expanded = menuTriOuvert, onDismissRequest = { menuTriOuvert = false }) {
+                            DropdownMenuItem(
+                                text = { Text("Date : plus récente d’abord") },
+                                trailingIcon = { if (sortOrder == MediaSortOrder.DATE_RECENTE) Icon(Icons.Default.Check, null) },
+                                onClick = { onSortOrderChange(MediaSortOrder.DATE_RECENTE); menuTriOuvert = false }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Nom : A à Z") },
+                                trailingIcon = { if (sortOrder == MediaSortOrder.NOM_A_Z) Icon(Icons.Default.Check, null) },
+                                onClick = { onSortOrderChange(MediaSortOrder.NOM_A_Z); menuTriOuvert = false }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Nom : Z à A") },
+                                trailingIcon = { if (sortOrder == MediaSortOrder.NOM_Z_A) Icon(Icons.Default.Check, null) },
+                                onClick = { onSortOrderChange(MediaSortOrder.NOM_Z_A); menuTriOuvert = false }
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = { onViewModeChange(if (viewMode == MediaViewMode.LISTE) MediaViewMode.GRILLE else MediaViewMode.LISTE) },
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (viewMode == MediaViewMode.LISTE) Icons.Default.GridView else Icons.Default.ViewList,
+                            contentDescription = if (viewMode == MediaViewMode.LISTE) "Afficher en grille" else "Afficher en liste",
+                            tint = KintanaGrisTexte
+                        )
+                    }
+                    IconButton(onClick = onRefresh, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Default.Refresh, "Actualiser la bibliothèque", tint = KintanaGrisTexte)
+                    }
+                }
+                        if (sectionSelectionnable && groupe == null && playlistSelectionnee == null && modeSelection) {
             Spacer(modifier = Modifier.height(8.dp))
             val toutEstSelectionne = chansonsSection.isNotEmpty() &&
                 selectedSongIds.containsAll(chansonsSection.map { it.id })
@@ -343,13 +410,12 @@ fun EcranMusique(
                 ) { Text("Terminé", color = KintanaGrisTexte) }
             }
         }
-
-        Spacer(modifier = Modifier.height(6.dp))
-
-        Row(
+                Spacer(modifier = Modifier.height(4.dp))
+                        Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
+                .heightIn(min = 44.dp)
         ) {
             SOUS_ONGLETS.forEachIndexed { index, titre ->
                 val selectionne = index == selectedSubTab
@@ -362,7 +428,7 @@ fun EcranMusique(
                             }
                             onSubTabSelected(index)
                         }
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                        .heightIn(min = 44.dp).padding(horizontal = 12.dp, vertical = 4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     val nombre = when (index) {
@@ -396,7 +462,7 @@ fun EcranMusique(
                             if (playlistSelectionnee != null) onFermerPlaylist()
                             onSubTabSelected(8 + index)
                         }
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                        .heightIn(min = 44.dp).padding(horizontal = 12.dp, vertical = 4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
@@ -417,7 +483,7 @@ fun EcranMusique(
             Column(
                 modifier = Modifier
                     .clickable { dialogueCreationCategorie = true }
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                    .heightIn(min = 44.dp).padding(horizontal = 12.dp, vertical = 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text("+ Catégorie", fontSize = 14.sp, color = KintanaOr)
@@ -430,10 +496,17 @@ fun EcranMusique(
                 )
             }
         }
-
-        Spacer(modifier = Modifier.height(6.dp))
-
-        Box(modifier = Modifier.weight(1f)) {
+            }
+        },
+        content = { bodyModifier ->
+            Box(modifier = bodyModifier.background(KintanaNoirFond)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 16.dp)
+                ) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                            Box(modifier = Modifier.weight(1f)) {
             when {
                 playlistSelectionnee != null && selectedSubTab == 4 -> {
                     DetailPlaylist(
@@ -490,6 +563,7 @@ fun EcranMusique(
                 selectedSubTab == 0 -> {
                     ListeTitres(
                         chansons = chansonsSection,
+                        viewMode = viewMode,
                         actions = actions,
                         selectionActive = modeSelection,
                         selectedIds = selectedSongIds,
@@ -572,6 +646,7 @@ fun EcranMusique(
                 selectedSubTab == 5 -> {
                     ListeTitres(
                         chansons = chansonsSection,
+                        viewMode = viewMode,
                         actions = actions,
                         selectionActive = modeSelection,
                         selectedIds = selectedSongIds,
@@ -590,6 +665,7 @@ fun EcranMusique(
                 selectedSubTab == 6 -> {
                     ListeTitres(
                         chansons = chansonsSection,
+                        viewMode = viewMode,
                         actions = actions,
                         selectionActive = modeSelection,
                         selectedIds = selectedSongIds,
@@ -608,6 +684,7 @@ fun EcranMusique(
                 selectedSubTab == 7 -> {
                     ListeTitres(
                         chansons = chansonsSection,
+                        viewMode = viewMode,
                         actions = actions,
                         selectionActive = modeSelection,
                         selectedIds = selectedSongIds,
@@ -626,6 +703,7 @@ fun EcranMusique(
                 selectedSubTab >= 8 -> {
                     ListeTitres(
                         chansons = chansonsSection,
+                        viewMode = viewMode,
                         actions = actions,
                         selectionActive = modeSelection,
                         selectedIds = selectedSongIds,
@@ -659,8 +737,8 @@ fun EcranMusique(
                 }
             }
         }
-    }
-    if (
+                }
+                    if (
         selectedSubTab == 0 && groupe == null && playlistSelectionnee == null &&
         !modeSelection && titresGeneraux.isNotEmpty()
     ) {
@@ -675,14 +753,16 @@ fun EcranMusique(
             contentColor = KintanaNoirFond,
             shape = CircleShape
         ) {
-            Icon(
-                imageVector = Icons.Default.PlayArrow,
-                contentDescription = "Lire un titre au hasard dans Titres"
+            Image(
+                painter = painterResource(R.drawable.kintana_play_logo),
+                contentDescription = "Lecture aléatoire",
+                modifier = Modifier.size(36.dp)
             )
         }
     }
-    }
-
+            }
+        }
+    )
     if (montrerDialogueClassement) {
         ContentClassificationDialog(
             selectedCount = selectedSongIds.size,
@@ -773,6 +853,7 @@ fun EcranMusique(
 @Composable
 private fun ListeTitres(
     chansons: List<Song>,
+    viewMode: MediaViewMode,
     actions: ActionsMorceau,
     selectionActive: Boolean,
     selectedIds: Set<Long>,
@@ -792,21 +873,97 @@ private fun ListeTitres(
         )
         return
     }
-    LazyColumn(modifier = Modifier.fillMaxSize()) {
-        itemsIndexed(chansons, key = { _, song -> song.id }) { index, song ->
-            LigneMorceau(
-                song = song,
-                actions = actions,
-                selectionActive = selectionActive,
-                selected = song.id in selectedIds,
-                onSelectionToggle = { onSelectionToggle(song.id) },
-                onLongPress = { onLongPress(song.id) },
-                onClick = { if (selectionActive) onSelectionToggle(song.id) else onLire(index) },
-                onVoirAlbum = { onVoirAlbum(song.album) },
-                onVoirArtiste = { onVoirArtiste(song.artist) }
-            )
+    if (viewMode == MediaViewMode.GRILLE) {
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(2),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 96.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            gridItemsIndexed(chansons, key = { _, song -> song.id }) { index, song ->
+                CarteMorceau(
+                    song = song,
+                    actions = actions,
+                    selectionActive = selectionActive,
+                    selected = song.id in selectedIds,
+                    onSelectionToggle = { onSelectionToggle(song.id) },
+                    onLongPress = { onLongPress(song.id) },
+                    onClick = { if (selectionActive) onSelectionToggle(song.id) else onLire(index) }
+                )
+            }
         }
-        item { Spacer(modifier = Modifier.height(96.dp)) }
+    } else {
+        LazyColumn(modifier = Modifier.fillMaxSize()) {
+            itemsIndexed(chansons, key = { _, song -> song.id }) { index, song ->
+                LigneMorceau(
+                    song = song,
+                    actions = actions,
+                    selectionActive = selectionActive,
+                    selected = song.id in selectedIds,
+                    onSelectionToggle = { onSelectionToggle(song.id) },
+                    onLongPress = { onLongPress(song.id) },
+                    onClick = { if (selectionActive) onSelectionToggle(song.id) else onLire(index) },
+                    onVoirAlbum = if (song.displayAlbum() != null) ({ onVoirAlbum(song.album) }) else null,
+                    onVoirArtiste = { onVoirArtiste(song.artist) }
+                )
+            }
+            item { Spacer(modifier = Modifier.height(96.dp)) }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun CarteMorceau(
+    song: Song,
+    actions: ActionsMorceau,
+    selectionActive: Boolean,
+    selected: Boolean,
+    onSelectionToggle: () -> Unit,
+    onLongPress: () -> Unit,
+    onClick: () -> Unit
+) {
+    var menuOuvert by remember(song.id) { mutableStateOf(false) }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(KintanaNoirSurface)
+            .combinedClickable(onClick = onClick, onLongClick = onLongPress)
+            .padding(10.dp)
+    ) {
+        Box(
+            modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(9.dp)).background(KintanaNoirSurfaceElevee),
+            contentAlignment = Alignment.Center
+        ) {
+            SongArtwork(uri = song.albumArtUri, modifier = Modifier.fillMaxSize())
+            if (selectionActive) Checkbox(checked = selected, onCheckedChange = { onSelectionToggle() }, modifier = Modifier.align(Alignment.TopEnd))
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(song.displayTitle(), color = KintanaBlanc, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(song.displayArtist(), color = KintanaGrisTexte, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            RatingBar(rating = song.rating, starSize = 11.dp, activeColor = KintanaOr, inactiveColor = KintanaGrisPiste)
+            Spacer(modifier = Modifier.width(5.dp))
+            Text(song.durationLabel, color = KintanaGrisTexte, fontSize = 10.sp)
+            Spacer(modifier = Modifier.weight(1f))
+            if (!selectionActive) Box {
+                IconButton(onClick = { menuOuvert = true }, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Default.MoreVert, contentDescription = "Options du morceau", tint = KintanaGrisTexte)
+                }
+                SongOptionsMenu(
+                    expanded = menuOuvert,
+                    onDismiss = { menuOuvert = false },
+                    onLireEnsuite = { actions.lireEnsuite(song) },
+                    onAjouterFile = { actions.ajouterFile(song) },
+                    onAjouterPlaylist = { actions.ajouterPlaylist(song) },
+                    onModifierMetadonnees = { actions.modifierMetadonnees(song) },
+                    onParoles = { actions.paroles(song) },
+                    onSetRingtone = { actions.definirSonnerie(song) }
+                )
+            }
+        }
     }
 }
 
@@ -816,7 +973,8 @@ private fun ListeAlbums(
     onOuvrir: (String, String) -> Unit,
     onPlayAll: (String) -> Unit
 ) {
-    val albums = chansons.groupBy { it.album }.toList().sortedBy { it.first.lowercase() }
+    val albums = chansons.filter { it.displayAlbum() != null }
+        .groupBy { it.album }.toList().sortedBy { it.first.lowercase() }
     if (albums.isEmpty()) {
         EtatVide(Icons.Default.Album, "Aucun album", "Les albums apparaîtront après le scan de votre musique.")
         return
@@ -980,14 +1138,10 @@ private fun DetailGroupe(
                     .height(150.dp),
                 contentAlignment = Alignment.Center
             ) {
-                if (groupe.type == TypeGroupe.ALBUM && groupe.chansons.firstOrNull()?.albumArtUri != null) {
-                    AsyncImage(
-                        model = groupe.chansons.firstOrNull()?.albumArtUri,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(140.dp)
-                            .clip(RoundedCornerShape(16.dp))
+                if (groupe.type == TypeGroupe.ALBUM) {
+                    SongArtwork(
+                        uri = groupe.chansons.firstOrNull()?.albumArtUri,
+                        modifier = Modifier.size(140.dp).clip(RoundedCornerShape(16.dp))
                     )
                 } else {
                     Box(
@@ -1007,7 +1161,7 @@ private fun DetailGroupe(
                             )
                         } else {
                             Icon(
-                                imageVector = if (groupe.type == TypeGroupe.GENRE) Icons.Default.LibraryMusic else Icons.Default.Album,
+                                imageVector = Icons.Default.LibraryMusic,
                                 contentDescription = null,
                                 tint = KintanaOr,
                                 modifier = Modifier.size(56.dp)
@@ -1082,7 +1236,7 @@ private fun DetailGroupe(
                     song = song,
                     actions = actions,
                     onClick = { onLireChanson(index) },
-                    onVoirAlbum = { onVoirAlbum(song.album) },
+                    onVoirAlbum = if (song.displayAlbum() != null) ({ onVoirAlbum(song.album) }) else null,
                     onVoirArtiste = { onVoirArtiste(song.artist) }
                 )
             }
@@ -1230,6 +1384,11 @@ private fun LigneMorceau(
     onRetirerPlaylist: (() -> Unit)? = null
 ) {
     var menuOuvert by remember(song.id) { mutableStateOf(false) }
+    val sousTitre = listOfNotNull(
+        song.displayArtist().takeIf { it.isNotBlank() },
+        song.displayAlbum(),
+        song.durationLabel
+    ).joinToString(" · ")
 
     Row(
         modifier = Modifier
@@ -1238,7 +1397,7 @@ private fun LigneMorceau(
                 onClick = onClick,
                 onLongClick = { onLongPress?.invoke() }
             )
-            .padding(vertical = 9.dp),
+            .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (selectionActive) {
@@ -1246,48 +1405,33 @@ private fun LigneMorceau(
         }
         Box(
             modifier = Modifier
-                .size(54.dp)
+                .size(48.dp)
                 .clip(RoundedCornerShape(8.dp))
                 .background(KintanaNoirSurfaceElevee),
             contentAlignment = Alignment.Center
         ) {
-            if (song.albumArtUri != null) {
-                AsyncImage(
-                    model = song.albumArtUri,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.size(54.dp)
-                )
-            } else {
-                Icon(
-                    imageVector = Icons.Default.MusicNote,
-                    contentDescription = null,
-                    tint = KintanaOr,
-                    modifier = Modifier.size(26.dp)
-                )
-            }
+            SongArtwork(uri = song.albumArtUri, modifier = Modifier.fillMaxSize())
         }
 
-        Spacer(modifier = Modifier.width(12.dp))
+        Spacer(modifier = Modifier.width(8.dp))
 
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = song.title,
-                fontSize = 15.sp,
+                text = song.displayTitle(),
+                fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = KintanaBlanc,
                 maxLines = 1,
-                overflow = TextOverflow.Clip,
-                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 2_000)
+                overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = "${song.artist} · ${song.album}",
-                fontSize = 12.sp,
+                text = sousTitre,
+                fontSize = 11.sp,
                 color = KintanaGrisTexte,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Spacer(modifier = Modifier.height(3.dp))
+            Spacer(modifier = Modifier.height(2.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 RatingBar(
                     rating = song.rating,
@@ -1295,12 +1439,10 @@ private fun LigneMorceau(
                     activeColor = KintanaOr,
                     inactiveColor = KintanaGrisPiste
                 )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = if (song.isRated) song.durationLabel else "Non noté",
-                    fontSize = 10.sp,
-                    color = KintanaGrisTexte
-                )
+                if (!song.isRated) {
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text("Non noté", fontSize = 10.sp, color = KintanaGrisTexte)
+                }
             }
         }
 
@@ -1320,6 +1462,7 @@ private fun LigneMorceau(
                 onAjouterPlaylist = { actions.ajouterPlaylist(song) },
                 onModifierMetadonnees = { actions.modifierMetadonnees(song) },
                 onParoles = { actions.paroles(song) },
+                onSetRingtone = { actions.definirSonnerie(song) },
                 onVoirAlbum = onVoirAlbum,
                 onVoirArtiste = onVoirArtiste,
                 onRetirerPlaylist = onRetirerPlaylist
@@ -1352,16 +1495,7 @@ private fun LigneAlbum(
                 .background(KintanaNoirSurfaceElevee),
             contentAlignment = Alignment.Center
         ) {
-            if (pochette != null) {
-                AsyncImage(
-                    model = pochette,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.size(58.dp)
-                )
-            } else {
-                Icon(Icons.Default.Album, contentDescription = null, tint = KintanaOr, modifier = Modifier.size(28.dp))
-            }
+            SongArtwork(uri = pochette, modifier = Modifier.fillMaxSize())
         }
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
@@ -1589,7 +1723,8 @@ private data class ActionsMorceau(
     val ajouterFile: (Song) -> Unit,
     val ajouterPlaylist: (Song) -> Unit,
     val modifierMetadonnees: (Song) -> Unit,
-    val paroles: (Song) -> Unit
+    val paroles: (Song) -> Unit,
+    val definirSonnerie: (Song) -> Unit
 )
 
 private enum class TypeGroupe { ALBUM, ARTISTE, GENRE }

@@ -33,6 +33,7 @@ data class NavItem(val label: String, val icon: ImageVector)
 fun KintanaBottomNavBar(
     selectedTab: Int,
     onTabSelected: (Int) -> Unit,
+    videoEnabled: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val items = listOf(
@@ -50,6 +51,7 @@ fun KintanaBottomNavBar(
         verticalAlignment = Alignment.CenterVertically
     ) {
         items.forEachIndexed { index, item ->
+            if (index == 1 && !videoEnabled) return@forEachIndexed
             val isSelected = index == selectedTab
             val tint = if (isSelected) KintanaOr else KintanaGrisTexte
 

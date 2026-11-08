@@ -4,20 +4,33 @@ import android.app.PendingIntent
 import android.content.Intent
 import android.media.audiofx.Equalizer
 import android.os.Binder
+import android.os.Bundle
 import android.os.IBinder
 import android.os.Looper
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
+import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
 import com.omik.myapplication.MainActivity
+import com.omik.myapplication.R
 
+@OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
 
     companion object {
         const val LOCAL_BIND_ACTION = "com.omik.myapplication.player.LOCAL_BIND"
+        const val ACTION_OPEN_NOTIFICATION_RATING = "com.omik.myapplication.action.RATE_CURRENT_TRACK"
+        private const val ACTION_NOTIFICATION_PREVIOUS = "com.omik.myapplication.action.NOTIFICATION_PREVIOUS"
+        private const val ACTION_NOTIFICATION_NEXT = "com.omik.myapplication.action.NOTIFICATION_NEXT"
+        private const val ACTION_NOTIFICATION_RATE = "com.omik.myapplication.action.NOTIFICATION_RATE"
     }
 
     inner class LocalBinder : Binder() {
@@ -28,12 +41,72 @@ class PlaybackService : MediaSessionService() {
     private val localBinder = LocalBinder()
     private lateinit var activePlayer: ExoPlayer
     private lateinit var inactivePlayer: ExoPlayer
+    private var videoPlayer: ExoPlayer? = null
     private lateinit var audioAttributes: AudioAttributes
     private var mediaSession: MediaSession? = null
     private val equalizers = mutableMapOf<ExoPlayer, Equalizer>()
     private val equalizerSessionIds = mutableMapOf<ExoPlayer, Int>()
     private var equalizerEnabled = false
     private var equalizerBandsDb = List(5) { 0f }
+    private var notificationPreviousCallback: (() -> Unit)? = null
+    private var notificationNextCallback: (() -> Unit)? = null
+    private var notificationRatePendingIntent: PendingIntent? = null
+
+    private val notificationPreviousCommand = SessionCommand(ACTION_NOTIFICATION_PREVIOUS, Bundle.EMPTY)
+    private val notificationNextCommand = SessionCommand(ACTION_NOTIFICATION_NEXT, Bundle.EMPTY)
+    private val notificationRateCommand = SessionCommand(ACTION_NOTIFICATION_RATE, Bundle.EMPTY)
+    private val notificationButtonPreferences = listOf(
+        CommandButton.Builder(CommandButton.ICON_PREVIOUS)
+            .setDisplayName("Précédent")
+            .setSessionCommand(notificationPreviousCommand)
+            .setSlots(CommandButton.SLOT_BACK)
+            .build(),
+        CommandButton.Builder(CommandButton.ICON_NEXT)
+            .setDisplayName("Suivant")
+            .setSessionCommand(notificationNextCommand)
+            .setSlots(CommandButton.SLOT_FORWARD)
+            .build(),
+        CommandButton.Builder(CommandButton.ICON_UNDEFINED)
+            .setIconResId(R.drawable.ic_notification_rate)
+            .setDisplayName("Noter")
+            .setSessionCommand(notificationRateCommand)
+            .setSlots(CommandButton.SLOT_OVERFLOW)
+            .build()
+    )
+
+    private val mediaSessionCallback = object : MediaSession.Callback {
+        override fun onConnect(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo
+        ): MediaSession.ConnectionResult {
+            val result = MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+            if (session.isMediaNotificationController(controller)) {
+                val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
+                    .add(notificationPreviousCommand)
+                    .add(notificationNextCommand)
+                    .add(notificationRateCommand)
+                    .build()
+                result
+                    .setAvailableSessionCommands(sessionCommands)
+                    .setMediaButtonPreferences(notificationButtonPreferences)
+            }
+            return result.build()
+        }
+
+        override fun onCustomCommand(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo,
+            customCommand: SessionCommand,
+            args: Bundle
+        ): ListenableFuture<SessionResult> {
+            when (customCommand.customAction) {
+                ACTION_NOTIFICATION_PREVIOUS -> notificationPreviousCallback?.invoke()
+                ACTION_NOTIFICATION_NEXT -> notificationNextCallback?.invoke()
+                ACTION_NOTIFICATION_RATE -> runCatching { notificationRatePendingIntent?.send() }
+            }
+            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+        }
+    }
 
     val currentPlayer: ExoPlayer
         get() = activePlayer
@@ -64,9 +137,19 @@ class PlaybackService : MediaSessionService() {
             },
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
+        notificationRatePendingIntent = PendingIntent.getActivity(
+            this,
+            701,
+            Intent(this, MainActivity::class.java).apply {
+                action = ACTION_OPEN_NOTIFICATION_RATING
+                flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            },
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
 
         mediaSession = MediaSession.Builder(this, activePlayer)
             .setSessionActivity(sessionActivityPendingIntent)
+            .setCallback(mediaSessionCallback)
             .build()
     }
 
@@ -84,6 +167,27 @@ class PlaybackService : MediaSessionService() {
         })
         attachEqualizer(player, player.audioSessionId)
         return player
+    }
+
+    /** Vidéo hors MediaSession musicale : une instance au maximum, créée à la demande. */
+    fun acquireVideoPlayer(): ExoPlayer = videoPlayer ?: ExoPlayer.Builder(this)
+        .setAudioAttributes(
+            AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),
+            true
+        )
+        .setHandleAudioBecomingNoisy(true)
+        .build()
+        .also { videoPlayer = it }
+
+    /** La fermeture de l'écran vidéo libère ses décodeurs sans toucher aux deux platines musicales. */
+    fun releaseVideoPlayer() {
+        videoPlayer?.release()
+        videoPlayer = null
+    }
+
+    fun setNotificationPlaybackCallbacks(onPrevious: (() -> Unit)?, onNext: (() -> Unit)?) {
+        notificationPreviousCallback = onPrevious
+        notificationNextCallback = onNext
     }
 
     /** Applies the same five-band curve to both decks, including a deck prepared for crossfade. */
@@ -180,6 +284,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        releaseVideoPlayer()
         equalizers.values.forEach { runCatching { it.release() } }
         equalizers.clear()
         equalizerSessionIds.clear()

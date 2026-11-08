@@ -1,5 +1,11 @@
 package com.omik.myapplication.ui.screens
 
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.omik.myapplication.ui.components.EnterAlwaysHeaderLayout
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -42,6 +48,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.omik.myapplication.data.model.Song
+import com.omik.myapplication.ui.displayArtist
+import com.omik.myapplication.ui.displayTitle
 import com.omik.myapplication.ui.components.FastScrollLazyColumn as LazyColumn
 import com.omik.myapplication.ui.components.RatingBar
 import com.omik.myapplication.ui.theme.KintanaBlanc
@@ -64,151 +72,247 @@ fun EcranNotes(
 ) {
     val note05Songs = songs.filter { it.rating == 0.5f }
     var afficherDialogueExamen by remember { mutableStateOf(false) }
+    var afficherNonNotees by rememberSaveable { mutableStateOf(false) }
+    var filtreDemiEtoiles by rememberSaveable { mutableStateOf<Int?>(null) }
 
-    val noteAller = songs.filter { it.isRated }.sortedByDescending { it.rating }
+    val noteAller = songs.filter {
+        it.isRated && (filtreDemiEtoiles == null || it.demiEtoiles == filtreDemiEtoiles)
+    }.sortedByDescending { it.rating }
     val nonNotees = songs.filter { !it.isRated }
-
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(KintanaNoirFond)
-            .padding(horizontal = 16.dp)
-    ) {
-        Spacer(modifier = Modifier.height(16.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(onClick = onOpenSettings) {
-                Icon(
-                    imageVector = Icons.Default.Person,
-                    contentDescription = "Ouvrir le profil et le menu latéral",
-                    tint = KintanaGrisTexte
-                )
-            }
-            Text(
-                text = "Mes notes",
-                fontSize = 32.sp,
-                fontWeight = FontWeight.Bold,
-                color = KintanaBlanc,
-                modifier = Modifier.weight(1f)
-            )
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Bannière d'examen mensuel si des chansons à 0,5★ existent
-        if (note05Songs.isNotEmpty()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(KintanaNoirSurface)
-                    .border(1.dp, KintanaOr, RoundedCornerShape(12.dp))
-                    .clickable { afficherDialogueExamen = true }
-                    .padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Warning,
-                    contentDescription = null,
-                    tint = KintanaOr,
-                    modifier = Modifier.size(28.dp)
-                )
-
-                Spacer(modifier = Modifier.width(12.dp))
-
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Examen mensuel (${note05Songs.size} titres à 0,5★)",
-                        color = KintanaBlanc,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "Valider ou refuser la suppression définitive",
-                        color = KintanaGrisTexte,
-                        fontSize = 12.sp
-                    )
-                }
-
-                Button(
-                    onClick = { afficherDialogueExamen = true },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = KintanaOr,
-                        contentColor = KintanaNoirFond
-                    ),
-                    shape = RoundedCornerShape(16.dp)
-                ) {
-                    Text(text = "Examiner", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-        }
-
-        // Liste avec les catégories
-        LazyColumn(
-            modifier = Modifier.fillMaxSize()
-        ) {
-            if (noteAller.isNotEmpty()) {
-                item {
-                    Text(
-                        text = "Titres notés (${noteAller.size})",
-                        color = KintanaOr,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(vertical = 8.dp)
-                    )
-                }
-
-                items(noteAller, key = { it.id }) { song ->
-                    ItemNoteInteractive(
-                        song = song,
-                        onSongClick = { onSongClick(song) },
-                        onRatingChange = { newRating -> onRatingChange(song.id, newRating) }
-                    )
-                }
-            }
-
-            if (nonNotees.isNotEmpty()) {
-                item {
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Text(
-                        text = "Pas encore notées (${nonNotees.size})",
-                        color = KintanaGrisTexte,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(vertical = 8.dp)
-                    )
-                }
-
-                items(nonNotees, key = { it.id }) { song ->
-                    ItemNoteInteractive(
-                        song = song,
-                        onSongClick = { onSongClick(song) },
-                        onRatingChange = { newRating -> onRatingChange(song.id, newRating) }
-                    )
-                }
-            }
-
-            item {
-                Spacer(modifier = Modifier.height(88.dp))
-            }
-        }
+    val repartitionNotes = (10 downTo 1).map { demiEtoiles ->
+        demiEtoiles to songs.count { it.demiEtoiles == demiEtoiles }
     }
 
-    // Dialogue d'examen mensuel des 0,5★
+    EnterAlwaysHeaderLayout(
+        modifier = modifier.fillMaxSize(),
+        header = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(KintanaNoirFond)
+                    .padding(horizontal = 16.dp)
+            ) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = onOpenSettings, modifier = Modifier.size(48.dp)) {
+                        Icon(
+                            imageVector = Icons.Default.Person,
+                            contentDescription = "Ouvrir le profil et le menu latéral",
+                            tint = KintanaGrisTexte
+                        )
+                    }
+                    Text(
+                        text = "Mes notes",
+                        fontSize = 28.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = KintanaBlanc,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                if (note05Songs.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(KintanaNoirSurface)
+                            .border(1.dp, KintanaOr, RoundedCornerShape(12.dp))
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Warning,
+                            contentDescription = null,
+                            tint = KintanaOr,
+                            modifier = Modifier.size(24.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Examen mensuel : ${note05Songs.size} titres à 0,5★",
+                            color = KintanaBlanc,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Button(
+                            onClick = { afficherDialogueExamen = true },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = KintanaOr,
+                                contentColor = KintanaNoirFond
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                            modifier = Modifier.height(40.dp)
+                        ) {
+                            Text("Examiner", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            afficherNonNotees = false
+                            filtreDemiEtoiles = null
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (!afficherNonNotees && filtreDemiEtoiles == null) KintanaOr else KintanaNoirSurface,
+                            contentColor = if (!afficherNonNotees && filtreDemiEtoiles == null) KintanaNoirFond else KintanaBlanc
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                        modifier = Modifier.weight(1f).height(40.dp)
+                    ) {
+                        Text("Toutes (${songs.size})", fontSize = 12.sp, maxLines = 1)
+                    }
+                    Button(
+                        onClick = {
+                            afficherNonNotees = true
+                            filtreDemiEtoiles = null
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (afficherNonNotees) KintanaOr else KintanaNoirSurface,
+                            contentColor = if (afficherNonNotees) KintanaNoirFond else KintanaBlanc
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                        modifier = Modifier.weight(1f).height(40.dp)
+                    ) {
+                        Text("Non notés (${nonNotees.size})", fontSize = 12.sp, maxLines = 1)
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp, bottom = 4.dp)
+                ) {
+                    Text(
+                        text = "Répartition des notes",
+                        color = KintanaGrisTexte,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(top = 3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        repartitionNotes.forEach { (demiEtoiles, nombre) ->
+                            val note = if (demiEtoiles % 2 == 0) {
+                                "${demiEtoiles / 2}★"
+                            } else {
+                                "${demiEtoiles / 2},5★"
+                            }
+                            val selected = filtreDemiEtoiles == demiEtoiles && !afficherNonNotees
+                            Text(
+                                text = "$note $nombre",
+                                color = if (selected) KintanaNoirFond else KintanaGrisTexte,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                modifier = Modifier
+                                    .heightIn(min = 40.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (selected) KintanaOr else KintanaNoirSurface)
+                                    .border(1.dp, if (selected) KintanaOr else KintanaNoirBordure, RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        afficherNonNotees = false
+                                        filtreDemiEtoiles = if (selected) null else demiEtoiles
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        content = { bodyModifier ->
+            LazyColumn(modifier = bodyModifier.background(KintanaNoirFond)) {
+                if (afficherNonNotees) {
+                    if (nonNotees.isNotEmpty()) {
+                        item {
+                            Text(
+                                text = "Pas encore notées (${nonNotees.size})",
+                                color = KintanaGrisTexte,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                            )
+                        }
+                        items(nonNotees, key = { it.id }) { song ->
+                            ItemNoteInteractive(
+                                song = song,
+                                onSongClick = { onSongClick(song) },
+                                onRatingChange = { newRating -> onRatingChange(song.id, newRating) },
+                                modifier = Modifier.padding(horizontal = 16.dp)
+                            )
+                        }
+                    }
+                } else {
+                    if (noteAller.isNotEmpty()) {
+                        item {
+                            Text(
+                                text = "Titres notés (${noteAller.size})",
+                                color = KintanaOr,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                            )
+                        }
+                        items(noteAller, key = { it.id }) { song ->
+                            ItemNoteInteractive(
+                                song = song,
+                                onSongClick = { onSongClick(song) },
+                                onRatingChange = { newRating -> onRatingChange(song.id, newRating) },
+                                modifier = Modifier.padding(horizontal = 16.dp)
+                            )
+                        }
+                    }
+                    if (filtreDemiEtoiles == null && nonNotees.isNotEmpty()) {
+                        item {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = "Pas encore notées (${nonNotees.size})",
+                                color = KintanaGrisTexte,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                            )
+                        }
+                        items(nonNotees, key = { it.id }) { song ->
+                            ItemNoteInteractive(
+                                song = song,
+                                onSongClick = { onSongClick(song) },
+                                onRatingChange = { newRating -> onRatingChange(song.id, newRating) },
+                                modifier = Modifier.padding(horizontal = 16.dp)
+                            )
+                        }
+                    }
+                }
+                item { Spacer(modifier = Modifier.height(88.dp)) }
+            }
+        }
+    )
+
     if (afficherDialogueExamen) {
         DialogueExamenMensuel(
             chansons = note05Songs,
             onDismiss = { afficherDialogueExamen = false },
             onReevaluer = { song, newRating -> onRatingChange(song.id, newRating) },
-            onSupprimer = { song ->
-                // Remet la note à 0 pour la retirer de l'examen et la supprimer de la base
-                onRatingChange(song.id, 0.0f)
-            }
+            onSupprimer = { song -> onRatingChange(song.id, 0.0f) }
         )
     }
 }
@@ -230,7 +334,7 @@ fun ItemNoteInteractive(
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = song.title,
+                text = song.displayTitle(),
                 color = KintanaBlanc,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -238,7 +342,7 @@ fun ItemNoteInteractive(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = song.artist,
+                text = song.displayArtist(),
                 color = KintanaGrisTexte,
                 fontSize = 13.sp,
                 maxLines = 1,
@@ -281,7 +385,7 @@ fun DialogueExamenMensuel(
                     .height(340.dp)
             ) {
                 Text(
-                    text = "Ces chansons sont notées à 0,5 étoile. Choisissez de les réévaluer, de les garder ou de les supprimer définitivement :",
+                    text = "Examen mensuel : validez ou refusez la suppression définitive. Ces chansons sont notées à 0,5 étoile. Choisissez de les réévaluer, de les garder ou de les supprimer définitivement :",
                     color = KintanaBlanc,
                     fontSize = 13.sp
                 )
@@ -298,14 +402,14 @@ fun DialogueExamenMensuel(
                                 .padding(10.dp)
                         ) {
                             Text(
-                                text = song.title,
+                                text = song.displayTitle(),
                                 color = KintanaBlanc,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 14.sp,
                                 maxLines = 1
                             )
                             Text(
-                                text = song.artist,
+                                text = song.displayArtist(),
                                 color = KintanaGrisTexte,
                                 fontSize = 12.sp,
                                 maxLines = 1

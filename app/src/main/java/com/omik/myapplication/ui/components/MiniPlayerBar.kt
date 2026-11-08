@@ -3,15 +3,14 @@ package com.omik.myapplication.ui.components
 import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -19,7 +18,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Icon
@@ -37,7 +35,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -45,6 +42,8 @@ import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
 import coil.compose.rememberAsyncImagePainter
 import com.omik.myapplication.data.model.Song
+import com.omik.myapplication.ui.displayArtist
+import com.omik.myapplication.ui.displayTitle
 import com.omik.myapplication.ui.theme.KintanaBlanc
 import com.omik.myapplication.ui.theme.KintanaGrisTexte
 import com.omik.myapplication.ui.theme.KintanaNoirBordure
@@ -61,6 +60,7 @@ fun MiniPlayerBar(
     song: Song,
     isPlaying: Boolean,
     onPlayPauseClick: () -> Unit,
+    onRatingChange: (Float) -> Unit,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -106,41 +106,38 @@ fun MiniPlayerBar(
                 .background(KintanaNoirSurfaceElevee),
             contentAlignment = Alignment.Center
         ) {
-            if (song.albumArtUri != null) {
-                Image(
-                    painter = artworkPainter,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.size(44.dp)
-                )
-            } else {
-                Icon(
-                    imageVector = Icons.Default.MusicNote,
-                    contentDescription = null,
-                    tint = KintanaOr,
-                    modifier = Modifier.size(24.dp)
-                )
-            }
+            SongArtwork(
+                uri = song.albumArtUri,
+                artworkPainter = artworkPainter,
+                modifier = Modifier.fillMaxSize()
+            )
         }
 
         Spacer(modifier = Modifier.width(12.dp))
 
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = song.title,
+                text = song.displayTitle(),
                 color = KintanaBlanc,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
-                overflow = TextOverflow.Clip,
-                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 2_000)
+                overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = song.artist,
+                text = song.displayArtist(),
                 color = KintanaGrisTexte,
                 fontSize = 13.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
+            )
+            RatingBar(
+                rating = song.rating,
+                onRatingChange = onRatingChange,
+                starSize = 17.dp,
+                starSpacing = 2.dp,
+                activeColor = KintanaOr,
+                inactiveColor = KintanaGrisTexte.copy(alpha = 0.6f)
             )
         }
 

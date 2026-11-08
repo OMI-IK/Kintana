@@ -56,6 +56,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.omik.myapplication.data.model.Song
+import com.omik.myapplication.ui.displayArtist
+import com.omik.myapplication.ui.displayTitle
 import com.omik.myapplication.ui.theme.KintanaBlanc
 import com.omik.myapplication.ui.theme.KintanaGrisTexte
 import com.omik.myapplication.ui.theme.KintanaNoirSurface
@@ -215,7 +217,7 @@ fun QueueBottomSheet(
                                                         coroutineScope.launch {
                                                             if (onRemoveActuel(song)) {
                                                                 val resultat = snackbarHostState.showSnackbar(
-                                                                    message = "« ${song.title} » retiré de la file",
+                                                                    message = "« ${song.displayTitle()} » retiré de la file",
                                                                     actionLabel = "Annuler",
                                                                     withDismissAction = true,
                                                                     duration = SnackbarDuration.Long
@@ -301,7 +303,7 @@ fun QueueBottomSheet(
 
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = song.title,
+                                            text = song.displayTitle(),
                                             color = if (courant) KintanaOr else KintanaBlanc,
                                             fontSize = 14.sp,
                                             fontWeight = if (courant) FontWeight.Bold else FontWeight.Normal,
@@ -309,7 +311,7 @@ fun QueueBottomSheet(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = song.artist,
+                                            text = song.displayArtist(),
                                             color = KintanaGrisTexte,
                                             fontSize = 11.sp,
                                             maxLines = 1,
@@ -329,7 +331,7 @@ fun QueueBottomSheet(
                                     ) {
                                         Icon(
                                             imageVector = Icons.Default.DragHandle,
-                                            contentDescription = "Maintenir pour déplacer ${song.title}",
+                                            contentDescription = "Maintenir pour déplacer ${song.displayTitle()}",
                                             tint = if (reorganisationEnCours) KintanaOr else KintanaGrisTexte,
                                             modifier = Modifier.size(21.dp)
                                         )

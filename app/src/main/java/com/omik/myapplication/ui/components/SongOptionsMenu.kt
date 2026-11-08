@@ -1,6 +1,7 @@
 package com.omik.myapplication.ui.components
 
 import android.net.Uri
+import android.view.WindowManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -22,6 +23,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.RemoveCircleOutline
@@ -33,6 +35,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,9 +45,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogWindowProvider
 import com.omik.myapplication.ui.theme.KintanaBlanc
 import com.omik.myapplication.ui.theme.KintanaGrisTexte
 import com.omik.myapplication.ui.theme.KintanaNoirSurface
@@ -67,6 +74,7 @@ fun SongOptionsMenu(
     onClasser: (() -> Unit)? = null,
     onMinuteurSommeil: (() -> Unit)? = null,
     minuteurLibelle: String = "Minuteur de sommeil",
+    onSetRingtone: (() -> Unit)? = null,
     onVoirAlbum: (() -> Unit)? = null,
     onVoirArtiste: (() -> Unit)? = null,
     onRetirerPlaylist: (() -> Unit)? = null
@@ -91,6 +99,9 @@ fun SongOptionsMenu(
         }
         onMinuteurSommeil?.let { action ->
             OptionMenu(minuteurLibelle, Icons.Default.Timer, action, onDismiss)
+        }
+        onSetRingtone?.let { action ->
+            OptionMenu("Définir comme sonnerie", Icons.Default.MusicNote, action, onDismiss)
         }
         onVoirAlbum?.let { action ->
             OptionMenu("Voir l'album", Icons.Default.Album, action, onDismiss)
@@ -159,9 +170,16 @@ fun MetadataEditDialog(
     var artiste by remember(artisteInitial) { mutableStateOf(artisteInitial) }
     var album by remember(albumInitial) { mutableStateOf(albumInitial) }
     var genre by remember(genreInitial) { mutableStateOf(genreInitial) }
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val dismissDialog: () -> Unit = {
+        focusManager.clearFocus(force = true)
+        keyboardController?.hide()
+        onDismiss()
+    }
 
     androidx.compose.material3.AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = dismissDialog,
         containerColor = KintanaNoirSurface,
         title = {
             Text(
@@ -178,6 +196,7 @@ fun MetadataEditDialog(
                     .heightIn(max = 500.dp)
                     .verticalScroll(rememberScrollState())
             ) {
+                StabilizeMetadataDialogIme()
                 Text(
                     text = "Les métadonnées et la pochette sont conservées dans KINTANA. L'original n'est pas remplacé lorsque son emplacement ne permet pas une écriture sûre.",
                     color = KintanaGrisTexte,
@@ -227,6 +246,8 @@ fun MetadataEditDialog(
         confirmButton = {
             androidx.compose.material3.TextButton(
                 onClick = {
+                    focusManager.clearFocus(force = true)
+                    keyboardController?.hide()
                     onSave(titre, artiste, album, genre, selectedArtworkUri)
                     onDismiss()
                 }
@@ -235,11 +256,31 @@ fun MetadataEditDialog(
             }
         },
         dismissButton = {
-            androidx.compose.material3.TextButton(onClick = onDismiss) {
+            androidx.compose.material3.TextButton(onClick = dismissDialog) {
                 Text("Annuler", color = KintanaGrisTexte)
             }
         }
     )
+}
+
+@Composable
+private fun StabilizeMetadataDialogIme() {
+    val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+    DisposableEffect(dialogWindow) {
+        if (dialogWindow == null) {
+            onDispose { }
+        } else {
+            val originalSoftInputMode = dialogWindow.attributes.softInputMode
+            val adjustmentMask = WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST
+            val stableSoftInputMode =
+                (originalSoftInputMode and adjustmentMask.inv()) or
+                    WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+
+            // Keep the centered dialog in place while the keyboard is appearing.
+            dialogWindow.setSoftInputMode(stableSoftInputMode)
+            onDispose { dialogWindow.setSoftInputMode(originalSoftInputMode) }
+        }
+    }
 }
 
 @Composable

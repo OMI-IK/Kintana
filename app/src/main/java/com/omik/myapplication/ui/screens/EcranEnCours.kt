@@ -29,7 +29,6 @@ import androidx.compose.material.icons.automirrored.filled.CompareArrows
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
@@ -66,14 +65,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import com.omik.myapplication.data.model.LyricsUiState
 import java.util.Locale
 import com.omik.myapplication.data.model.ModeLecture
@@ -81,7 +78,10 @@ import com.omik.myapplication.data.model.ModeRepetition
 import com.omik.myapplication.data.model.Song
 import com.omik.myapplication.data.model.ContentClassification
 import com.omik.myapplication.data.model.CustomCategory
+import com.omik.myapplication.ui.displaySubtitle
+import com.omik.myapplication.ui.displayTitle
 import com.omik.myapplication.ui.components.RatingBar
+import com.omik.myapplication.ui.components.SongArtwork
 import com.omik.myapplication.ui.components.SongOptionsMenu
 import com.omik.myapplication.ui.components.ContentClassificationDialog
 import com.omik.myapplication.ui.components.FastScrollLazyColumn as LazyColumn
@@ -274,28 +274,14 @@ fun EcranEnCours(
                     .background(KintanaNoirSurfaceElevee),
                 contentAlignment = Alignment.Center
             ) {
-                if (song.albumArtUri != null) {
-                    AsyncImage(
-                        model = song.albumArtUri,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Default.MusicNote,
-                        contentDescription = null,
-                        tint = KintanaOr,
-                        modifier = Modifier.size(96.dp)
-                    )
-                }
+                SongArtwork(uri = song.albumArtUri, modifier = Modifier.fillMaxSize())
             }
         }
 
         Spacer(modifier = Modifier.height(if (onglet == 0) 22.dp else 0.dp))
 
         Text(
-            text = song.title,
+            text = song.displayTitle(),
             color = KintanaBlanc,
             fontSize = if (onglet == 0) 24.sp else 20.sp,
             fontWeight = FontWeight.Bold,
@@ -310,7 +296,7 @@ fun EcranEnCours(
         Spacer(modifier = Modifier.height(4.dp))
 
         Text(
-            text = "${song.artist} · ${song.album}",
+            text = song.displaySubtitle(),
             color = KintanaGrisTexte,
             fontSize = 14.sp,
             textAlign = TextAlign.Center,
