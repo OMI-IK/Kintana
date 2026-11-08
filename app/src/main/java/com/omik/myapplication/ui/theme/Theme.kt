@@ -39,6 +39,22 @@ private val KintanaColorSchemeClair = lightColorScheme(
     outline = PaletteClair.bordure
 )
 
+private val KintanaColorSchemeVinyle = darkColorScheme(
+    primary = PaletteVinyle.or,
+    onPrimary = PaletteVinyle.fond,
+    primaryContainer = PaletteVinyle.surfaceElevee,
+    onPrimaryContainer = PaletteVinyle.orClair,
+    secondary = androidx.compose.ui.graphics.Color(0xFF8CDDED),
+    onSecondary = PaletteVinyle.fond,
+    background = PaletteVinyle.fond,
+    onBackground = PaletteVinyle.textePrimaire,
+    surface = PaletteVinyle.surface,
+    onSurface = PaletteVinyle.textePrimaire,
+    surfaceVariant = PaletteVinyle.surfaceElevee,
+    onSurfaceVariant = PaletteVinyle.grisTexte,
+    outline = PaletteVinyle.bordure
+)
+
 @Composable
 fun KintanaTheme(
     themeMode: ThemeMode = ThemeMode.SOMBRE,
@@ -48,12 +64,22 @@ fun KintanaTheme(
         ThemeMode.SOMBRE -> true
         ThemeMode.CLAIR -> false
         ThemeMode.SYSTEME -> isSystemInDarkTheme()
+        ThemeMode.VINYLE -> true
     }
-    val palette = if (sombre) PaletteSombre else PaletteClair
+    val palette = when {
+        themeMode == ThemeMode.VINYLE -> PaletteVinyle
+        sombre -> PaletteSombre
+        else -> PaletteClair
+    }
+    val colorScheme = when {
+        themeMode == ThemeMode.VINYLE -> KintanaColorSchemeVinyle
+        sombre -> KintanaColorSchemeSombre
+        else -> KintanaColorSchemeClair
+    }
 
     CompositionLocalProvider(LocalKintanaPalette provides palette) {
         MaterialTheme(
-            colorScheme = if (sombre) KintanaColorSchemeSombre else KintanaColorSchemeClair,
+            colorScheme = colorScheme,
             typography = Typography,
             content = content
         )

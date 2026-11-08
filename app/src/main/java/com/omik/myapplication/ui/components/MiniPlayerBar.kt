@@ -33,8 +33,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -45,6 +47,7 @@ import com.omik.myapplication.data.model.Song
 import com.omik.myapplication.ui.displayArtist
 import com.omik.myapplication.ui.displayTitle
 import com.omik.myapplication.ui.theme.KintanaBlanc
+import com.omik.myapplication.ui.theme.KintanaEstVinyle
 import com.omik.myapplication.ui.theme.KintanaGrisTexte
 import com.omik.myapplication.ui.theme.KintanaNoirBordure
 import com.omik.myapplication.ui.theme.KintanaNoirFond
@@ -85,8 +88,11 @@ fun MiniPlayerBar(
 
     val themeSombre = KintanaNoirFond.red < 0.5f
     val couleursTeintees = dominantColor?.let { couleursMiniLecteur(it, themeSombre) }
-    val backgroundColor = couleursTeintees?.first ?: KintanaNoirSurface
-    val outlineColor = couleursTeintees?.second ?: KintanaNoirBordure
+    val estVinyle = KintanaEstVinyle
+    val backgroundColor = if (estVinyle) {
+        couleursTeintees?.first?.let { lerp(KintanaNoirSurface, it, 0.20f) } ?: KintanaNoirSurface
+    } else couleursTeintees?.first ?: KintanaNoirSurface
+    val outlineColor = if (estVinyle) KintanaNoirBordure else couleursTeintees?.second ?: KintanaNoirBordure
 
     Row(
         modifier = modifier
@@ -94,6 +100,11 @@ fun MiniPlayerBar(
             .refletVerre(16.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(backgroundColor)
+            .background(
+                if (estVinyle) Brush.linearGradient(
+                    listOf(Color(0x3350D8E8), Color.Transparent, Color(0x22002D56))
+                ) else Brush.linearGradient(listOf(Color.Transparent, Color.Transparent))
+            )
             .border(1.5.dp, outlineColor, RoundedCornerShape(16.dp))
             .clickable { onClick() }
             .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -109,7 +120,8 @@ fun MiniPlayerBar(
             SongArtwork(
                 uri = song.albumArtUri,
                 artworkPainter = artworkPainter,
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier.fillMaxSize(),
+                rotateVinyl = isPlaying
             )
         }
 
@@ -146,12 +158,13 @@ fun MiniPlayerBar(
             modifier = Modifier
                 .size(40.dp)
                 .clip(CircleShape)
-                .background(KintanaBlanc)
+                .background(if (estVinyle) KintanaNoirFond else KintanaBlanc)
+                .border(if (estVinyle) 1.dp else 0.dp, if (estVinyle) KintanaOr else Color.Transparent, CircleShape)
         ) {
             Icon(
                 imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                 contentDescription = if (isPlaying) "Pause" else "Lecture",
-                tint = KintanaNoirFond,
+                tint = if (estVinyle) KintanaBlanc else KintanaNoirFond,
                 modifier = Modifier.size(24.dp)
             )
         }

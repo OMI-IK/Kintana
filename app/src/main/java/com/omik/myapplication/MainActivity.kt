@@ -53,6 +53,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -99,6 +100,8 @@ import com.omik.myapplication.ui.components.KintanaBottomNavBar
 import com.omik.myapplication.ui.components.LyricsEditDialog
 import com.omik.myapplication.ui.components.MetadataEditDialog
 import com.omik.myapplication.ui.components.MiniPlayerBar
+import com.omik.myapplication.ui.components.KintanaProfileAvatar
+import com.omik.myapplication.ui.components.KintanaProfileDrawerContent
 import com.omik.myapplication.ui.components.QueueBottomSheet
 import com.omik.myapplication.ui.screens.EcranEnCours
 import com.omik.myapplication.ui.screens.EcranEnCoursActions
@@ -108,16 +111,21 @@ import com.omik.myapplication.ui.screens.EcranNotes
 import com.omik.myapplication.ui.screens.EcranParametres
 import com.omik.myapplication.ui.screens.EcranVideo
 import com.omik.myapplication.ui.screens.KintanaSplashScreen
+import com.omik.myapplication.ui.theme.KintanaAtmosphere
+import com.omik.myapplication.ui.theme.KintanaFondEcran
 import com.omik.myapplication.ui.theme.KintanaNoirFond
 import com.omik.myapplication.ui.theme.KintanaNoirSurface
 import com.omik.myapplication.ui.theme.KintanaNoirBordure
 import com.omik.myapplication.ui.theme.KintanaOr
 import com.omik.myapplication.ui.theme.KintanaBlanc
 import com.omik.myapplication.ui.theme.KintanaGrisTexte
+import com.omik.myapplication.ui.theme.KintanaRougeSuppression
 import com.omik.myapplication.ui.theme.KintanaTheme
 import java.io.File
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private data class PendingMetadataEdit(
     val songId: Long,
@@ -348,6 +356,8 @@ private fun KintanaApp(viewModel: MainViewModel, onOpenVideo: (Video, VideoOpenM
     val videoQueue by viewModel.videoQueue.collectAsState()
 
     val themeMode by viewModel.themeMode.collectAsState()
+    val profileDisplayName by viewModel.profileDisplayName.collectAsState()
+    val profilePhotoUri by viewModel.profilePhotoUri.collectAsState()
     val crossfadeActif by viewModel.crossfadeActif.collectAsState()
     val crossfadeDureeSec by viewModel.crossfadeDureeSec.collectAsState()
     val equalizerEnabled by viewModel.equalizerEnabled.collectAsState()
@@ -366,6 +376,13 @@ private fun KintanaApp(viewModel: MainViewModel, onOpenVideo: (Video, VideoOpenM
     )
     val uiScope = rememberCoroutineScope()
     var afficherAPropos by remember { mutableStateOf(false) }
+    var afficherProfilUtilisateur by remember { mutableStateOf(false) }
+    var afficherCompteDrive by remember { mutableStateOf(false) }
+    var afficherAide by remember { mutableStateOf(false) }
+    var afficherConfidentialite by remember { mutableStateOf(false) }
+    var confirmerDeconnexionGoogle by remember { mutableStateOf(false) }
+    var confirmerRestaurationDrive by remember { mutableStateOf(false) }
+    var nomProfilSaisi by rememberSaveable { mutableStateOf("") }
     val ouvrirTiroirProfil: () -> Unit = { uiScope.launch { drawerState.open() } }
 
     var songMetadonnees by remember { mutableStateOf<Song?>(null) }
@@ -391,6 +408,32 @@ private fun KintanaApp(viewModel: MainViewModel, onOpenVideo: (Video, VideoOpenM
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri -> if (uri != null) pochetteSelectionnee = uri }
+    val profilePhotoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            val oldUri = profilePhotoUri?.let(Uri::parse)
+            val host = activity
+            uiScope.launch {
+                val savedUri = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val app = host?.applicationContext ?: error("Application indisponible")
+                        val dir = File(app.filesDir, "profile").apply { mkdirs() }
+                        val target = File(dir, "avatar-${System.currentTimeMillis()}.img")
+                        val input = app.contentResolver.openInputStream(uri) ?: error("Photo inaccessible")
+                        input.use { source -> target.outputStream().use { sink -> source.copyTo(sink) } }
+                        check(target.length() > 0L) { "Photo vide" }
+                        Uri.fromFile(target).toString()
+                    }.getOrNull()
+                }
+                if (savedUri != null) {
+                    viewModel.setProfilePhotoUri(savedUri)
+                    oldUri?.takeIf { it.scheme == "file" && it.path?.contains("/profile/avatar-") == true }
+                        ?.path?.let { oldPath -> withContext(Dispatchers.IO) { runCatching { File(oldPath).delete() } } }
+                } else snackbarHostState.showSnackbar("KINTANA n’a pas pu enregistrer cette photo dans son espace local.")
+            }
+        }
+    }
     var pendingMetadataEdit by remember { mutableStateOf<PendingMetadataEdit?>(null) }
     var pendingIdentifiedTagWrite by remember { mutableStateOf<IdentifiedMetadataTagWrite?>(null) }
     val deleteVideoLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
@@ -449,7 +492,36 @@ private fun KintanaApp(viewModel: MainViewModel, onOpenVideo: (Video, VideoOpenM
     BackHandler(enabled = currentTab == 3) {
         viewModel.fermerParametres()
     }
-
+    val appVersion = BuildConfig.VERSION_NAME
+    fun closeProfileDrawer() {
+        uiScope.launch { drawerState.close() }
+    }
+    fun openProfileEditor() {
+        nomProfilSaisi = profileDisplayName
+        closeProfileDrawer()
+        afficherProfilUtilisateur = true
+    }
+    fun openAppSettings() {
+        closeProfileDrawer()
+        viewModel.ouvrirParametres()
+    }
+    fun openNotificationSettings() {
+        closeProfileDrawer()
+        val host = activity ?: return
+        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, host.packageName)
+        } else {
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${host.packageName}"))
+        }
+        runCatching { host.startActivity(intent) }.onFailure {
+            uiScope.launch { snackbarHostState.showSnackbar("Les réglages de notification Android n’ont pas pu être ouverts.") }
+        }
+    }
+    fun openLanguageAndTheme() {
+        closeProfileDrawer()
+        viewModel.ouvrirParametres()
+        uiScope.launch { snackbarHostState.showSnackbar("Langue disponible : français. Le thème se règle dans la section Apparence.") }
+    }
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -457,88 +529,57 @@ private fun KintanaApp(viewModel: MainViewModel, onOpenVideo: (Video, VideoOpenM
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
+        KintanaAtmosphere(Modifier.fillMaxSize())
         ModalNavigationDrawer(
             drawerState = drawerState,
             scrimColor = Color.Black.copy(alpha = 0.62f),
             drawerContent = {
                 ModalDrawerSheet(drawerContainerColor = KintanaNoirSurface) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 22.dp, vertical = 28.dp)
-                    ) {
-                        Text("KINTANA", color = KintanaOr, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.height(5.dp))
-                        Text("L’aléatoire qui connaît tes goûts.", color = KintanaGrisTexte, fontSize = 12.sp)
-                    }
-                    Box(Modifier.fillMaxWidth().height(1.dp).background(KintanaNoirBordure))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable {
-                                uiScope.launch {
-                                    drawerState.close()
-                                    viewModel.ouvrirParametres()
-                                }
-                            }
-                            .padding(horizontal = 22.dp, vertical = 16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        androidx.compose.material3.Icon(Icons.Default.Person, contentDescription = null, tint = KintanaOr)
-                        Spacer(Modifier.width(16.dp))
-                        Column {
-                            Text("Compte de sauvegarde Drive", color = KintanaBlanc, fontSize = 15.sp)
-                            Text(
-                                text = compteGoogle ?: "Connexion Google à configurer dans Réglages",
-                                color = KintanaGrisTexte,
-                                fontSize = 11.sp
-                            )
+                    KintanaProfileDrawerContent(
+                        displayName = profileDisplayName,
+                        photoUri = profilePhotoUri,
+                        driveEmail = compteGoogle,
+                        backupInProgress = sauvegardeEnCours,
+                        themeLabel = themeMode.label.lowercase(),
+                        appVersion = appVersion,
+                        onEditProfile = ::openProfileEditor,
+                        onDriveBackup = {
+                            closeProfileDrawer()
+                            afficherCompteDrive = true
+                        },
+                        onSettings = ::openAppSettings,
+                        onNotifications = ::openNotificationSettings,
+                        onLanguageTheme = ::openLanguageAndTheme,
+                        onHelp = {
+                            closeProfileDrawer()
+                            afficherAide = true
+                        },
+                        onPrivacy = {
+                            closeProfileDrawer()
+                            afficherConfidentialite = true
+                        },
+                        onAbout = {
+                            closeProfileDrawer()
+                            afficherAPropos = true
+                        },
+                        onDisconnectDrive = {
+                            closeProfileDrawer()
+                            if (compteGoogle == null) {
+                                uiScope.launch { snackbarHostState.showSnackbar("Aucun compte Google de sauvegarde n’est connecté.") }
+                            } else confirmerDeconnexionGoogle = true
                         }
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable {
-                                uiScope.launch {
-                                    drawerState.close()
-                                    viewModel.ouvrirParametres()
-                                }
-                            }
-                            .padding(horizontal = 22.dp, vertical = 16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        androidx.compose.material3.Icon(Icons.Default.Settings, contentDescription = null, tint = KintanaOr)
-                        Spacer(Modifier.width(16.dp))
-                        Text("Réglages", color = KintanaBlanc, fontSize = 15.sp)
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable {
-                                uiScope.launch { drawerState.close() }
-                                afficherAPropos = true
-                            }
-                            .padding(horizontal = 22.dp, vertical = 16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        androidx.compose.material3.Icon(Icons.Default.Info, contentDescription = null, tint = KintanaOr)
-                        Spacer(Modifier.width(16.dp))
-                        Text("À propos", color = KintanaBlanc, fontSize = 15.sp)
-                    }
+                    )
                 }
             }
         ) {
         Scaffold(
-            containerColor = KintanaNoirFond,
+            containerColor = KintanaFondEcran,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             bottomBar = {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(KintanaNoirFond)
+                        .background(KintanaFondEcran)
                 ) {
                     if (currentSong != null && !isNowPlayingExpanded) {
                         Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
@@ -603,7 +644,8 @@ private fun KintanaApp(viewModel: MainViewModel, onOpenVideo: (Video, VideoOpenM
                         viewMode = musicViewMode,
                         onSortOrderChange = { viewModel.setMusicSortOrder(it) },
                         onViewModeChange = { viewModel.setMusicViewMode(it) },
-                        onSetRingtone = { songPourSonnerie = it }
+                        onSetRingtone = { songPourSonnerie = it },
+                        profilePhotoUri = profilePhotoUri
                     )
 
                     1 -> EcranVideo(
@@ -642,7 +684,8 @@ private fun KintanaApp(viewModel: MainViewModel, onOpenVideo: (Video, VideoOpenM
                         songs = songs,
                         onSongClick = { viewModel.playSong(it) },
                         onRatingChange = { songId, rating -> viewModel.setRating(songId, rating) },
-                        onOpenSettings = ouvrirTiroirProfil
+                        onOpenSettings = ouvrirTiroirProfil,
+                        profilePhotoUri = profilePhotoUri
                     )
 
                     else -> EcranParametres(
@@ -741,6 +784,175 @@ private fun KintanaApp(viewModel: MainViewModel, onOpenVideo: (Video, VideoOpenM
         }
     }
 
+    if (afficherProfilUtilisateur) {
+        AlertDialog(
+            onDismissRequest = { afficherProfilUtilisateur = false },
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    KintanaProfileAvatar(photoUri = profilePhotoUri, sizeDp = 46.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Text("Profil utilisateur", color = KintanaOr, fontWeight = FontWeight.Bold)
+                }
+            },
+            text = {
+                Column(
+                    modifier = Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("Ce profil reste sur cet appareil. Il ne crée pas de compte KINTANA et n’est pas synchronisé dans Drive.", color = KintanaGrisTexte)
+                    OutlinedTextField(
+                        value = nomProfilSaisi,
+                        onValueChange = { nomProfilSaisi = it.take(40) },
+                        singleLine = true,
+                        label = { Text("Nom affiché") },
+                        placeholder = { Text("Profil utilisateur") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = {
+                            profilePhotoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        }) { Text("Choisir une photo") }
+                        if (profilePhotoUri != null) {
+                            TextButton(onClick = {
+                                val old = Uri.parse(profilePhotoUri)
+                                viewModel.setProfilePhotoUri(null)
+                                if (old.scheme == "file" && old.path?.contains("/profile/avatar-") == true) {
+                                    old.path?.let { path -> uiScope.launch(Dispatchers.IO) { runCatching { File(path).delete() } } }
+                                }
+                            }) { Text("Retirer") }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.setProfileDisplayName(nomProfilSaisi)
+                    afficherProfilUtilisateur = false
+                }) { Text("Enregistrer", color = KintanaOr) }
+            },
+            dismissButton = {
+                TextButton(onClick = { afficherProfilUtilisateur = false }) { Text("Annuler") }
+            },
+            containerColor = KintanaNoirSurface
+        )
+    }
+
+    if (afficherCompteDrive) {
+        AlertDialog(
+            onDismissRequest = { afficherCompteDrive = false },
+            title = { Text("Sauvegarde Google Drive", color = KintanaOr, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = compteGoogle?.let { "Compte sélectionné : $it" } ?: "Aucun compte Google de sauvegarde connecté.",
+                        color = KintanaBlanc
+                    )
+                    Text("La sauvegarde est manuelle et contient les notes et préférences prévues par KINTANA. Les fichiers audio restent sur l’appareil; ce profil local n’est pas synchronisé.", color = KintanaGrisTexte)
+                    if (sauvegardeEnCours) Text("Opération en cours…", color = KintanaOr)
+                    messageSauvegarde?.let { Text(it, color = KintanaGrisTexte) }
+                    TextButton(
+                        enabled = !sauvegardeEnCours,
+                        onClick = {
+                            afficherCompteDrive = false
+                            activity?.let(viewModel::connecterGoogle)
+                        }
+                    ) { Text(if (compteGoogle == null) "Connecter un compte Google" else "Choisir un autre compte Google", color = KintanaOr) }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = compteGoogle != null && !sauvegardeEnCours,
+                    onClick = {
+                        afficherCompteDrive = false
+                        viewModel.sauvegarderSurDrive()
+                    }
+                ) { Text("Sauvegarder maintenant", color = KintanaOr) }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(
+                        enabled = compteGoogle != null && !sauvegardeEnCours,
+                        onClick = {
+                            afficherCompteDrive = false
+                            confirmerRestaurationDrive = true
+                        }
+                    ) { Text("Restaurer") }
+                    TextButton(onClick = { afficherCompteDrive = false }) { Text("Fermer") }
+                }
+            },
+            containerColor = KintanaNoirSurface
+        )
+    }
+
+    if (confirmerRestaurationDrive) {
+        AlertDialog(
+            onDismissRequest = { confirmerRestaurationDrive = false },
+            title = { Text("Restaurer la sauvegarde Drive ?", color = KintanaOr, fontWeight = FontWeight.Bold) },
+            text = { Text("Les préférences de la sauvegarde remplaceront celles de cet appareil. Les notes existantes sont conservées et les morceaux locaux ne sont pas modifiés. Cette opération est distincte de la sauvegarde.", color = KintanaBlanc) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmerRestaurationDrive = false
+                    viewModel.restaurerDepuisDrive()
+                }) { Text("Restaurer", color = KintanaOr) }
+            },
+            dismissButton = { TextButton(onClick = { confirmerRestaurationDrive = false }) { Text("Annuler") } },
+            containerColor = KintanaNoirSurface
+        )
+    }
+
+    if (confirmerDeconnexionGoogle) {
+        AlertDialog(
+            onDismissRequest = { confirmerDeconnexionGoogle = false },
+            title = { Text("Déconnecter Google Drive ?", color = KintanaOr, fontWeight = FontWeight.Bold) },
+            text = { Text("Cela retire de KINTANA le compte utilisé pour les sauvegardes. Les fichiers audio, notes et préférences locales ne seront pas supprimés; les sauvegardes déjà dans Drive restent dans ton compte Google.", color = KintanaBlanc) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmerDeconnexionGoogle = false
+                    viewModel.deconnecterGoogle()
+                }) { Text("Déconnecter", color = KintanaRougeSuppression) }
+            },
+            dismissButton = { TextButton(onClick = { confirmerDeconnexionGoogle = false }) { Text("Annuler") } },
+            containerColor = KintanaNoirSurface
+        )
+    }
+
+    if (afficherAide) {
+        AlertDialog(
+            onDismissRequest = { afficherAide = false },
+            title = { Text("Aide & support", color = KintanaOr, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Bibliothèque vide ? Vérifie l’autorisation Musique et audio d’Android, puis actualise la bibliothèque.", color = KintanaBlanc)
+                    Text("Lecture intelligente ? Note quelques titres : les notes aident KINTANA à guider le mélange.", color = KintanaBlanc)
+                    Text("Sauvegarde ? Ouvre Compte de sauvegarde Drive et lance une sauvegarde manuelle. Les fichiers audio ne sont pas copiés.", color = KintanaBlanc)
+                    Text("Le fondu, l’égaliseur et l’identification facultative se trouvent dans Réglages.", color = KintanaBlanc)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { afficherAide = false; viewModel.ouvrirParametres() }) { Text("Ouvrir les réglages", color = KintanaOr) }
+            },
+            dismissButton = { TextButton(onClick = { afficherAide = false }) { Text("Fermer") } },
+            containerColor = KintanaNoirSurface
+        )
+    }
+
+    if (afficherConfidentialite) {
+        AlertDialog(
+            onDismissRequest = { afficherConfidentialite = false },
+            title = { Text("Conditions & confidentialité", color = KintanaOr, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("KINTANA lit ta bibliothèque locale et fonctionne hors ligne. Les fichiers audio et les métadonnées privées restent sur l’appareil.", color = KintanaBlanc)
+                    Text("Google Drive est facultatif et ne sert qu’aux sauvegardes manuelles des notes et préférences. La connexion ne synchronise pas le profil local.", color = KintanaBlanc)
+                    Text("L’identification AcoustID et l’analyse audio Gemini sont facultatives et séparées; consulte leurs explications et active-les seulement dans Réglages si tu l’acceptes.", color = KintanaBlanc)
+                    Text("Le nom et la photo du profil sont conservés localement dans les données privées de l’application.", color = KintanaBlanc)
+                }
+            },
+            confirmButton = { TextButton(onClick = { afficherConfidentialite = false }) { Text("Compris", color = KintanaOr) } },
+            containerColor = KintanaNoirSurface
+        )
+    }
+
     if (afficherAPropos) {
         AlertDialog(
             onDismissRequest = { afficherAPropos = false },
@@ -755,6 +967,8 @@ private fun KintanaApp(viewModel: MainViewModel, onOpenVideo: (Video, VideoOpenM
                         "KINTANA organise et lit votre bibliothèque musicale locale, même hors ligne. Vos fichiers restent sur l’appareil.\n\nL’aléatoire qui connaît tes goûts.",
                         color = KintanaBlanc
                     )
+                    Spacer(Modifier.height(8.dp))
+                    Text("Version $appVersion", color = KintanaGrisTexte)
                     Spacer(Modifier.height(12.dp))
                     Text(
                         "Notez vos morceaux pour guider la lecture intelligente; les titres non notés restent dans le mélange. Vous pouvez aussi gérer la file, les paroles, les catégories Podcast/Classique/Instrumental, le fondu enchaîné et l’égaliseur.",

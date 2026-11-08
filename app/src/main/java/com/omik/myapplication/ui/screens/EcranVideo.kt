@@ -82,6 +82,7 @@ import com.omik.myapplication.data.video.VideoProgress
 import com.omik.myapplication.data.video.videoProgressFraction
 import com.omik.myapplication.ui.components.FastScrollLazyColumn as LazyColumn
 import com.omik.myapplication.ui.theme.KintanaBlanc
+import com.omik.myapplication.ui.theme.KintanaFondEcran
 import com.omik.myapplication.ui.theme.KintanaGrisTexte
 import com.omik.myapplication.ui.theme.KintanaNoirBordure
 import com.omik.myapplication.ui.theme.KintanaNoirFond
@@ -167,7 +168,7 @@ fun EcranVideo(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(KintanaNoirFond)
+                    .background(KintanaFondEcran)
                     .padding(horizontal = 16.dp)
             ) {
                 Spacer(Modifier.height(8.dp))
@@ -271,7 +272,7 @@ fun EcranVideo(
             }
         },
         content = { bodyModifier ->
-            Column(modifier = bodyModifier.background(KintanaNoirFond).padding(horizontal = 16.dp)) {
+            Column(modifier = bodyModifier.background(KintanaFondEcran).padding(horizontal = 16.dp)) {
                         if (resumeVideos.isNotEmpty()) {
             Text("Reprendre", color = KintanaBlanc, fontWeight = FontWeight.Bold, fontSize = 17.sp, modifier = Modifier.padding(top = 6.dp, bottom = 8.dp))
             LazyRow(horizontalArrangement = Arrangement.spacedBy(9.dp)) {

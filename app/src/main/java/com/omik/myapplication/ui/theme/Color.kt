@@ -23,7 +23,9 @@ data class KintanaPalette(
     val grisTexte: Color,
     val grisPiste: Color,
     val rougeSuppression: Color,
-    val voile: Color
+    val voile: Color,
+    val estVinyle: Boolean = false,
+    val estClair: Boolean = false
 )
 
 /** Thème historique de KINTANA : noir pur et or. */
@@ -42,12 +44,12 @@ val PaletteSombre = KintanaPalette(
     voile = Color(0xCC000000)
 )
 
-/** Thème clair, chaleureux et lisible en plein jour. */
+/** Thème clair crème, avec un coin inférieur gauche plus profond et lisible. */
 val PaletteClair = KintanaPalette(
-    fond = Color(0xFFFAF7F0),
-    surface = Color(0xFFFFFFFF),
-    surfaceElevee = Color(0xFFF0E9DC),
-    bordure = Color(0xFFE0D6C4),
+    fond = Color(0xFFF7F0DE),
+    surface = Color(0xFFFFFCF4),
+    surfaceElevee = Color(0xFFF1E7D2),
+    bordure = Color(0xFFDED0B6),
     or = Color(0xFF8A6200),
     orClair = Color(0xFFB8860B),
     orSombre = Color(0xFFD8C08A),
@@ -55,10 +57,39 @@ val PaletteClair = KintanaPalette(
     grisTexte = Color(0xFF68625A),
     grisPiste = Color(0xFFDDD4C4),
     rougeSuppression = Color(0xFFC62828),
-    voile = Color(0xCCFFFFFF)
+    voile = Color(0xCCFFF9ED),
+    estClair = true
+)
+
+/** Variante inspirée de la maquette : bleu nuit, reflets turquoise et or lumineux. */
+val PaletteVinyle = KintanaPalette(
+    fond = Color(0xFF071431),
+    surface = Color(0xFF102A4B),
+    surfaceElevee = Color(0xFF18375B),
+    bordure = Color(0xFF3A9FB6),
+    or = Color(0xFFFFD74F),
+    orClair = Color(0xFFFFECA2),
+    orSombre = Color(0xFFA9801C),
+    textePrimaire = Color(0xFFF4F8FF),
+    grisTexte = Color(0xFFB3CEE0),
+    grisPiste = Color(0xFF38536C),
+    rougeSuppression = Color(0xFFFF7774),
+    voile = Color(0xDD031027),
+    estVinyle = true
 )
 
 val LocalKintanaPalette = staticCompositionLocalOf { PaletteSombre }
+
+/** Les écrans laissent apparaître le fond atmosphérique seulement dans cette variante. */
+val KintanaFondEcran: Color
+    @Composable
+    @ReadOnlyComposable
+    get() = if (LocalKintanaPalette.current.estVinyle || LocalKintanaPalette.current.estClair) Color.Transparent else LocalKintanaPalette.current.fond
+
+val KintanaEstVinyle: Boolean
+    @Composable
+    @ReadOnlyComposable
+    get() = LocalKintanaPalette.current.estVinyle
 
 /* Alias historiques, désormais dynamiques : les écrans existants suivent
  * automatiquement le thème sélectionné. */

@@ -38,6 +38,15 @@ class KintanaBackupFormatTest {
     }
 
     @Test
+    fun allAvailableThemesIncludingVinylSurviveBackupRoundTrip() {
+        com.omik.myapplication.ui.theme.ThemeMode.entries.forEach { mode ->
+            val document = valid.copy(preferences = valid.preferences.copy(themeMode = mode.name))
+            val decoded = KintanaBackupFormat.decode(KintanaBackupFormat.encode(document))
+            assertEquals(mode.name, decoded.preferences.themeMode)
+        }
+    }
+
+    @Test
     fun unsupportedVersionIsRejectedBeforeImportCanProceed() {
         val json = KintanaBackupFormat.encode(valid).replace("\"version\":1", "\"version\":99")
         val failure = runCatching { KintanaBackupFormat.decode(json) }.exceptionOrNull()

@@ -1,6 +1,8 @@
 package com.omik.myapplication.player
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class QueueControlHandoffTest {
@@ -10,7 +12,9 @@ class QueueControlHandoffTest {
         var releases = 0
 
         // The ViewModel records the request while no service is available.
+        assertFalse(handoff.isUiOwnershipRequested)
         handoff.requestUiOwnership { }
+        assertTrue(handoff.isUiOwnershipRequested)
         handoff.onServiceConnected { releases++ }
 
         assertEquals(1, releases)

@@ -38,6 +38,12 @@ class PreferencesKintana(context: Context) {
     private val _googleAccountEmail = MutableStateFlow(prefs.getString(CLE_COMPTE_GOOGLE, null))
     val googleAccountEmail: StateFlow<String?> = _googleAccountEmail.asStateFlow()
 
+    private val _profileDisplayName = MutableStateFlow(prefs.getString(CLE_PROFILE_DISPLAY_NAME, "").orEmpty())
+    val profileDisplayName: StateFlow<String> = _profileDisplayName.asStateFlow()
+
+    private val _profilePhotoUri = MutableStateFlow(prefs.getString(CLE_PROFILE_PHOTO_URI, null))
+    val profilePhotoUri: StateFlow<String?> = _profilePhotoUri.asStateFlow()
+
     private val _themeMode = MutableStateFlow(
         ThemeMode.entries.firstOrNull { it.name == prefs.getString(CLE_THEME, null) }
             ?: ThemeMode.SOMBRE
@@ -99,6 +105,20 @@ class PreferencesKintana(context: Context) {
             if (normalized == null) remove(CLE_COMPTE_GOOGLE) else putString(CLE_COMPTE_GOOGLE, normalized)
         }.apply()
         _googleAccountEmail.value = normalized
+    }
+
+    fun setProfileDisplayName(name: String) {
+        val normalized = name.trim().take(40)
+        prefs.edit().putString(CLE_PROFILE_DISPLAY_NAME, normalized).apply()
+        _profileDisplayName.value = normalized
+    }
+
+    fun setProfilePhotoUri(uri: String?) {
+        val normalized = uri?.trim()?.takeIf { it.isNotEmpty() }
+        prefs.edit().apply {
+            if (normalized == null) remove(CLE_PROFILE_PHOTO_URI) else putString(CLE_PROFILE_PHOTO_URI, normalized)
+        }.apply()
+        _profilePhotoUri.value = normalized
     }
 
     /**
@@ -241,7 +261,9 @@ class PreferencesKintana(context: Context) {
     val videoSortOrder: StateFlow<com.omik.myapplication.data.model.MediaSortOrder> = _videoSortOrder.asStateFlow()
 
     private val _musicViewMode = MutableStateFlow(
-        com.omik.myapplication.data.model.MediaViewMode.fromStored(prefs.getString("music_view_mode", null))
+        com.omik.myapplication.data.model.MediaViewMode.fromStored(
+            prefs.getString("music_view_mode", null) ?: com.omik.myapplication.data.model.MediaViewMode.GRILLE.name
+        )
     )
     val musicViewMode: StateFlow<com.omik.myapplication.data.model.MediaViewMode> = _musicViewMode.asStateFlow()
 
@@ -356,6 +378,8 @@ class PreferencesKintana(context: Context) {
         private const val CLE_ANTI_REPETITION = "anti_repetition"
         private const val CLE_DECOUVERTE = "decouverte_prioritaire"
         private const val CLE_COMPTE_GOOGLE = "google_account_email"
+        private const val CLE_PROFILE_DISPLAY_NAME = "profile_display_name"
+        private const val CLE_PROFILE_PHOTO_URI = "profile_photo_uri"
         private const val CLE_IDENTIFICATION_AUTO = "identification_auto_wifi"
         private const val CLE_GEMINI_AUDIO_ACTIF = "gemini_audio_actif"
         private const val CLE_DONNEES_MOBILES_AUTORISEES = "donnees_mobiles_autorisees"

@@ -15,15 +15,21 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.session.CommandButton
+import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
+import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.omik.myapplication.MainActivity
+import com.omik.myapplication.data.model.ModeLecture
+import com.omik.myapplication.data.model.ModeRepetition
+import com.omik.myapplication.data.model.Song
 import com.omik.myapplication.data.settings.PreferencesKintana
 import com.omik.myapplication.engine.FadeProgress
+import com.omik.myapplication.engine.OrchestrateurLecture
 import com.omik.myapplication.engine.QueuePlayback
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -61,52 +67,99 @@ class PlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val playbackPreferences by lazy { PreferencesKintana(this) }
+    private val detachedOrchestrator by lazy { OrchestrateurLecture(this) }
     private var detachedQueue: List<MediaItem>? = null
+    private var detachedSongs: List<Song> = emptyList()
+    private var detachedLibrary: List<Song> = emptyList()
     private var detachedQueueIndex = -1
     private var detachedQueueLabel = "File d’attente"
     private var detachedQueueIsManual = false
+    private var detachedMode = ModeLecture.DANS_LORDRE
+    private var detachedWeight = 1.0
+    private var detachedAntiRepeat = true
+    private var detachedDiscoveryFirst = true
     private var detachedRepeatTrack = false
     private var detachedRepeatQueue = false
     private var detachedEndHandledMediaId: String? = null
+    private var detachedNextJob: Job? = null
+    private var detachedGeneration = 0L
     private var detachedCrossfadeJob: Job? = null
     private var detachedCrossfadeAttemptMediaId: String? = null
     private var detachedCrossfadeSourceMediaId: String? = null
     private var detachedCrossfadeTargetIndex: Int? = null
     private var detachedCrossfadeReady = false
+    private var detachedCrossfadeWeighted = false
     private val equalizers = mutableMapOf<ExoPlayer, Equalizer>()
     private val equalizerSessionIds = mutableMapOf<ExoPlayer, Int>()
     private var equalizerEnabled = false
     private var equalizerBandsDb = List(5) { 0f }
     private var notificationPreviousCallback: (() -> Unit)? = null
     private var notificationNextCallback: (() -> Unit)? = null
+    private var notificationSeekCallback: ((Long) -> Unit)? = null
 
     private val notificationPreviousCommand = SessionCommand(ACTION_NOTIFICATION_PREVIOUS, Bundle.EMPTY)
     private val notificationNextCommand = SessionCommand(ACTION_NOTIFICATION_NEXT, Bundle.EMPTY)
     private val notificationSeekBackCommand = SessionCommand(ACTION_NOTIFICATION_SEEK_BACK, Bundle.EMPTY)
     private val notificationSeekForwardCommand = SessionCommand(ACTION_NOTIFICATION_SEEK_FORWARD, Bundle.EMPTY)
-    // Android System UI fixes play/pause, previous, and next as its first three slots.
+    private fun compactIndex(index: Int) = Bundle().apply {
+        putInt(DefaultMediaNotificationProvider.COMMAND_KEY_COMPACT_VIEW_INDEX, index)
+    }
+
+    // Les surfaces Android récentes restent libres d'agencer leurs propres emplacements.
     private val notificationButtonPreferences = listOf(
         CommandButton.Builder(CommandButton.ICON_PREVIOUS)
             .setDisplayName("Précédent")
             .setSessionCommand(notificationPreviousCommand)
             .setSlots(CommandButton.SLOT_BACK)
+            .setExtras(compactIndex(0))
             .build(),
         CommandButton.Builder(CommandButton.ICON_SKIP_BACK_10)
             .setDisplayName("Retour 10 s")
             .setSessionCommand(notificationSeekBackCommand)
-            .setSlots(CommandButton.SLOT_OVERFLOW)
+            .setSlots(CommandButton.SLOT_BACK_SECONDARY, CommandButton.SLOT_OVERFLOW)
             .build(),
         CommandButton.Builder(CommandButton.ICON_SKIP_FORWARD_10)
             .setDisplayName("Avance 10 s")
             .setSessionCommand(notificationSeekForwardCommand)
-            .setSlots(CommandButton.SLOT_OVERFLOW)
+            .setSlots(CommandButton.SLOT_FORWARD_SECONDARY, CommandButton.SLOT_OVERFLOW)
             .build(),
         CommandButton.Builder(CommandButton.ICON_NEXT)
             .setDisplayName("Suivant")
             .setSessionCommand(notificationNextCommand)
             .setSlots(CommandButton.SLOT_FORWARD)
+            .setExtras(compactIndex(2))
             .build()
     )
+
+    /** Android 11 utilise cet ordre, plutôt que l'ordre natif puis les actions personnalisées. */
+    private inner class KintanaNotificationProvider : DefaultMediaNotificationProvider(this) {
+        override fun getMediaButtons(
+            session: MediaSession,
+            playerCommands: Player.Commands,
+            mediaButtonPreferences: ImmutableList<CommandButton>,
+            showPauseButton: Boolean
+        ): ImmutableList<CommandButton> {
+            val buttons = mutableListOf<CommandButton>()
+            fun addCustom(action: String) {
+                mediaButtonPreferences.firstOrNull { it.sessionCommand?.customAction == action }
+                    ?.let(buttons::add)
+            }
+            addCustom(ACTION_NOTIFICATION_PREVIOUS)
+            addCustom(ACTION_NOTIFICATION_SEEK_BACK)
+            if (playerCommands.contains(Player.COMMAND_PLAY_PAUSE)) {
+                buttons.add(
+                    CommandButton.Builder(if (showPauseButton) CommandButton.ICON_PAUSE else CommandButton.ICON_PLAY)
+                        .setPlayerCommand(Player.COMMAND_PLAY_PAUSE)
+                        .setDisplayName(if (showPauseButton) "Pause" else "Lecture")
+                        .setExtras(compactIndex(1))
+                        .build()
+                )
+            }
+            addCustom(ACTION_NOTIFICATION_SEEK_FORWARD)
+            addCustom(ACTION_NOTIFICATION_NEXT)
+            return ImmutableList.copyOf(buttons)
+        }
+    }
 
     private val mediaSessionCallback = object : MediaSession.Callback {
         override fun onConnect(
@@ -121,8 +174,15 @@ class PlaybackService : MediaSessionService() {
                     .add(notificationSeekBackCommand)
                     .add(notificationSeekForwardCommand)
                     .build()
+                val playerCommands = MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS.buildUpon()
+                    .remove(Player.COMMAND_SEEK_TO_PREVIOUS)
+                    .remove(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                    .remove(Player.COMMAND_SEEK_TO_NEXT)
+                    .remove(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                    .build()
                 result
                     .setAvailableSessionCommands(sessionCommands)
+                    .setAvailablePlayerCommands(playerCommands)
                     .setMediaButtonPreferences(notificationButtonPreferences)
             }
             return result.build()
@@ -143,8 +203,8 @@ class PlaybackService : MediaSessionService() {
                     val callback = notificationNextCallback
                     if (callback != null) callback() else jouerSuivantDansFileDetachee()
                 }
-                ACTION_NOTIFICATION_SEEK_BACK -> seekRelative(session.player, -NOTIFICATION_SEEK_INCREMENT_MS)
-                ACTION_NOTIFICATION_SEEK_FORWARD -> seekRelative(session.player, NOTIFICATION_SEEK_INCREMENT_MS)
+                ACTION_NOTIFICATION_SEEK_BACK -> seekDepuisNotification(session.player, -NOTIFICATION_SEEK_INCREMENT_MS)
+                ACTION_NOTIFICATION_SEEK_FORWARD -> seekDepuisNotification(session.player, NOTIFICATION_SEEK_INCREMENT_MS)
             }
             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
         }
@@ -159,6 +219,38 @@ class PlaybackService : MediaSessionService() {
     val detachedQueueActive: Boolean
         get() = detachedQueue != null
 
+    data class DetachedQueueSnapshot(val songs: List<Song>, val index: Int, val label: String, val manual: Boolean)
+
+    fun detachedQueueSnapshot(): DetachedQueueSnapshot? {
+        val queue = detachedQueue ?: return null
+        if (queue.size != detachedSongs.size) return null
+        return DetachedQueueSnapshot(detachedSongs.toList(), detachedQueueIndex, detachedQueueLabel, detachedQueueIsManual)
+    }
+
+    fun previousWhileDetached() = jouerPrecedentDansFileDetachee()
+    fun nextWhileDetached() = jouerSuivantDansFileDetachee()
+
+    fun seekWhileDetached(positionMs: Long) {
+        if (detachedQueue == null || !activePlayer.isCurrentMediaItemSeekable) return
+        detachedGeneration++
+        detachedNextJob?.cancel()
+        arreterCrossfadeDetache()
+        val duration = activePlayer.duration
+        val target = positionMs.coerceAtLeast(0L)
+        activePlayer.seekTo(if (duration != C.TIME_UNSET && duration >= 0L) target.coerceAtMost(duration) else target)
+        demarrerSurveillanceCrossfadeDetachee()
+    }
+
+    fun detachedPlaybackModes(): Pair<ModeLecture, ModeRepetition>? {
+        if (detachedQueue == null) return null
+        val repetition = when {
+            detachedRepeatTrack -> ModeRepetition.REPETER_MORCEAU
+            detachedRepeatQueue -> ModeRepetition.REPETER_FILE
+            else -> ModeRepetition.DESACTIVEE
+        }
+        return detachedMode to repetition
+    }
+
     override fun onBind(intent: Intent?): IBinder? {
         return if (intent?.action == LOCAL_BIND_ACTION) localBinder else super.onBind(intent)
     }
@@ -166,6 +258,7 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
 
+        setMediaNotificationProvider(KintanaNotificationProvider())
         audioAttributes = AudioAttributes.Builder()
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .setUsage(C.USAGE_MEDIA)
@@ -216,6 +309,21 @@ class PlaybackService : MediaSessionService() {
         return player
     }
 
+    private fun seekDepuisNotification(player: Player, offsetMs: Long) {
+        val callback = notificationSeekCallback
+        if (callback != null) {
+            callback(offsetMs)
+            return
+        }
+        if (detachedQueue != null) {
+            detachedGeneration++
+            detachedNextJob?.cancel()
+            arreterCrossfadeDetache()
+        }
+        seekRelative(player, offsetMs)
+        if (detachedQueue != null) demarrerSurveillanceCrossfadeDetachee()
+    }
+
     private fun seekRelative(player: Player, offsetMs: Long) {
         if (!player.isCurrentMediaItemSeekable) return
         val currentPositionMs = player.currentPosition
@@ -247,39 +355,110 @@ class PlaybackService : MediaSessionService() {
         videoPlayer = null
     }
 
-    fun setNotificationPlaybackCallbacks(onPrevious: (() -> Unit)?, onNext: (() -> Unit)?) {
+    fun setNotificationPlaybackCallbacks(
+        onPrevious: (() -> Unit)?,
+        onNext: (() -> Unit)?,
+        onSeekRelative: ((Long) -> Unit)? = null
+    ) {
         notificationPreviousCallback = onPrevious
         notificationNextCallback = onNext
+        notificationSeekCallback = onSeekRelative
     }
 
     /** Transfers queue ownership to the service as the UI ViewModel is cleared. */
     fun takeOverQueue(
         queue: List<MediaItem>,
+        songs: List<Song>,
+        library: List<Song>,
         currentIndex: Int,
         label: String,
         repeatTrack: Boolean,
         repeatQueue: Boolean,
-        manualQueue: Boolean = false
+        manualQueue: Boolean = false,
+        mode: ModeLecture,
+        weight: Double,
+        antiRepeat: Boolean,
+        discoveryFirst: Boolean
     ) {
+        detachedGeneration++
+        detachedNextJob?.cancel()
+        detachedNextJob = null
         arreterCrossfadeDetache()
-        if (queue.isEmpty()) {
+        if (queue.isEmpty() || queue.size != songs.size) {
             detachedQueue = null
+            detachedSongs = emptyList()
+            detachedLibrary = emptyList()
             detachedQueueIndex = -1
             detachedQueueIsManual = false
             return
         }
         detachedQueue = queue.toList()
+        detachedSongs = songs.toList()
+        detachedLibrary = library.toList()
         val currentMediaId = activePlayer.currentMediaItem?.mediaId
         val matchingIndex = currentMediaId?.let(::indexDansFileDetachee) ?: -1
         detachedQueueIndex = (matchingIndex.takeIf { it >= 0 } ?: currentIndex)
             .coerceIn(0, queue.lastIndex)
         detachedQueueLabel = label.ifBlank { "File d’attente" }
         detachedQueueIsManual = manualQueue
-        detachedRepeatTrack = repeatTrack && !manualQueue
-        detachedRepeatQueue = repeatQueue && !manualQueue
+        detachedMode = mode
+        detachedWeight = weight
+        detachedAntiRepeat = antiRepeat
+        detachedDiscoveryFirst = discoveryFirst
+        detachedRepeatTrack = repeatTrack
+        detachedRepeatQueue = repeatQueue
         detachedEndHandledMediaId = null
         enregistrerInstantaneFileDetachee()
         demarrerSurveillanceCrossfadeDetachee()
+    }
+
+    private data class ChoixDetache(val index: Int, val weighted: Boolean)
+
+    /** Même priorité que l'interface : file manuelle, répétition de file, puis mode actif. */
+    private suspend fun choisirSuivantDetache(source: ExoPlayer, sourceMediaId: String): ChoixDetache? {
+        val queue = detachedQueue ?: return null
+        val songs = detachedSongs
+        val index = detachedQueueIndex
+        val weighted = QueuePlayback.usesWeightedDraw(detachedMode, detachedQueueIsManual, detachedRepeatQueue)
+        if (!weighted) {
+            return QueuePlayback.nextIndex(queue.size, index, detachedRepeatQueue, detachedQueueIsManual)
+                ?.let { ChoixDetache(it, false) }
+        }
+        val current = songs.getOrNull(index) ?: return null
+        val selected = detachedOrchestrator.choisirSuivante(
+            mode = detachedMode,
+            bibliotheque = songs.distinctBy { it.id },
+            chansonCourante = current,
+            fileEnCours = songs,
+            k = detachedWeight,
+            antiRepetition = detachedAntiRepeat,
+            decouvertePrioritaire = detachedDiscoveryFirst,
+            diagnosticBibliotheque = detachedLibrary,
+            fileActive = songs.isNotEmpty()
+        ) ?: return null
+        if (source !== activePlayer || source.currentMediaItem?.mediaId != sourceMediaId ||
+            detachedQueue !== queue || detachedSongs !== songs || detachedQueueIndex != index
+        ) return null
+        return songs.indexOfFirst { it.id == selected.id }.takeIf { it >= 0 }
+            ?.let { ChoixDetache(it, true) }
+    }
+
+    /** Reproduit le placement effectué par le ViewModel seulement au moment du changement. */
+    private fun placerChoixPondere(index: Int): Int? {
+        val queue = detachedQueue ?: return null
+        val songs = detachedSongs
+        val current = songs.getOrNull(detachedQueueIndex) ?: return null
+        val selected = songs.getOrNull(index) ?: return null
+        if (selected.id == current.id) return detachedQueueIndex
+        val currentIndex = songs.indexOfFirst { it.id == current.id }
+        val selectedIndex = songs.indexOfFirst { it.id == selected.id }
+        val reorderedSongs = QueuePlayback.placeChosenAfterCurrent(songs, currentIndex, selectedIndex) ?: return null
+        val reorderedItems = QueuePlayback.placeChosenAfterCurrent(queue, currentIndex, selectedIndex) ?: return null
+        if (reorderedSongs.second != reorderedItems.second) return null
+        detachedSongs = reorderedSongs.first
+        detachedQueue = reorderedItems.first
+        detachedQueueIndex = if (current.id == selected.id) reorderedSongs.second else reorderedSongs.second - 1
+        return reorderedSongs.second
     }
 
     private fun demarrerSurveillanceCrossfadeDetachee() {
@@ -303,22 +482,18 @@ class PlaybackService : MediaSessionService() {
                     continue
                 }
 
-                val queue = detachedQueue ?: break
-                val nextIndex = QueuePlayback.nextIndex(
-                    queue.size,
-                    detachedQueueIndex,
-                    repeatQueue = detachedRepeatQueue,
-                    manualQueue = detachedQueueIsManual
-                )
-                val nextItem = nextIndex?.let(queue::getOrNull)
-                if (nextIndex == null || nextItem == null || nextItem.mediaId == sourceMediaId) {
+                val choice = choisirSuivantDetache(source, sourceMediaId)
+                val nextItem = choice?.index?.let { detachedQueue?.getOrNull(it) }
+                if (choice == null || nextItem == null ||
+                    nextItem.mediaId.substringBefore(':') == sourceMediaId.substringBefore(':')
+                ) {
                     detachedCrossfadeAttemptMediaId = sourceMediaId
                     delay(200L)
                     continue
                 }
 
                 detachedCrossfadeAttemptMediaId = sourceMediaId
-                preparerCrossfadeDetache(source, sourceMediaId, nextItem, nextIndex, windowMs)
+                preparerCrossfadeDetache(source, sourceMediaId, nextItem, choice.index, choice.weighted, windowMs)
             }
         }
     }
@@ -328,6 +503,7 @@ class PlaybackService : MediaSessionService() {
         sourceMediaId: String,
         nextItem: MediaItem,
         nextIndex: Int,
+        weighted: Boolean,
         windowMs: Long
     ) {
         val entrant = inactivePlayer
@@ -370,6 +546,7 @@ class PlaybackService : MediaSessionService() {
 
         detachedCrossfadeSourceMediaId = sourceMediaId
         detachedCrossfadeTargetIndex = nextIndex
+        detachedCrossfadeWeighted = weighted
         detachedCrossfadeReady = true
         var committed = false
         try {
@@ -430,11 +607,13 @@ class PlaybackService : MediaSessionService() {
             !correspondanceCrossfadeDetacheValide(source, sourceMediaId, nextItem, nextIndex)
         ) return false
 
-        detachedQueueIndex = nextIndex
+        val committedIndex = if (detachedCrossfadeWeighted) placerChoixPondere(nextIndex) ?: return false else nextIndex
+        detachedQueueIndex = committedIndex
         detachedEndHandledMediaId = null
         detachedCrossfadeReady = false
         detachedCrossfadeSourceMediaId = null
         detachedCrossfadeTargetIndex = null
+        detachedCrossfadeWeighted = false
         detachedCrossfadeAttemptMediaId = null
         if (swapPlayers()) {
             enregistrerPositionFileDetachee(nextItem.mediaId, activePlayer.currentPosition)
@@ -442,7 +621,7 @@ class PlaybackService : MediaSessionService() {
         }
 
         nettoyerPlatinesCrossfadeDetache()
-        lancerElementFileDetachee(nextIndex)
+        lancerElementFileDetachee(committedIndex)
         return true
     }
 
@@ -457,6 +636,7 @@ class PlaybackService : MediaSessionService() {
         detachedCrossfadeReady = false
         detachedCrossfadeSourceMediaId = null
         detachedCrossfadeTargetIndex = null
+        detachedCrossfadeWeighted = false
         if (::inactivePlayer.isInitialized && (!::activePlayer.isInitialized || inactivePlayer !== activePlayer)) {
             runCatching {
                 inactivePlayer.pause()
@@ -470,8 +650,13 @@ class PlaybackService : MediaSessionService() {
 
     /** The foreground UI resumes queue management; it will send a fresh snapshot on exit. */
     fun returnQueueControlToUi() {
-        arreterCrossfadeDetache()
         detachedQueue = null
+        detachedGeneration++
+        detachedNextJob?.cancel()
+        detachedNextJob = null
+        arreterCrossfadeDetache()
+        detachedSongs = emptyList()
+        detachedLibrary = emptyList()
         detachedQueueIndex = -1
         detachedQueueIsManual = false
         detachedEndHandledMediaId = null
@@ -490,53 +675,64 @@ class PlaybackService : MediaSessionService() {
             terminerCrossfadeDetache(player, current.mediaId, crossfadeItem, crossfadeIndex)
         ) return
         if (detachedRepeatTrack && !detachedQueueIsManual) {
+            arreterCrossfadeDetache()
             detachedCrossfadeAttemptMediaId = null
             detachedEndHandledMediaId = null
             player.seekTo(0L)
             player.play()
             enregistrerPositionFileDetachee(current.mediaId, 0L)
+            demarrerSurveillanceCrossfadeDetachee()
             return
         }
-        val nextIndex = QueuePlayback.nextIndex(
-            queue.size,
-            detachedQueueIndex,
-            repeatQueue = detachedRepeatQueue,
-            manualQueue = detachedQueueIsManual
-        ) ?: run {
-            enregistrerInstantaneFileDetachee()
-            return
-        }
-        lancerElementFileDetachee(nextIndex)
+        jouerSuivantDansFileDetachee()
     }
 
     private fun jouerSuivantDansFileDetachee() {
-        val queue = detachedQueue ?: return
-        val nextIndex = QueuePlayback.nextIndex(
-            queue.size,
-            detachedQueueIndex,
-            repeatQueue = detachedRepeatQueue,
-            manualQueue = detachedQueueIsManual
-        ) ?: return
-        lancerElementFileDetachee(nextIndex)
+        if (detachedQueue == null) return
+        val source = activePlayer
+        val sourceMediaId = source.currentMediaItem?.mediaId ?: return
+        val generation = ++detachedGeneration
+        detachedNextJob?.cancel()
+        arreterCrossfadeDetache()
+        detachedNextJob = serviceScope.launch {
+            try {
+                val choice = choisirSuivantDetache(source, sourceMediaId)
+                if (generation != detachedGeneration || source !== activePlayer ||
+                    source.currentMediaItem?.mediaId != sourceMediaId
+                ) return@launch
+                val nextIndex = choice?.let { if (it.weighted) placerChoixPondere(it.index) else it.index }
+                if (nextIndex != null) lancerElementFileDetachee(nextIndex)
+                else enregistrerInstantaneFileDetachee()
+            } finally {
+                if (generation == detachedGeneration && detachedQueue != null) demarrerSurveillanceCrossfadeDetachee()
+            }
+        }
     }
 
     private fun jouerPrecedentDansFileDetachee() {
-        val player = activePlayer
-        if (player.currentPosition > 3_000L) {
-            player.seekTo(0L)
-            if (player.playbackState == Player.STATE_ENDED) {
-                player.prepare()
-                player.play()
-            }
-            return
-        }
         val queue = detachedQueue ?: return
-        val previousIndex = when {
-            detachedQueueIndex > 0 -> detachedQueueIndex - 1
-            detachedRepeatQueue -> queue.lastIndex
-            else -> return
+        detachedGeneration++
+        detachedNextJob?.cancel()
+        arreterCrossfadeDetache()
+        val player = activePlayer
+        try {
+            if (player.currentPosition > 3_000L) {
+                player.seekTo(0L)
+                if (player.playbackState == Player.STATE_ENDED) {
+                    player.prepare()
+                    player.play()
+                }
+                return
+            }
+            val previousIndex = when {
+                detachedQueueIndex > 0 -> detachedQueueIndex - 1
+                detachedRepeatQueue -> queue.lastIndex
+                else -> { player.seekTo(0L); return }
+            }
+            lancerElementFileDetachee(previousIndex)
+        } finally {
+            demarrerSurveillanceCrossfadeDetachee()
         }
-        lancerElementFileDetachee(previousIndex)
     }
 
     private fun lancerElementFileDetachee(index: Int) {

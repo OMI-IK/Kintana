@@ -52,7 +52,9 @@ import com.omik.myapplication.ui.displayArtist
 import com.omik.myapplication.ui.displayTitle
 import com.omik.myapplication.ui.components.FastScrollLazyColumn as LazyColumn
 import com.omik.myapplication.ui.components.RatingBar
+import com.omik.myapplication.ui.components.KintanaProfileAvatar
 import com.omik.myapplication.ui.theme.KintanaBlanc
+import com.omik.myapplication.ui.theme.KintanaFondEcran
 import com.omik.myapplication.ui.theme.KintanaGrisPiste
 import com.omik.myapplication.ui.theme.KintanaGrisTexte
 import com.omik.myapplication.ui.theme.KintanaNoirBordure
@@ -68,6 +70,7 @@ fun EcranNotes(
     onSongClick: (Song) -> Unit,
     onRatingChange: (Long, Float) -> Unit,
     onOpenSettings: () -> Unit,
+    profilePhotoUri: String? = null,
     modifier: Modifier = Modifier
 ) {
     val note05Songs = songs.filter { it.rating == 0.5f }
@@ -89,7 +92,7 @@ fun EcranNotes(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(KintanaNoirFond)
+                    .background(KintanaFondEcran)
                     .padding(horizontal = 16.dp)
             ) {
                 Spacer(modifier = Modifier.height(8.dp))
@@ -97,19 +100,17 @@ fun EcranNotes(
                     modifier = Modifier.fillMaxWidth().height(48.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = onOpenSettings, modifier = Modifier.size(48.dp)) {
-                        Icon(
-                            imageVector = Icons.Default.Person,
-                            contentDescription = "Ouvrir le profil et le menu latéral",
-                            tint = KintanaGrisTexte
-                        )
-                    }
                     Text(
                         text = "Mes notes",
                         fontSize = 28.sp,
                         fontWeight = FontWeight.Bold,
                         color = KintanaBlanc,
                         modifier = Modifier.weight(1f)
+                    )
+                    KintanaProfileAvatar(
+                        photoUri = profilePhotoUri,
+                        modifier = Modifier.clickable(onClick = onOpenSettings),
+                        sizeDp = 44.dp
                     )
                 }
 
@@ -240,7 +241,7 @@ fun EcranNotes(
             }
         },
         content = { bodyModifier ->
-            LazyColumn(modifier = bodyModifier.background(KintanaNoirFond)) {
+            LazyColumn(modifier = bodyModifier.background(KintanaFondEcran)) {
                 if (afficherNonNotees) {
                     if (nonNotees.isNotEmpty()) {
                         item {

@@ -7,6 +7,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.FilterAlt
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Sort
 import androidx.compose.material.icons.filled.ViewList
@@ -20,6 +21,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
@@ -102,11 +104,13 @@ import com.omik.myapplication.ui.displaySubtitle
 import com.omik.myapplication.ui.displayTitle
 import com.omik.myapplication.ui.components.ContentClassificationDialog
 import com.omik.myapplication.ui.components.FastScrollLazyColumn as LazyColumn
+import com.omik.myapplication.ui.components.KintanaProfileAvatar
 import com.omik.myapplication.ui.components.RatingBar
 import com.omik.myapplication.ui.components.SongArtwork
 import com.omik.myapplication.ui.components.refletVerre
 import com.omik.myapplication.ui.components.SongOptionsMenu
 import com.omik.myapplication.ui.theme.KintanaBlanc
+import com.omik.myapplication.ui.theme.KintanaFondEcran
 import com.omik.myapplication.ui.theme.KintanaGrisPiste
 import com.omik.myapplication.ui.theme.KintanaGrisTexte
 import com.omik.myapplication.ui.theme.KintanaNoirBordure
@@ -155,6 +159,7 @@ fun EcranMusique(
     onSortOrderChange: (MediaSortOrder) -> Unit,
     onViewModeChange: (MediaViewMode) -> Unit,
     onSetRingtone: (Song) -> Unit,
+    profilePhotoUri: String? = null,
     modifier: Modifier = Modifier
 ) {
     var groupe by remember { mutableStateOf<GroupeVue?>(null) }
@@ -167,6 +172,8 @@ fun EcranMusique(
     var selectedSongIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var montrerDialogueClassement by remember { mutableStateOf(false) }
     var menuTriOuvert by remember { mutableStateOf(false) }
+    var dialogueFiltreEtoiles by remember { mutableStateOf(false) }
+    var filtreEtoiles by remember { mutableStateOf<Float?>(null) }
     var searchOpen by remember { mutableStateOf(false) }
     val searchFocusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -217,7 +224,7 @@ fun EcranMusique(
     }
 
     val filtre = searchQuery.trim()
-    val chansonsFiltrees = if (filtre.isBlank()) {
+    val chansonsCorrespondantes = if (filtre.isBlank()) {
         songs
     } else {
         songs.filter {
@@ -225,6 +232,13 @@ fun EcranMusique(
                 it.artist.contains(filtre, ignoreCase = true) ||
                 it.album.contains(filtre, ignoreCase = true) ||
                 it.genre.contains(filtre, ignoreCase = true)
+        }
+    }
+    val chansonsFiltrees = chansonsCorrespondantes.filter { chanson ->
+        when (val valeur = filtreEtoiles) {
+            null -> true
+            0f -> !chanson.isRated
+            else -> chanson.rating == valeur
         }
     }
 
@@ -297,23 +311,83 @@ fun EcranMusique(
         if (groupe != null) groupe = null else onFermerPlaylist()
     }
 
+    if (dialogueFiltreEtoiles) {
+        val choixFiltres = buildList<Pair<String, Float?>> {
+            add("Toutes les pistes" to null)
+            add("Non notées" to 0f)
+            for (demiEtoile in 1..10) {
+                val note = demiEtoile / 2f
+                val etiquette = if (note % 1f == 0f) "${note.toInt()} étoiles" else "${note.toString().replace('.', ',')} étoile"
+                add(etiquette to note)
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { dialogueFiltreEtoiles = false },
+            title = { Text("Filtrer par étoiles", color = KintanaOr, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState())) {
+                    choixFiltres.forEach { (etiquette, valeur) ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                filtreEtoiles = valeur
+                                dialogueFiltreEtoiles = false
+                            }.padding(vertical = 9.dp, horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(etiquette, color = KintanaBlanc, modifier = Modifier.weight(1f))
+                            if (filtreEtoiles == valeur) Icon(Icons.Default.Check, contentDescription = "Sélectionné", tint = KintanaOr)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { filtreEtoiles = null; dialogueFiltreEtoiles = false }) { Text("Effacer le filtre", color = KintanaOr) }
+            },
+            dismissButton = { TextButton(onClick = { dialogueFiltreEtoiles = false }) { Text("Fermer") } }
+        )
+    }
+
     EnterAlwaysHeaderLayout(
         modifier = modifier.fillMaxSize(),
         header = {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(KintanaNoirFond)
+                    .background(KintanaFondEcran)
                     .padding(horizontal = 16.dp)
             ) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(
-                    modifier = Modifier.fillMaxWidth().height(52.dp),
+                    modifier = Modifier.fillMaxWidth().height(56.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = onOpenSettings, modifier = Modifier.size(48.dp)) {
-                        Icon(Icons.Default.Person, "Ouvrir le profil et le menu latéral", tint = KintanaGrisTexte)
-                    }
+                    Text(
+                        text = "Musique",
+                        fontSize = 30.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = KintanaBlanc,
+                        maxLines = 1,
+                        modifier = Modifier.weight(1f)
+                    )
+                    KintanaProfileAvatar(
+                        photoUri = profilePhotoUri,
+                        modifier = Modifier.clickable(onClick = onOpenSettings),
+                        sizeDp = 44.dp
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(KintanaNoirSurface)
+                        .border(1.dp, KintanaNoirBordure, RoundedCornerShape(24.dp))
+                        .padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Default.Search, contentDescription = null, tint = KintanaGrisTexte, modifier = Modifier.size(21.dp))
+                    Spacer(Modifier.width(10.dp))
                     if (searchOpen) {
                         BasicTextField(
                             value = searchQuery,
@@ -323,76 +397,32 @@ fun EcranMusique(
                             modifier = Modifier.weight(1f).focusRequester(searchFocusRequester),
                             decorationBox = { innerTextField ->
                                 Box(contentAlignment = Alignment.CenterStart) {
-                                    if (searchQuery.isBlank()) {
-                                        Text("Rechercher un titre, un album…", color = KintanaGrisTexte, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    }
+                                    if (searchQuery.isBlank()) Text("Rechercher un titre, un album…", color = KintanaGrisTexte, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     innerTextField()
                                 }
                             }
                         )
-                    } else {
-                        Text(
-                            text = "Musique",
-                            fontSize = 28.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = KintanaBlanc,
-                            maxLines = 1,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    IconButton(
-                        onClick = {
-                            if (searchOpen) {
+                        IconButton(
+                            onClick = {
                                 searchOpen = false
                                 onSearchQueryChange("")
                                 keyboardController?.hide()
-                            } else searchOpen = true
-                        },
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (searchOpen) Icons.Default.Close else Icons.Default.Search,
-                            contentDescription = if (searchOpen) "Fermer la recherche" else "Rechercher dans la bibliothèque",
-                            tint = KintanaGrisTexte
+                            },
+                            modifier = Modifier.size(36.dp)
+                        ) { Icon(Icons.Default.Close, contentDescription = "Fermer la recherche", tint = KintanaGrisTexte) }
+                    } else {
+                        Text(
+                            text = searchQuery.ifBlank { "Rechercher…" },
+                            color = KintanaGrisTexte,
+                            fontSize = 14.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f).clickable { searchOpen = true }
                         )
-                    }
-                    Box {
-                        IconButton(onClick = { menuTriOuvert = true }, modifier = Modifier.size(48.dp)) {
-                            Icon(Icons.Default.Sort, "Trier la bibliothèque", tint = KintanaGrisTexte)
-                        }
-                        DropdownMenu(expanded = menuTriOuvert, onDismissRequest = { menuTriOuvert = false }) {
-                            DropdownMenuItem(
-                                text = { Text("Date : plus récente d’abord") },
-                                trailingIcon = { if (sortOrder == MediaSortOrder.DATE_RECENTE) Icon(Icons.Default.Check, null) },
-                                onClick = { onSortOrderChange(MediaSortOrder.DATE_RECENTE); menuTriOuvert = false }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Nom : A à Z") },
-                                trailingIcon = { if (sortOrder == MediaSortOrder.NOM_A_Z) Icon(Icons.Default.Check, null) },
-                                onClick = { onSortOrderChange(MediaSortOrder.NOM_A_Z); menuTriOuvert = false }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Nom : Z à A") },
-                                trailingIcon = { if (sortOrder == MediaSortOrder.NOM_Z_A) Icon(Icons.Default.Check, null) },
-                                onClick = { onSortOrderChange(MediaSortOrder.NOM_Z_A); menuTriOuvert = false }
-                            )
-                        }
-                    }
-                    IconButton(
-                        onClick = { onViewModeChange(if (viewMode == MediaViewMode.LISTE) MediaViewMode.GRILLE else MediaViewMode.LISTE) },
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (viewMode == MediaViewMode.LISTE) Icons.Default.GridView else Icons.Default.ViewList,
-                            contentDescription = if (viewMode == MediaViewMode.LISTE) "Afficher en grille" else "Afficher en liste",
-                            tint = KintanaGrisTexte
-                        )
-                    }
-                    IconButton(onClick = onRefresh, modifier = Modifier.size(48.dp)) {
-                        Icon(Icons.Default.Refresh, "Actualiser la bibliothèque", tint = KintanaGrisTexte)
                     }
                 }
-                        if (sectionSelectionnable && groupe == null && playlistSelectionnee == null && modeSelection) {
+                Spacer(modifier = Modifier.height(6.dp))
+                if (sectionSelectionnable && groupe == null && playlistSelectionnee == null && modeSelection) {
             Spacer(modifier = Modifier.height(8.dp))
             val toutEstSelectionne = chansonsSection.isNotEmpty() &&
                 selectedSongIds.containsAll(chansonsSection.map { it.id })
@@ -428,12 +458,11 @@ fun EcranMusique(
             }
         }
                 Spacer(modifier = Modifier.height(4.dp))
-                        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .heightIn(min = 44.dp)
-        ) {
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()).heightIn(min = 44.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
             SOUS_ONGLETS.forEachIndexed { index, titre ->
                 val selectionne = index == selectedSubTab
                 Column(
@@ -512,11 +541,86 @@ fun EcranMusique(
                         .background(Color.Transparent)
                 )
             }
-        }
+                    }
+                    if (sectionSelectionnable && groupe == null && playlistSelectionnee == null) {
+                        IconButton(
+                            onClick = { onViewModeChange(if (viewMode == MediaViewMode.LISTE) MediaViewMode.GRILLE else MediaViewMode.LISTE) },
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (viewMode == MediaViewMode.LISTE) Icons.Default.GridView else Icons.Default.ViewList,
+                                contentDescription = if (viewMode == MediaViewMode.LISTE) "Afficher en grille" else "Afficher en liste",
+                                tint = KintanaGrisTexte
+                            )
+                        }
+                    }
+                    if (selectedSubTab != 4 && groupe == null && playlistSelectionnee == null) {
+                        Box {
+                            IconButton(onClick = { menuTriOuvert = true }, modifier = Modifier.size(40.dp)) {
+                                Icon(
+                                    imageVector = Icons.Default.FilterAlt,
+                                    contentDescription = "Tri et filtres",
+                                    tint = if (filtreEtoiles != null) KintanaOr else KintanaGrisTexte
+                                )
+                            }
+                            DropdownMenu(expanded = menuTriOuvert, onDismissRequest = { menuTriOuvert = false }) {
+                                Text("Trier par :", color = KintanaGrisTexte, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                                DropdownMenuItem(
+                                    text = { Text("Récent") },
+                                    trailingIcon = { if (sortOrder == MediaSortOrder.DATE_RECENTE) Icon(Icons.Default.Check, null, tint = KintanaOr) },
+                                    onClick = { onSortOrderChange(MediaSortOrder.DATE_RECENTE); menuTriOuvert = false }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Titre (A-Z)") },
+                                    trailingIcon = { if (sortOrder == MediaSortOrder.NOM_A_Z) Icon(Icons.Default.Check, null, tint = KintanaOr) },
+                                    onClick = { onSortOrderChange(MediaSortOrder.NOM_A_Z); menuTriOuvert = false }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Artiste (A-Z)") },
+                                    trailingIcon = { if (sortOrder == MediaSortOrder.ARTISTE_A_Z) Icon(Icons.Default.Check, null, tint = KintanaOr) },
+                                    onClick = { onSortOrderChange(MediaSortOrder.ARTISTE_A_Z); menuTriOuvert = false }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Durée") },
+                                    trailingIcon = { if (sortOrder == MediaSortOrder.DUREE) Icon(Icons.Default.Check, null, tint = KintanaOr) },
+                                    onClick = { onSortOrderChange(MediaSortOrder.DUREE); menuTriOuvert = false }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Album") },
+                                    trailingIcon = { if (sortOrder == MediaSortOrder.ALBUM) Icon(Icons.Default.Check, null, tint = KintanaOr) },
+                                    onClick = { onSortOrderChange(MediaSortOrder.ALBUM); menuTriOuvert = false }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Titre (Z-A)") },
+                                    trailingIcon = { if (sortOrder == MediaSortOrder.NOM_Z_A) Icon(Icons.Default.Check, null, tint = KintanaOr) },
+                                    onClick = { onSortOrderChange(MediaSortOrder.NOM_Z_A); menuTriOuvert = false }
+                                )
+                                Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp).height(1.dp).background(KintanaNoirBordure))
+                                DropdownMenuItem(
+                                    text = { Text("Filtrer par étoiles…") },
+                                    trailingIcon = { if (filtreEtoiles != null) Icon(Icons.Default.Check, null, tint = KintanaOr) },
+                                    onClick = { menuTriOuvert = false; dialogueFiltreEtoiles = true }
+                                )
+                                if (filtreEtoiles != null) {
+                                    DropdownMenuItem(
+                                        text = { Text("Effacer le filtre d’étoiles") },
+                                        onClick = { filtreEtoiles = null; menuTriOuvert = false }
+                                    )
+                                }
+                                Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp).height(1.dp).background(KintanaNoirBordure))
+                                DropdownMenuItem(
+                                    text = { Text("Actualiser la bibliothèque") },
+                                    trailingIcon = { Icon(Icons.Default.Refresh, null) },
+                                    onClick = { menuTriOuvert = false; onRefresh() }
+                                )
+                            }
+                        }
+                    }
+                }
             }
         },
         content = { bodyModifier ->
-            Box(modifier = bodyModifier.background(KintanaNoirFond)) {
+            Box(modifier = bodyModifier.background(KintanaFondEcran)) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()

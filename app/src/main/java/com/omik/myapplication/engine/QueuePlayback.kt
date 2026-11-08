@@ -1,5 +1,6 @@
 package com.omik.myapplication.engine
 
+import com.omik.myapplication.data.model.ModeLecture
 import com.omik.myapplication.data.model.Song
 
 /** État immuable de la file utile aux opérations de navigation. */
@@ -14,6 +15,9 @@ data class QueuePlaybackState(
  */
 object QueuePlayback {
 
+    fun usesWeightedDraw(mode: ModeLecture, manualQueue: Boolean, repeatQueue: Boolean): Boolean =
+        mode == ModeLecture.SELON_MES_NOTES && !manualQueue && !repeatQueue
+
     fun nextIndex(size: Int, currentIndex: Int, repeatQueue: Boolean): Int? =
         nextIndex(size, currentIndex, repeatQueue, manualQueue = false)
 
@@ -21,6 +25,16 @@ object QueuePlayback {
         if (size <= 0 || currentIndex !in 0 until size) return null
         if (currentIndex < size - 1) return currentIndex + 1
         return if (repeatQueue && !manualQueue) 0 else null
+    }
+
+    /** Déplace l'élément choisi après le courant et renvoie sa nouvelle position. */
+    fun <T> placeChosenAfterCurrent(items: List<T>, currentIndex: Int, chosenIndex: Int): Pair<List<T>, Int>? {
+        if (currentIndex !in items.indices || chosenIndex !in items.indices) return null
+        if (currentIndex == chosenIndex) return items to currentIndex
+        val destination = if (chosenIndex < currentIndex) currentIndex else currentIndex + 1
+        val reordered = items.toMutableList()
+        reordered.add(destination, reordered.removeAt(chosenIndex))
+        return reordered to destination
     }
 
     /**

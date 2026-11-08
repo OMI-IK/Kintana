@@ -23,8 +23,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.omik.myapplication.ui.theme.KintanaFondEcran
 import com.omik.myapplication.ui.theme.KintanaGrisTexte
-import com.omik.myapplication.ui.theme.KintanaNoirFond
 import com.omik.myapplication.ui.theme.KintanaOr
 
 data class NavItem(val label: String, val icon: ImageVector)
@@ -45,7 +45,7 @@ fun KintanaBottomNavBar(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .background(KintanaNoirFond)
+            .background(KintanaFondEcran)
             .padding(vertical = 10.dp),
         horizontalArrangement = Arrangement.SpaceAround,
         verticalAlignment = Alignment.CenterVertically

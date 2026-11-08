@@ -177,6 +177,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // Réglages persistants
     val themeMode = preferences.themeMode
+    val profileDisplayName = preferences.profileDisplayName
+    val profilePhotoUri = preferences.profilePhotoUri
     val crossfadeActif = preferences.crossfadeActif
     val crossfadeDureeSec = preferences.crossfadeDureeSec
     val equalizerEnabled = preferences.equalizerEnabled
@@ -236,6 +238,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _modeRepetition = MutableStateFlow(ModeRepetition.DESACTIVEE)
     val modeRepetition = _modeRepetition.asStateFlow()
+    private var modeLectureChoisiAvantConnexion = false
+    private var repetitionChoisieAvantConnexion = false
 
     // Navigation
     private val _currentTab = MutableStateFlow(0) // 0 Musique, 1 Vidéos, 2 Mes notes, 3 Paramètres
@@ -356,11 +360,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
             val service = (binder as? PlaybackService.LocalBinder)?.service ?: return
             playbackService = service
+            val modesDetaches = service.detachedPlaybackModes()
+            val fileDejaChoisie = queueControlHandoff.isUiOwnershipRequested
+            if (queueRestored && !fileDejaChoisie) adopterFileDuService(service)
             queueControlHandoff.onServiceConnected { service.returnQueueControlToUi() }
-            service.setNotificationPlaybackCallbacks(
-                onPrevious = { jouerPrecedente() },
-                onNext = { jouerSuivante() }
-            )
+            if (modesDetaches != null && !fileDejaChoisie) {
+                if (!modeLectureChoisiAvantConnexion) _modeLecture.value = modesDetaches.first
+                if (!repetitionChoisieAvantConnexion) _modeRepetition.value = modesDetaches.second
+            }
+            if (!service.detachedQueueActive) brancherCommandesNotification(service)
             service.setEqualizerSettings(preferences.equalizerEnabled.value, preferences.equalizerBandsDb.value)
             val lecteur = service.currentPlayer
             lecteur.currentMediaItem?.mediaId?.let { transitionGuard.startOccurrence(it) }
@@ -392,6 +400,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _videoPlayer.value = null
             _isVideoPlaying.value = false
         }
+    }
+
+    private fun brancherCommandesNotification(service: PlaybackService) {
+        service.setNotificationPlaybackCallbacks(
+            onPrevious = { jouerPrecedente() },
+            onNext = { jouerSuivante() },
+            onSeekRelative = { offset ->
+                val player = service.currentPlayer
+                if (player.isCurrentMediaItemSeekable && player.currentPosition >= 0L) {
+                    val target = (player.currentPosition + offset).coerceAtLeast(0L)
+                    val duration = player.duration
+                    seekTo(if (duration != C.TIME_UNSET && duration >= 0L) target.coerceAtMost(duration) else target)
+                }
+            }
+        )
+    }
+
+    private fun adopterFileDuService(service: PlaybackService) {
+        val snapshot = service.detachedQueueSnapshot() ?: return
+        val songsById = _songs.value.associateBy { it.id }
+        _queue.value = snapshot.songs.map { songsById[it.id] ?: it }
+        _queueIndex.value = snapshot.index
+        _queueLabel.value = snapshot.label
+        _manualQueueActive.value = snapshot.manual
+        demanderControleFileUI()
     }
 
     private val videoListener = object : Player.Listener {
@@ -485,8 +518,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         _manualQueueActive.value = if (hasLiveQueue) _manualQueueActive.value else snapshot?.manualQueue ?: false
         queueRestored = true
+        playbackService?.let { service ->
+            if (!queueControlHandoff.isUiOwnershipRequested) adopterFileDuService(service)
+            if (!service.detachedQueueActive) brancherCommandesNotification(service)
+        }
         preferences.savePlaybackQueueSnapshot(
-            restored.songs.map { it.id }, restored.currentIndex, _queueLabel.value, _manualQueueActive.value
+            _queue.value.map { it.id }, _queueIndex.value, _queueLabel.value, _manualQueueActive.value
         )
     }
 
@@ -1147,6 +1184,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         queueControlHandoff.requestUiOwnership {
             playbackService?.returnQueueControlToUi()
         }
+        playbackService?.let(::brancherCommandesNotification)
     }
 
     fun playRandomPlaylist(playlist: Playlist) {
@@ -1320,6 +1358,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun seekTo(positionMs: Long) {
+        playbackService?.takeIf { it.detachedQueueActive }?.let { service ->
+            service.seekWhileDetached(positionMs)
+            return
+        }
         annulerCrossfade()
         crossfadeAttemptMediaId = null
         nextSongJob?.cancel()
@@ -1341,6 +1383,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun jouerSuivante(auto: Boolean = false) {
+        playbackService?.takeIf { it.detachedQueueActive }?.let { service ->
+            service.nextWhileDetached()
+            return
+        }
         annulerCrossfade()
         nextSongJob?.cancel()
         crossfadeAttemptMediaId = null
@@ -1451,6 +1497,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun jouerPrecedente() {
+        playbackService?.takeIf { it.detachedQueueActive }?.let { service ->
+            service.previousWhileDetached()
+            return
+        }
         annulerCrossfade()
         nextSongJob?.cancel()
         crossfadeAttemptMediaId = null
@@ -1504,6 +1554,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setModeLecture(mode: ModeLecture) {
+        modeLectureChoisiAvantConnexion = true
         if (_modeLecture.value != mode) {
             invaliderReservationFile()
             if (mode == ModeLecture.ALEATOIRE && !_manualQueueActive.value && _queue.value.isNotEmpty()) {
@@ -1518,6 +1569,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setModeRepetition(mode: ModeRepetition) {
+        repetitionChoisieAvantConnexion = true
         if (_modeRepetition.value != mode) {
             invaliderReservationFile()
         }
@@ -2318,6 +2370,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setThemeMode(mode: ThemeMode) = preferences.setThemeMode(mode)
 
+    fun setProfileDisplayName(name: String) = preferences.setProfileDisplayName(name)
+
+    fun setProfilePhotoUri(uri: String?) = preferences.setProfilePhotoUri(uri)
+
     fun setMusicSortOrder(order: MediaSortOrder) {
         preferences.setMusicSortOrder(order)
         _songs.value = sortSongs(_songs.value, order)
@@ -2580,6 +2636,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun verifierCrossfade(position: Long, duree: Long) {
+        if (playbackService?.detachedQueueActive == true) return
         if (!crossfadeActif.value) {
             if (crossfadeTicket != null) annulerCrossfade()
             return
@@ -2755,19 +2812,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         crossfadeTicket = null
         crossfadeReadyToCommit = false
         crossfadeTarget = null
-        playbackService?.sparePlayer?.let { entrant ->
+        val service = playbackService
+        service?.sparePlayer?.let { entrant ->
             listenerEntrant?.let(entrant::removeListener)
-            entrant.pause()
-            entrant.volume = 0f
-            entrant.stop()
-            entrant.clearMediaItems()
+            if (!service.detachedQueueActive) {
+                entrant.pause()
+                entrant.volume = 0f
+                entrant.stop()
+                entrant.clearMediaItems()
+            }
         }
         listenerEntrant = null
-        controller?.volume = 1f
+        if (service?.detachedQueueActive != true) controller?.volume = 1f
     }
 
     override fun onCleared() {
-        savePlaybackProgress()
+        if (playbackService?.detachedQueueActive != true) savePlaybackProgress()
         fermerLecteurVideo()
         if (wifiCallbackInscrit) runCatching { connectivity?.unregisterNetworkCallback(wifiCallback) }
         arreterPollingPosition()
@@ -2787,18 +2847,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (courante != null && queuePourService.none { it.id == courante.id }) {
             queuePourService = queuePourService + courante
         }
-        if (queuePourService.isNotEmpty()) {
+        if (queuePourService.isNotEmpty() && playbackService?.detachedQueueActive != true) {
             val indexCourant = courante?.let { song -> queuePourService.indexOfLast { it.id == song.id } }
                 ?.takeIf { it >= 0 }
                 ?: snapshot?.currentIndex
                 ?: _queueIndex.value.coerceAtLeast(0)
             playbackService?.takeOverQueue(
                 queue = queuePourService.map(::mediaItemPour),
+                songs = queuePourService,
+                library = _songs.value,
                 currentIndex = indexCourant,
                 label = _queueLabel.value.ifBlank { snapshot?.label ?: "File d’attente" },
                 repeatTrack = _modeRepetition.value == ModeRepetition.REPETER_MORCEAU,
                 repeatQueue = _modeRepetition.value == ModeRepetition.REPETER_FILE,
-                manualQueue = _manualQueueActive.value
+                manualQueue = _manualQueueActive.value,
+                mode = _modeLecture.value,
+                weight = preferences.ponderationNotes.value.toDouble(),
+                antiRepeat = preferences.antiRepetition.value,
+                discoveryFirst = preferences.decouvertePrioritaire.value
             )
         }
         playbackService?.setNotificationPlaybackCallbacks(null, null)

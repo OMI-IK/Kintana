@@ -1,5 +1,6 @@
 package com.omik.myapplication
 
+import com.omik.myapplication.data.model.ModeLecture
 import com.omik.myapplication.data.model.Song
 import com.omik.myapplication.engine.QueuePlayback
 import com.omik.myapplication.engine.QueuePlaybackState
@@ -24,6 +25,49 @@ class QueuePlaybackTest {
         assertEquals(2, QueuePlayback.nextIndex(size = 4, currentIndex = 1, repeatQueue = false))
         assertNull(QueuePlayback.nextIndex(size = 4, currentIndex = 3, repeatQueue = false))
         assertEquals(0, QueuePlayback.nextIndex(size = 4, currentIndex = 3, repeatQueue = true))
+    }
+
+    @Test
+    fun weightedSelectionMovesTheSameSongAndMediaItemAfterCurrentWithoutLosingEither() {
+        val songs = listOf(song(1), song(2), song(3), song(4))
+        val media = listOf("media-1", "media-2", "media-3", "media-4")
+        val songResult = QueuePlayback.placeChosenAfterCurrent(songs, currentIndex = 2, chosenIndex = 0)!!
+        val mediaResult = QueuePlayback.placeChosenAfterCurrent(media, currentIndex = 2, chosenIndex = 0)!!
+        assertEquals(listOf(2L, 3L, 1L, 4L), songResult.first.map { it.id })
+        assertEquals(listOf("media-2", "media-3", "media-1", "media-4"), mediaResult.first)
+        assertEquals(2, songResult.second)
+        assertEquals(songResult.second, mediaResult.second)
+
+        val selectedLater = QueuePlayback.placeChosenAfterCurrent(songs, currentIndex = 0, chosenIndex = 3)!!
+        assertEquals(listOf(1L, 4L, 2L, 3L), selectedLater.first.map { it.id })
+        assertEquals(1, selectedLater.second)
+        val single = QueuePlayback.placeChosenAfterCurrent(listOf(song(1)), 0, 0)!!
+        assertEquals(0, single.second)
+        assertNull(QueuePlayback.placeChosenAfterCurrent(songs, -1, 0))
+        assertNull(QueuePlayback.placeChosenAfterCurrent(songs, 0, 8))
+    }
+
+    @Test
+    fun detachedPlacementMatchesUiPlacementForEveryPairOfDistinctSongs() {
+        val songs = listOf(song(1), song(2), song(3), song(4))
+        for (current in songs.indices) for (chosen in songs.indices) {
+            val expected = QueuePlayback.placeNext(QueuePlaybackState(songs, current), songs[chosen], songs[current].id)
+            val actual = QueuePlayback.placeChosenAfterCurrent(songs, current, chosen)!!
+            assertEquals(expected.songs, actual.first)
+            assertEquals(expected.currentIndex, actual.second)
+        }
+    }
+
+    @Test
+    fun weightedDrawOnlyAppliesOutsideManualAndRepeatQueueModes() {
+        assertTrue(QueuePlayback.usesWeightedDraw(ModeLecture.SELON_MES_NOTES, false, false))
+        for (mode in ModeLecture.entries) {
+            assertFalse(QueuePlayback.usesWeightedDraw(mode, true, false))
+            assertFalse(QueuePlayback.usesWeightedDraw(mode, false, true))
+            if (mode != ModeLecture.SELON_MES_NOTES) {
+                assertFalse(QueuePlayback.usesWeightedDraw(mode, false, false))
+            }
+        }
     }
 
     @Test

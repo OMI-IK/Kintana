@@ -85,7 +85,9 @@ import com.omik.myapplication.ui.components.SongArtwork
 import com.omik.myapplication.ui.components.SongOptionsMenu
 import com.omik.myapplication.ui.components.ContentClassificationDialog
 import com.omik.myapplication.ui.components.FastScrollLazyColumn as LazyColumn
+import com.omik.myapplication.ui.theme.KintanaAtmosphere
 import com.omik.myapplication.ui.theme.KintanaBlanc
+import com.omik.myapplication.ui.theme.KintanaFondEcran
 import com.omik.myapplication.ui.theme.KintanaGrisPiste
 import com.omik.myapplication.ui.theme.KintanaGrisTexte
 import com.omik.myapplication.ui.theme.KintanaNoirBordure
@@ -182,11 +184,12 @@ fun EcranEnCours(
         if (isDragging) dragPositionRatio else (currentPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
     } else 0f
 
-    Box(modifier = modifier.fillMaxSize()) {
+    Box(modifier = modifier.fillMaxSize().background(KintanaNoirFond)) {
+        KintanaAtmosphere(Modifier.fillMaxSize())
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(KintanaNoirFond)
+                .background(KintanaFondEcran)
                 .padding(horizontal = 24.dp)
                 .verticalScroll(scrollState),
             horizontalAlignment = Alignment.CenterHorizontally
@@ -274,7 +277,12 @@ fun EcranEnCours(
                     .background(KintanaNoirSurfaceElevee),
                 contentAlignment = Alignment.Center
             ) {
-                SongArtwork(uri = song.albumArtUri, modifier = Modifier.fillMaxSize())
+                SongArtwork(
+                    uri = song.albumArtUri,
+                    modifier = Modifier.fillMaxSize(),
+                    showVinylFallback = true,
+                    rotateVinyl = isPlaying
+                )
             }
         }
 

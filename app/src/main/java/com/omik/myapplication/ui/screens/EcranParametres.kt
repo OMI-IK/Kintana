@@ -50,6 +50,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.omik.myapplication.ui.theme.KintanaBlanc
+import com.omik.myapplication.ui.theme.KintanaFondEcran
 import com.omik.myapplication.ui.theme.KintanaGrisTexte
 import com.omik.myapplication.ui.theme.KintanaNoirBordure
 import com.omik.myapplication.ui.theme.KintanaNoirFond
@@ -240,7 +241,7 @@ fun EcranParametres(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(KintanaNoirFond)
+            .background(KintanaFondEcran)
             .verticalScroll(scrollState)
             .padding(horizontal = 16.dp)
     ) {
@@ -279,31 +280,37 @@ fun EcranParametres(
                 fontWeight = FontWeight.SemiBold
             )
             Spacer(modifier = Modifier.height(8.dp))
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(22.dp))
                     .background(KintanaNoirSurface)
                     .border(1.dp, KintanaNoirBordure, RoundedCornerShape(22.dp))
-                    .padding(4.dp)
+                    .padding(4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                ThemeMode.entries.forEach { mode ->
-                    val selectionne = mode == themeMode
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(if (selectionne) KintanaOr else Color.Transparent)
-                            .clickable { onThemeChange(mode) }
-                            .padding(vertical = 9.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = mode.label,
-                            color = if (selectionne) KintanaNoirFond else KintanaBlanc,
-                            fontSize = 12.sp,
-                            fontWeight = if (selectionne) FontWeight.Bold else FontWeight.Medium
-                        )
+                ThemeMode.entries.chunked(2).forEach { groupe ->
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        groupe.forEach { mode ->
+                            val selectionne = mode == themeMode
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(if (selectionne) KintanaOr else Color.Transparent)
+                                    .clickable { onThemeChange(mode) }
+                                    .padding(vertical = 9.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = mode.label,
+                                    color = if (selectionne) KintanaNoirFond else KintanaBlanc,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    fontWeight = if (selectionne) FontWeight.Bold else FontWeight.Medium
+                                )
+                            }
+                        }
                     }
                 }
             }
