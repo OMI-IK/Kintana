@@ -2118,7 +2118,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _videoError.value = null
         _videoDurationMs.value = video.durationMs
         _videoPositionMs.value = 0L
-        if (startPlayback) mettreMusiqueEnPausePourVideo()
+        // L'ouverture de l'écran vidéo suspend toujours la musique, y compris
+        // pour une reprise restaurée ou une vidéo ouverte en pause.
+        mettreMusiqueEnPausePourVideo()
         videoStartJob = viewModelScope.launch {
             val saved = try {
                 startPositionMs ?: previousPosition ?: videoResumeRepository.positionFor(video.id)

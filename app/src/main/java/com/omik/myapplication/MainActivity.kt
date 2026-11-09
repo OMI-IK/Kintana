@@ -281,6 +281,9 @@ private fun KintanaNavigation(viewModel: MainViewModel) {
             val audioOnly by viewModel.videoAudioOnly.collectAsState()
             val repeat by viewModel.videoRepeat.collectAsState()
             val speed by viewModel.videoPlaybackSpeed.collectAsState()
+            val positionMs by viewModel.videoPositionMs.collectAsState()
+            val durationMs by viewModel.videoDurationMs.collectAsState()
+            val isPlaying by viewModel.isVideoPlaying.collectAsState()
             val enabled by viewModel.videoModuleEnabled.collectAsState()
             val selectedId = entry.savedStateHandle.get<Long>("currentVideoId") ?: entry.arguments?.getLong("id")
             LaunchedEffect(enabled, videos, currentVideo, selectedId) {
@@ -299,9 +302,12 @@ private fun KintanaNavigation(viewModel: MainViewModel) {
             EcranLecteurVideo(
                 video = currentVideo, player = player, error = videoError,
                 audioOnly = audioOnly, repeat = repeat, playbackSpeed = speed,
+                positionMs = positionMs, durationMs = durationMs, isPlaying = isPlaying,
                 onClose = { viewModel.fermerLecteurVideo(); navController.popBackStack() },
                 onPrevious = viewModel::jouerVideoPrecedente,
                 onNext = viewModel::jouerVideoSuivante,
+                onTogglePlayPause = viewModel::toggleVideoPlayPause,
+                onSeekTo = viewModel::seekVideoTo,
                 onSetRepeat = viewModel::setVideoRepeat,
                 onSetAudioOnly = viewModel::setVideoAudioOnly,
                 onSetSpeed = viewModel::setVideoPlaybackSpeed,
