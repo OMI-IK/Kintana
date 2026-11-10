@@ -55,6 +55,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -75,10 +76,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -91,6 +94,8 @@ import com.omik.myapplication.data.model.Song
 import com.omik.myapplication.data.model.Video
 import com.omik.myapplication.data.model.MediaSortOrder
 import com.omik.myapplication.data.model.MediaViewMode
+import com.omik.myapplication.data.model.ModeRepetition
+import com.omik.myapplication.engine.QueuePlayback
 import com.omik.myapplication.data.metadata.MediaStoreWritePermission
 import com.omik.myapplication.ui.IdentifiedMetadataTagWrite
 import com.omik.myapplication.ui.MainViewModel
@@ -103,8 +108,10 @@ import com.omik.myapplication.ui.components.MiniPlayerBar
 import com.omik.myapplication.ui.components.KintanaProfileAvatar
 import com.omik.myapplication.ui.components.KintanaProfileDrawerContent
 import com.omik.myapplication.ui.components.QueueBottomSheet
+import com.omik.myapplication.ui.QueuePresentation
 import com.omik.myapplication.ui.screens.EcranEnCours
 import com.omik.myapplication.ui.screens.EcranEnCoursActions
+import com.omik.myapplication.ui.screens.EcranLangue
 import com.omik.myapplication.ui.screens.EcranLecteurVideo
 import com.omik.myapplication.ui.screens.EcranMusique
 import com.omik.myapplication.ui.screens.EcranNotes
@@ -140,6 +147,7 @@ class MainActivity : ComponentActivity() {
 
     private val viewModel: MainViewModel by viewModels()
     private var scanBibliothequeLancee = false
+    private var notificationLaunchDetected by mutableStateOf(false)
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -161,6 +169,10 @@ class MainActivity : ComponentActivity() {
         viewModel.setDriveResolutionRequester { request -> driveResolutionLauncher.launch(request) }
 
         val ouvertureNotation = intent?.action == PlaybackService.ACTION_OPEN_NOTIFICATION_RATING
+        val ouvertureDepuisNotification = intent?.action == PlaybackService.ACTION_OPEN_FROM_MEDIA_NOTIFICATION
+        if (ouvertureDepuisNotification) PlaybackDiagnosticLog.event("notification_open", "source=onCreate")
+        notificationLaunchDetected = ouvertureNotation ||
+            ouvertureDepuisNotification
         if (ouvertureNotation) viewModel.ouvrirMiniLecteurDepuisNotification()
 
         setContent {
@@ -168,18 +180,31 @@ class MainActivity : ComponentActivity() {
             val splashSongs by viewModel.songs.collectAsState()
             KintanaTheme(themeMode = themeMode) {
                 var afficherEcranDemarrage by rememberSaveable {
-                    mutableStateOf(savedInstanceState == null && !ouvertureNotation)
+                    mutableStateOf(
+                        shouldShowLaunchSplash(
+                            isFreshLaunch = savedInstanceState == null,
+                            isNotificationLaunch = notificationLaunchDetected
+                        )
+                    )
                 }
+                var permissionsDemandeesAuLancement by remember { mutableStateOf(false) }
                 LaunchedEffect(Unit) {
                     if (audioPermissionAccordee() && !scanBibliothequeLancee) {
                         scanBibliothequeLancee = true
                         viewModel.rechargerBibliotheque()
                     }
-                    if (afficherEcranDemarrage) {
+                }
+                LaunchedEffect(afficherEcranDemarrage, notificationLaunchDetected) {
+                    if (notificationLaunchDetected) {
+                        afficherEcranDemarrage = false
+                    } else if (afficherEcranDemarrage) {
                         delay(2_650L)
                         afficherEcranDemarrage = false
                     }
-                    demanderPermissions()
+                    if (!afficherEcranDemarrage && !permissionsDemandeesAuLancement) {
+                        permissionsDemandeesAuLancement = true
+                        demanderPermissions()
+                    }
                 }
                 Crossfade(
                     targetState = afficherEcranDemarrage,
@@ -199,7 +224,12 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (intent.action == PlaybackService.ACTION_OPEN_FROM_MEDIA_NOTIFICATION) {
+            PlaybackDiagnosticLog.event("notification_open", "source=onNewIntent")
+            notificationLaunchDetected = true
+        }
         if (intent.action == PlaybackService.ACTION_OPEN_NOTIFICATION_RATING) {
+            notificationLaunchDetected = true
             viewModel.ouvrirMiniLecteurDepuisNotification()
         }
     }
@@ -349,6 +379,13 @@ private fun KintanaApp(viewModel: MainViewModel, onOpenVideo: (Video, VideoOpenM
     val queue by viewModel.queue.collectAsState()
     val queueIndex by viewModel.queueIndex.collectAsState()
     val queueLabel by viewModel.queueLabel.collectAsState()
+    val manualQueueActive by viewModel.manualQueueActive.collectAsState()
+    val tiragePondereActif = QueuePlayback.usesWeightedDraw(
+        mode = modeLecture,
+        manualQueue = manualQueueActive,
+        repeatQueue = modeRepetition == ModeRepetition.REPETER_FILE
+    )
+    val nombreCandidats = QueuePresentation.candidateCount(queue.size, queueIndex, tiragePondereActif)
     val lyrics by viewModel.lyrics.collectAsState()
 
     val videoResumes by viewModel.videoResumes.collectAsState()
@@ -362,6 +399,7 @@ private fun KintanaApp(viewModel: MainViewModel, onOpenVideo: (Video, VideoOpenM
     val videoQueue by viewModel.videoQueue.collectAsState()
 
     val themeMode by viewModel.themeMode.collectAsState()
+    val languagePreference by viewModel.languagePreference.collectAsState()
     val profileDisplayName by viewModel.profileDisplayName.collectAsState()
     val profilePhotoUri by viewModel.profilePhotoUri.collectAsState()
     val crossfadeActif by viewModel.crossfadeActif.collectAsState()
@@ -381,6 +419,7 @@ private fun KintanaApp(viewModel: MainViewModel, onOpenVideo: (Video, VideoOpenM
         initialValue = androidx.compose.material3.DrawerValue.Closed
     )
     val uiScope = rememberCoroutineScope()
+    var afficherPageLangue by rememberSaveable { mutableStateOf(false) }
     var afficherAPropos by remember { mutableStateOf(false) }
     var afficherProfilUtilisateur by remember { mutableStateOf(false) }
     var afficherCompteDrive by remember { mutableStateOf(false) }
@@ -498,6 +537,9 @@ private fun KintanaApp(viewModel: MainViewModel, onOpenVideo: (Video, VideoOpenM
     BackHandler(enabled = currentTab == 3) {
         viewModel.fermerParametres()
     }
+    BackHandler(enabled = afficherPageLangue) {
+        afficherPageLangue = false
+    }
     val appVersion = BuildConfig.VERSION_NAME
     fun closeProfileDrawer() {
         uiScope.launch { drawerState.close() }
@@ -523,10 +565,9 @@ private fun KintanaApp(viewModel: MainViewModel, onOpenVideo: (Video, VideoOpenM
             uiScope.launch { snackbarHostState.showSnackbar("Les réglages de notification Android n’ont pas pu être ouverts.") }
         }
     }
-    fun openLanguageAndTheme() {
+    fun openLanguage() {
         closeProfileDrawer()
-        viewModel.ouvrirParametres()
-        uiScope.launch { snackbarHostState.showSnackbar("Langue disponible : français. Le thème se règle dans la section Apparence.") }
+        afficherPageLangue = true
     }
     Box(
         modifier = Modifier
@@ -536,17 +577,18 @@ private fun KintanaApp(viewModel: MainViewModel, onOpenVideo: (Video, VideoOpenM
             .navigationBarsPadding()
     ) {
         KintanaAtmosphere(Modifier.fillMaxSize())
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         ModalNavigationDrawer(
             drawerState = drawerState,
             scrimColor = Color.Black.copy(alpha = 0.62f),
             drawerContent = {
                 ModalDrawerSheet(drawerContainerColor = KintanaNoirSurface) {
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                     KintanaProfileDrawerContent(
                         displayName = profileDisplayName,
                         photoUri = profilePhotoUri,
                         driveEmail = compteGoogle,
                         backupInProgress = sauvegardeEnCours,
-                        themeLabel = themeMode.label.lowercase(),
                         appVersion = appVersion,
                         onEditProfile = ::openProfileEditor,
                         onDriveBackup = {
@@ -555,7 +597,7 @@ private fun KintanaApp(viewModel: MainViewModel, onOpenVideo: (Video, VideoOpenM
                         },
                         onSettings = ::openAppSettings,
                         onNotifications = ::openNotificationSettings,
-                        onLanguageTheme = ::openLanguageAndTheme,
+                        onLanguage = ::openLanguage,
                         onHelp = {
                             closeProfileDrawer()
                             afficherAide = true
@@ -575,13 +617,16 @@ private fun KintanaApp(viewModel: MainViewModel, onOpenVideo: (Video, VideoOpenM
                             } else confirmerDeconnexionGoogle = true
                         }
                     )
+                    }
                 }
             }
         ) {
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Scaffold(
             containerColor = KintanaFondEcran,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             bottomBar = {
+                if (!afficherPageLangue) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -605,6 +650,7 @@ private fun KintanaApp(viewModel: MainViewModel, onOpenVideo: (Video, VideoOpenM
                         videoEnabled = videoModuleEnabled
                     )
                 }
+                }
             }
         ) { innerPadding ->
             Box(
@@ -612,7 +658,13 @@ private fun KintanaApp(viewModel: MainViewModel, onOpenVideo: (Video, VideoOpenM
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                when (currentTab) {
+                if (afficherPageLangue) {
+                    EcranLangue(
+                        languagePreference = languagePreference,
+                        onLanguageChange = viewModel::setLanguagePreference,
+                        onBackClick = { afficherPageLangue = false }
+                    )
+                } else when (currentTab) {
                     0 -> EcranMusique(
                         songs = songs,
                         selectedSubTab = selectedSubTab,
@@ -738,6 +790,8 @@ private fun KintanaApp(viewModel: MainViewModel, onOpenVideo: (Video, VideoOpenM
             }
         }
         }
+        }
+        }
 
         AnimatedVisibility(
             visible = isNowPlayingExpanded && currentSong != null,
@@ -753,7 +807,8 @@ private fun KintanaApp(viewModel: MainViewModel, onOpenVideo: (Video, VideoOpenM
                 modeLecture = modeLecture,
                 modeRepetition = modeRepetition,
                 paroles = lyrics,
-                nombreFile = queue.size,
+                nombreFile = if (tiragePondereActif) nombreCandidats else queue.size,
+                tiragePondereActif = tiragePondereActif,
                 sleepTimerRemainingSeconds = sleepTimerRemainingSeconds,
                 customCategories = customCategories,
                 equalizerEnabled = equalizerEnabled,
@@ -1221,6 +1276,7 @@ private fun KintanaApp(viewModel: MainViewModel, onOpenVideo: (Video, VideoOpenM
             file = queue,
             indexCourant = queueIndex,
             libelle = queueLabel,
+            tiragePondereActif = tiragePondereActif,
             onDismiss = { fileOuverte = false },
             onSelect = { index ->
                 viewModel.jouerDepuisFile(index)

@@ -44,6 +44,11 @@ class PreferencesKintana(context: Context) {
     private val _profilePhotoUri = MutableStateFlow(prefs.getString(CLE_PROFILE_PHOTO_URI, null))
     val profilePhotoUri: StateFlow<String?> = _profilePhotoUri.asStateFlow()
 
+    private val _languagePreference = MutableStateFlow(
+        LanguagePreference.fromStored(prefs.getString(CLE_LANGUE, null))
+    )
+    val languagePreference: StateFlow<LanguagePreference> = _languagePreference.asStateFlow()
+
     private val _themeMode = MutableStateFlow(
         ThemeMode.entries.firstOrNull { it.name == prefs.getString(CLE_THEME, null) }
             ?: ThemeMode.SOMBRE
@@ -152,6 +157,11 @@ class PreferencesKintana(context: Context) {
     fun setThemeMode(mode: ThemeMode) {
         prefs.edit().putString(CLE_THEME, mode.name).apply()
         _themeMode.value = mode
+    }
+
+    fun setLanguagePreference(language: LanguagePreference) {
+        prefs.edit().putString(CLE_LANGUE, language.name).apply()
+        _languagePreference.value = language
     }
 
     fun setCrossfadeActif(actif: Boolean) {
@@ -370,6 +380,7 @@ class PreferencesKintana(context: Context) {
         private const val NOM_FICHIER_RESEAU = "kintana_network_settings"
 
         private const val CLE_THEME = "theme"
+        private const val CLE_LANGUE = "language_preference"
         private const val CLE_CROSSFADE = "crossfade_actif"
         private const val CLE_CROSSFADE_DUREE = "crossfade_duree"
         private const val CLE_EQUALIZER_ACTIF = "equalizer_actif"

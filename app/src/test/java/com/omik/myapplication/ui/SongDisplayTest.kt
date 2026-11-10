@@ -83,6 +83,52 @@ class SongDisplayTest {
         assertEquals("Artiste", song.displaySubtitle())
     }
 
+    @Test
+    fun unknownSentinelsAreFriendlyOnlyInAutomaticDisplayFields() {
+        val automatic = song(title = "<unknown>", artist = "Unknown Artist", album = "Unknown Album")
+
+        val display = automatic.displayMetadata()
+
+        assertEquals("Titre inconnu", display.title)
+        assertEquals("Artiste inconnu", display.artist)
+        assertNull(display.album)
+        assertEquals("<unknown>", automatic.title)
+        assertEquals("Unknown Artist", automatic.artist)
+        assertEquals("Unknown Album", automatic.album)
+    }
+
+    @Test
+    fun audioExtensionAndEmptyQualityMarkersAreRemovedVisually() {
+        val automatic = song(
+            title = "Hira_Vao (256k) [HD] Official Audio.mp3",
+            artist = "Mpanakanto"
+        )
+
+        assertEquals("Hira Vao", automatic.displayTitle())
+        assertEquals("Hira_Vao (256k) [HD] Official Audio.mp3", automatic.title)
+    }
+
+    @Test
+    fun filenameTrackSentinelIsNotShownAsATitle() {
+        val automatic = song(title = "Track 001", artist = "Mpanakanto")
+
+        assertEquals("Titre inconnu", automatic.displayTitle())
+        assertEquals("Track 001", automatic.title)
+    }
+
+    @Test
+    fun manuallyEditedSentinelsAndFilenameMarkersRemainExactlyAsEntered() {
+        val manual = song(
+            title = "Track 01 Official Audio.mp3",
+            artist = "Unknown Artist",
+            titleManuallyEdited = true,
+            artistManuallyEdited = true
+        )
+
+        assertEquals("Track 01 Official Audio.mp3", manual.displayTitle())
+        assertEquals("Unknown Artist", manual.displayArtist())
+    }
+
     private fun song(
         title: String,
         artist: String,

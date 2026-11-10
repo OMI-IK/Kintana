@@ -133,6 +133,7 @@ fun EcranEnCours(
     modeRepetition: ModeRepetition,
     paroles: LyricsUiState,
     nombreFile: Int,
+    tiragePondereActif: Boolean = false,
     sleepTimerRemainingSeconds: Int?,
     customCategories: List<CustomCategory>,
     equalizerEnabled: Boolean,
@@ -512,7 +513,11 @@ fun EcranEnCours(
                     IconButton(onClick = onQueueClick) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.QueueMusic,
-                            contentDescription = "Ouvrir la file d'attente",
+                            contentDescription = if (tiragePondereActif) {
+                                "Ouvrir les candidats du tirage pondéré"
+                            } else {
+                                "Ouvrir la file d'attente"
+                            },
                             tint = if (nombreFile > 0) KintanaOr else KintanaGrisTexte,
                             modifier = Modifier.size(24.dp)
                         )
@@ -536,7 +541,7 @@ fun EcranEnCours(
                     }
                 }
                 Text(
-                    text = "File",
+                    text = if (tiragePondereActif) "Tirage" else "File",
                     color = if (nombreFile > 0) KintanaOr else KintanaGrisTexte,
                     fontSize = 9.sp
                 )

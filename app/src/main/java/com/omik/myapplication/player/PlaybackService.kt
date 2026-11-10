@@ -1,12 +1,15 @@
 package com.omik.myapplication.player
 
+import android.app.ActivityManager
 import android.app.PendingIntent
 import android.content.Intent
 import android.media.audiofx.Equalizer
 import android.os.Binder
 import android.os.Bundle
+import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -24,6 +27,7 @@ import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.omik.myapplication.MainActivity
+import com.omik.myapplication.PlaybackDiagnosticLog
 import com.omik.myapplication.data.model.ModeLecture
 import com.omik.myapplication.data.model.ModeRepetition
 import com.omik.myapplication.data.model.Song
@@ -47,6 +51,7 @@ class PlaybackService : MediaSessionService() {
     companion object {
         const val LOCAL_BIND_ACTION = "com.omik.myapplication.player.LOCAL_BIND"
         const val ACTION_OPEN_NOTIFICATION_RATING = "com.omik.myapplication.action.RATE_CURRENT_TRACK"
+        const val ACTION_OPEN_FROM_MEDIA_NOTIFICATION = "com.omik.myapplication.action.OPEN_FROM_MEDIA_NOTIFICATION"
         private const val ACTION_NOTIFICATION_PREVIOUS = "com.omik.myapplication.action.NOTIFICATION_PREVIOUS"
         private const val ACTION_NOTIFICATION_NEXT = "com.omik.myapplication.action.NOTIFICATION_NEXT"
         private const val ACTION_NOTIFICATION_SEEK_BACK = "com.omik.myapplication.action.NOTIFICATION_SEEK_BACK"
@@ -66,6 +71,8 @@ class PlaybackService : MediaSessionService() {
     private lateinit var audioAttributes: AudioAttributes
     private var mediaSession: MediaSession? = null
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val mainThreadHandler = Handler(Looper.getMainLooper())
+    private var serviceCreatedAtElapsedMs = 0L
     private val playbackPreferences by lazy { PreferencesKintana(this) }
     private val detachedOrchestrator by lazy { OrchestrateurLecture(this) }
     private var detachedQueue: List<MediaItem>? = null
@@ -255,8 +262,28 @@ class PlaybackService : MediaSessionService() {
         return if (intent?.action == LOCAL_BIND_ACTION) localBinder else super.onBind(intent)
     }
 
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val result = super.onStartCommand(intent, flags, startId)
+        PlaybackDiagnosticLog.event(
+            "service_start",
+            "startId=$startId flags=$flags hasIntent=${intent != null} " +
+                "playbackOngoing=$isPlaybackOngoing foreground=${foregroundStateForDiagnostics()}"
+        )
+        return result
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        PlaybackDiagnosticLog.event(
+            "task_removed",
+            "playbackOngoing=$isPlaybackOngoing foreground=${foregroundStateForDiagnostics()}"
+        )
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onCreate() {
         super.onCreate()
+        serviceCreatedAtElapsedMs = SystemClock.elapsedRealtime()
+        PlaybackDiagnosticLog.event("service_create", "foreground=${foregroundStateForDiagnostics()}")
 
         setMediaNotificationProvider(KintanaNotificationProvider())
         audioAttributes = AudioAttributes.Builder()
@@ -271,6 +298,7 @@ class PlaybackService : MediaSessionService() {
             this,
             0,
             Intent(this, MainActivity::class.java).apply {
+                action = ACTION_OPEN_FROM_MEDIA_NOTIFICATION
                 flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             },
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
@@ -289,12 +317,27 @@ class PlaybackService : MediaSessionService() {
             .build()
             .apply { setSeekParameters(SeekParameters.EXACT) }
         player.addListener(object : androidx.media3.common.Player.Listener {
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                PlaybackDiagnosticLog.playWhenReadyChanged(playerRole(player), playWhenReady, reason)
+            }
+
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
                 attachEqualizer(player, audioSessionId)
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
+                PlaybackDiagnosticLog.playbackStateChanged(
+                    playerRole(player),
+                    playbackState,
+                    player.playWhenReady,
+                    player.currentPosition.coerceAtLeast(0L),
+                    player.playbackSuppressionReason
+                )
                 if (playbackState == Player.STATE_ENDED) gererFinDeFileDetachee(player)
+            }
+
+            override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) {
+                PlaybackDiagnosticLog.suppressionReasonChanged(playerRole(player), playbackSuppressionReason)
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -650,6 +693,10 @@ class PlaybackService : MediaSessionService() {
 
     /** The foreground UI resumes queue management; it will send a fresh snapshot on exit. */
     fun returnQueueControlToUi() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainThreadHandler.post { returnQueueControlToUi() }
+            return
+        }
         detachedQueue = null
         detachedGeneration++
         detachedNextJob?.cancel()
@@ -865,7 +912,32 @@ class PlaybackService : MediaSessionService() {
         return mediaSession
     }
 
+    override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
+        PlaybackDiagnosticLog.event(
+            "notification_update",
+            "foregroundRequired=$startInForegroundRequired foreground=${foregroundStateForDiagnostics()}"
+        )
+        super.onUpdateNotification(session, startInForegroundRequired)
+    }
+
     override fun onDestroy() {
+        val positionMs = if (::activePlayer.isInitialized) activePlayer.currentPosition.coerceAtLeast(0L) else -1L
+        val playWhenReady = if (::activePlayer.isInitialized) activePlayer.playWhenReady else false
+        val playbackState = if (::activePlayer.isInitialized) {
+            PlaybackDiagnosticLog.playbackStateName(activePlayer.playbackState)
+        } else {
+            "uninitialized"
+        }
+        val durationMs = if (serviceCreatedAtElapsedMs > 0L) {
+            (SystemClock.elapsedRealtime() - serviceCreatedAtElapsedMs).coerceAtLeast(0L)
+        } else {
+            -1L
+        }
+        PlaybackDiagnosticLog.event(
+            "service_destroy",
+            "durationMs=$durationMs positionMs=$positionMs playWhenReady=$playWhenReady " +
+                "playbackState=$playbackState foreground=${foregroundStateForDiagnostics()}"
+        )
         arreterCrossfadeDetache()
         serviceScope.cancel()
         releaseVideoPlayer()
@@ -882,5 +954,26 @@ class PlaybackService : MediaSessionService() {
             inactivePlayer.release()
         }
         super.onDestroy()
+    }
+
+    private fun playerRole(player: ExoPlayer): String = when {
+        ::activePlayer.isInitialized && player === activePlayer -> "active"
+        ::inactivePlayer.isInitialized && player === inactivePlayer -> "inactive"
+        else -> "unknown"
+    }
+
+    private fun foregroundStateForDiagnostics(): String {
+        if (!PlaybackDiagnosticLog.enabled) return "disabled"
+        return try {
+            val runningService = getSystemService(ActivityManager::class.java)
+                ?.getRunningServices(Int.MAX_VALUE)
+                ?.firstOrNull {
+                    it.service?.className == PlaybackService::class.java.name &&
+                        it.service?.packageName == packageName
+                }
+            runningService?.foreground?.toString() ?: "unknown"
+        } catch (_: Exception) {
+            "unknown"
+        }
     }
 }

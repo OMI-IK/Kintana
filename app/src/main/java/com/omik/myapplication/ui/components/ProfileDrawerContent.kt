@@ -83,13 +83,12 @@ fun KintanaProfileDrawerContent(
     photoUri: String?,
     driveEmail: String?,
     backupInProgress: Boolean,
-    themeLabel: String,
     appVersion: String,
     onEditProfile: () -> Unit,
     onDriveBackup: () -> Unit,
     onSettings: () -> Unit,
     onNotifications: () -> Unit,
-    onLanguageTheme: () -> Unit,
+    onLanguage: () -> Unit,
     onHelp: () -> Unit,
     onPrivacy: () -> Unit,
     onAbout: () -> Unit,
@@ -154,7 +153,7 @@ fun KintanaProfileDrawerContent(
             ProfileMenuRow(Icons.Default.Person, "Profil utilisateur", "Nom et photo conservés sur cet appareil", onEditProfile)
             ProfileMenuRow(Icons.Default.Settings, "Réglages", "Préférences de lecture et de l’application", onSettings)
             ProfileMenuRow(Icons.Default.Notifications, "Notifications", "Ouvrir les réglages de notification Android", onNotifications)
-            ProfileMenuRow(Icons.Default.Language, "Langue & thème", "Français · Thème $themeLabel", onLanguageTheme)
+            ProfileMenuRow(Icons.Default.Language, "Langue", "Choisir la langue de l’application", onLanguage)
             ProfileMenuRow(Icons.Default.Help, "Aide & support", "Guide rapide et questions fréquentes", onHelp)
             ProfileMenuRow(Icons.Default.Shield, "Conditions & confidentialité", "Données locales et services facultatifs", onPrivacy)
             ProfileMenuRow(Icons.Default.Info, "À propos", "Version $appVersion", onAbout, showDivider = false)

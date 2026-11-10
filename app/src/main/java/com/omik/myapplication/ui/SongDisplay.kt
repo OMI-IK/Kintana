@@ -1,6 +1,8 @@
 package com.omik.myapplication.ui
 
 import com.omik.myapplication.data.model.Song
+import java.text.Normalizer
+import java.util.Locale
 
 /** Textes prêts à afficher; ne remplace jamais les métadonnées enregistrées dans Song ou les fichiers. */
 data class SongDisplay(
@@ -13,13 +15,18 @@ data class SongDisplay(
 }
 
 fun Song.displayMetadata(): SongDisplay {
-    val artisteInconnu = artist.estArtisteInconnuPourAffichage()
-    val titreNettoyePourSeparation = if (titleManuallyEdited) title else cleanAutomaticTitle(title)
-    val separation = if (!titleManuallyEdited && !artistManuallyEdited && artisteInconnu) {
+    val artisteInconnu = !artistManuallyEdited && artist.estArtisteInconnuPourAffichage()
+    val titreInconnu = !titleManuallyEdited && title.estTitreInconnuPourAffichage()
+    val titreNettoyePourSeparation = when {
+        titleManuallyEdited || titreInconnu -> title
+        else -> cleanAutomaticTitle(title)
+    }
+    val separation = if (!titleManuallyEdited && !artistManuallyEdited && artisteInconnu && !titreInconnu) {
         splitArtistTitle(titreNettoyePourSeparation)
     } else null
     val titreAffiche = when {
         titleManuallyEdited -> title
+        titreInconnu -> "Titre inconnu"
         else -> cleanAutomaticTitle(separation?.second ?: title)
     }
     val artisteAffiche = when {
@@ -28,18 +35,23 @@ fun Song.displayMetadata(): SongDisplay {
         artisteInconnu -> "Artiste inconnu"
         else -> cleanAutomaticTitle(artist).ifBlank { "Artiste inconnu" }
     }
-    val albumAffiche = album.trim().takeIf { it.isNotEmpty() && !it.equals("download", ignoreCase = true) }
+    val albumAffiche = album.trim().takeIf {
+        it.isNotEmpty() && !it.equals("download", ignoreCase = true) && !it.estSentinelleMetadata()
+    }
     return SongDisplay(titreAffiche, artisteAffiche, albumAffiche)
 }
 
-private fun String.estArtisteInconnuPourAffichage(): Boolean {
-    val value = trim()
-    return value.isBlank() ||
-        value.equals("Artiste inconnu", ignoreCase = true) ||
-        value.equals("<unknown>", ignoreCase = true) ||
-        value.equals("unknown", ignoreCase = true) ||
-        Regex("(?i)^freefiremichel\\d*$").matches(value)
-}
+private fun String.estArtisteInconnuPourAffichage(): Boolean =
+    isBlank() || estSentinelleMetadata() || Regex("(?i)^freefiremichel\\d*$").matches(trim())
+
+private fun String.estTitreInconnuPourAffichage(): Boolean =
+    estSentinelleMetadata() || Regex("(?i)^(?:track|piste)\\s*0*\\d{1,3}$").matches(trim())
+
+private fun String.estSentinelleMetadata(): Boolean = normalizedSentinel(this) in DISPLAY_SENTINELS
+
+private fun normalizedSentinel(value: String): String = Normalizer
+    .normalize(value.trim().lowercase(Locale.ROOT), Normalizer.Form.NFD)
+    .filter { it.isLetterOrDigit() && Character.getType(it) != Character.NON_SPACING_MARK.toInt() }
 
 fun Song.displayTitle(): String = displayMetadata().title
 fun Song.displayArtist(): String = displayMetadata().artist
@@ -51,6 +63,8 @@ internal fun cleanAutomaticTitle(value: String): String {
     var cleaned = value.replace('_', ' ')
     DISPLAY_NOISE.forEach { pattern -> cleaned = pattern.replace(cleaned, " ") }
     return cleaned
+        .replace(Regex("\\(\\s*\\)"), " ")
+        .replace(Regex("\\[\\s*]"), " ")
         .replace(Regex("\\s+"), " ")
         .trim { it.isWhitespace() || it == '|' || it == '·' || it == '–' || it == '—' || it == '-' }
 }
@@ -62,10 +76,18 @@ private fun splitArtistTitle(value: String): Pair<String, String>? {
     return if (artiste.isNotEmpty() && titre.isNotEmpty()) artiste to titre else null
 }
 
+private val DISPLAY_SENTINELS = setOf(
+    "unknown", "unknownartist", "unknownalbum", "unknowntitle", "unknowntrack",
+    "artistunknown", "albumunknown", "titleunknown", "inconnu", "artisteinconnu",
+    "albuminconnu", "titrenconnu", "titreinconnu", "pisteinconnue", "sansartiste",
+    "sansalbum", "na"
+)
+
 private val DISPLAY_NOISE = listOf(
     Regex("(?i)\\(\\s*\\d{2,4}\\s*k(?:bps)?\\s*\\)"),
     Regex("(?i)\\b(?:official\\s+(?:music\\s+|lyrics?\\s+)?|(?:music|lyrics?)\\s+)video\\b"),
     Regex("(?i)\\bofficial\\s+(?:lyrics?\\s+)?audio\\b"),
-    Regex("(?i)\\[[^\\]]*(?:\\d{3,4}p|4k|hd|hq|\\d+\\s?kbps)[^\\]]*\\]"),
-    Regex("(?i)\\(\\s*(?:\\d{3,4}p|4k|hd|hq|\\d+\\s?kbps)\\s*\\)")
+    Regex("(?i)\\[[^\\]]*(?:\\d{3,4}p|4k|hd|hq|\\d+\\s?kbps)[^\\]]*]"),
+    Regex("(?i)\\(\\s*(?:\\d{3,4}p|4k|hd|hq|\\d+\\s?kbps)\\s*\\)"),
+    Regex("(?i)\\s*\\.(?:mp3|m4a|aac|flac|wav|ogg|opus|wma)\\s*$")
 )

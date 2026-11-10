@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.os.Build
 import android.os.IBinder
+import android.os.Looper
 import android.media.MediaScannerConnection
 import android.net.ConnectivityManager
 import android.net.Network
@@ -27,6 +28,8 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
+import com.google.common.util.concurrent.MoreExecutors
+import com.omik.myapplication.PlaybackDiagnosticLog
 import com.omik.myapplication.data.db.KintanaDb
 import com.omik.myapplication.data.backup.KintanaLocalBackup
 import com.omik.myapplication.data.cloud.DriveAppDataBackupRepository
@@ -70,6 +73,7 @@ import com.omik.myapplication.data.recognition.CoverArtArchiveClient
 import com.omik.myapplication.data.recognition.MusicBrainzLookupClient
 import com.omik.myapplication.data.recognition.MusicBrainzResult
 import com.omik.myapplication.data.scanner.MediaStoreScanner
+import com.omik.myapplication.data.settings.LanguagePreference
 import com.omik.myapplication.data.settings.PreferencesKintana
 import com.omik.myapplication.data.video.VideoResumeRepository
 import com.omik.myapplication.engine.OrchestrateurLecture
@@ -177,6 +181,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // Réglages persistants
     val themeMode = preferences.themeMode
+    val languagePreference = preferences.languagePreference
     val profileDisplayName = preferences.profileDisplayName
     val profilePhotoUri = preferences.profilePhotoUri
     val crossfadeActif = preferences.crossfadeActif
@@ -268,6 +273,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _queueLabel = MutableStateFlow("File d'attente")
     val queueLabel = _queueLabel.asStateFlow()
     private val _manualQueueActive = MutableStateFlow(false)
+    val manualQueueActive = _manualQueueActive.asStateFlow()
 
     // Paroles
     private val _lyrics = MutableStateFlow<LyricsUiState>(LyricsUiState.Vide)
@@ -358,7 +364,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val connexionService = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
-            val service = (binder as? PlaybackService.LocalBinder)?.service ?: return
+            val service = (binder as? PlaybackService.LocalBinder)?.service
+            if (service == null) {
+                PlaybackDiagnosticLog.event("service_link", "connected=true binderValid=false")
+                return
+            }
+            PlaybackDiagnosticLog.event(
+                "service_link",
+                "connected=true binderValid=true positionMs=${service.currentPlayer.currentPosition.coerceAtLeast(0L)} " +
+                    "playWhenReady=${service.currentPlayer.playWhenReady} " +
+                    "playbackState=${PlaybackDiagnosticLog.playbackStateName(service.currentPlayer.playbackState)}"
+            )
             playbackService = service
             val modesDetaches = service.detachedPlaybackModes()
             val fileDejaChoisie = queueControlHandoff.isUiOwnershipRequested
@@ -389,6 +405,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
+            PlaybackDiagnosticLog.event("service_link", "connected=false reason=service_disconnected")
             annulerCrossfade()
             playbackService?.setNotificationPlaybackCallbacks(null, null)
             lecteurObserve?.let { lecteur -> listenerLecteur?.let(lecteur::removeListener) }
@@ -418,6 +435,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun adopterFileDuService(service: PlaybackService) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            viewModelScope.launch(Dispatchers.Main.immediate) { adopterFileDuService(service) }
+            return
+        }
         val snapshot = service.detachedQueueSnapshot() ?: return
         val songsById = _songs.value.associateBy { it.id }
         _queue.value = snapshot.songs.map { songsById[it.id] ?: it }
@@ -492,7 +513,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun restaurerFileDepuisPreferences(library: List<Song>) {
+    private suspend fun restaurerFileDepuisPreferences(library: List<Song>) {
         if (queueRestored) return
         val snapshot = preferences.getPlaybackQueueSnapshot()
         val current = _currentSong.value
@@ -518,9 +539,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         _manualQueueActive.value = if (hasLiveQueue) _manualQueueActive.value else snapshot?.manualQueue ?: false
         queueRestored = true
-        playbackService?.let { service ->
-            if (!queueControlHandoff.isUiOwnershipRequested) adopterFileDuService(service)
-            if (!service.detachedQueueActive) brancherCommandesNotification(service)
+        withContext(Dispatchers.Main.immediate) {
+            playbackService?.let { service ->
+                if (!queueControlHandoff.isUiOwnershipRequested) adopterFileDuService(service)
+                if (!service.detachedQueueActive) brancherCommandesNotification(service)
+            }
         }
         preferences.savePlaybackQueueSnapshot(
             _queue.value.map { it.id }, _queueIndex.value, _queueLabel.value, _manualQueueActive.value
@@ -1023,7 +1046,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // Keep a MediaController connected so MediaSessionService registers the session and
         // manages the notification. App commands use the same service players on the main looper.
         val token = SessionToken(application, ComponentName(application, PlaybackService::class.java))
-        controllerFuture = MediaController.Builder(application, token).buildAsync()
+        val mediaControllerBuilder = MediaController.Builder(application, token)
+        if (PlaybackDiagnosticLog.enabled) {
+            mediaControllerBuilder.setListener(object : MediaController.Listener {
+                override fun onDisconnected(controller: MediaController) {
+                    PlaybackDiagnosticLog.event("media_controller_link", "connected=false reason=disconnected")
+                }
+            })
+        }
+        val mediaControllerFuture = mediaControllerBuilder.buildAsync()
+        controllerFuture = mediaControllerFuture
+        if (PlaybackDiagnosticLog.enabled) {
+            mediaControllerFuture.addListener(
+                {
+                    val outcome = try {
+                        mediaControllerFuture.get()
+                        "connected=true"
+                    } catch (error: Exception) {
+                        "connected=false error=${error.javaClass.simpleName}"
+                    }
+                    PlaybackDiagnosticLog.event("media_controller_link", outcome)
+                },
+                MoreExecutors.directExecutor()
+            )
+        }
         serviceLie = application.bindService(
             Intent(application, PlaybackService::class.java).setAction(PlaybackService.LOCAL_BIND_ACTION),
             connexionService,
@@ -1032,7 +1078,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun observerLecteur(lecteur: ExoPlayer) {
-        lecteurObserve?.let { ancien -> listenerLecteur?.let(ancien::removeListener) }
+        lecteurObserve?.let { ancien ->
+            listenerLecteur?.let(ancien::removeListener)
+            PlaybackDiagnosticLog.event("player_observer_detached", "reason=replaced")
+        }
         lecteurObserve = lecteur
         val listener = object : Player.Listener {
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
@@ -1095,6 +1144,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         listenerLecteur = listener
         lecteur.addListener(listener)
+        PlaybackDiagnosticLog.event("player_observer_attached")
         if (lecteur.isPlaying) demarrerPollingPosition()
     }
 
@@ -1181,6 +1231,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun demanderControleFileUI() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            viewModelScope.launch(Dispatchers.Main.immediate) { demanderControleFileUI() }
+            return
+        }
         queueControlHandoff.requestUiOwnership {
             playbackService?.returnQueueControlToUi()
         }
@@ -1257,6 +1311,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun lecteurMorceau(song: Song, startPositionMs: Long = 0L, startPlayback: Boolean = true) {
+        PlaybackDiagnosticLog.resumePosition(startPositionMs, startPlayback)
         val ancienne = _currentSong.value
         annulerCrossfade()
         nextSongJob?.cancel()
@@ -2372,6 +2427,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setThemeMode(mode: ThemeMode) = preferences.setThemeMode(mode)
 
+    fun setLanguagePreference(language: LanguagePreference) = preferences.setLanguagePreference(language)
+
     fun setProfileDisplayName(name: String) = preferences.setProfileDisplayName(name)
 
     fun setProfilePhotoUri(uri: String?) = preferences.setProfilePhotoUri(uri)
@@ -2872,6 +2929,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         playbackService?.setNotificationPlaybackCallbacks(null, null)
         if (serviceLie) getApplication<Application>().unbindService(connexionService)
         playbackService = null
+        PlaybackDiagnosticLog.event("media_controller_detach_requested")
         controllerFuture?.let { MediaController.releaseFuture(it) }
     }
 }

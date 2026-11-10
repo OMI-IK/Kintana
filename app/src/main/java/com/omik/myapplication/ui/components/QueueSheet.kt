@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -32,6 +33,7 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -56,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.omik.myapplication.data.model.Song
+import com.omik.myapplication.ui.QueuePresentation
 import com.omik.myapplication.ui.displayArtist
 import com.omik.myapplication.ui.displayTitle
 import com.omik.myapplication.ui.theme.KintanaBlanc
@@ -74,6 +77,7 @@ fun QueueBottomSheet(
     file: List<Song>,
     indexCourant: Int,
     libelle: String,
+    tiragePondereActif: Boolean = false,
     onDismiss: () -> Unit,
     onSelect: (Int) -> Unit,
     onVider: () -> Unit,
@@ -83,6 +87,7 @@ fun QueueBottomSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val snackbarHostState = remember { SnackbarHostState() }
+    val presentation = QueuePresentation.from(libelle, file.size, indexCourant, tiragePondereActif)
     val coroutineScope = rememberCoroutineScope()
     val density = LocalDensity.current
     val seuilBalayage = with(density) { 76.dp.toPx() }
@@ -119,16 +124,19 @@ fun QueueBottomSheet(
                     Spacer(modifier = Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = libelle,
+                            text = presentation.title,
                             color = KintanaBlanc,
                             fontSize = 17.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "${file.size} morceau(x) dans la file",
+                            text = presentation.detail,
                             color = KintanaGrisTexte,
                             fontSize = 12.sp
                         )
+                        presentation.source?.let { source ->
+                            Text(text = source, color = KintanaGrisTexte, fontSize = 10.sp)
+                        }
                     }
                     IconButton(onClick = onVider) {
                         Icon(
@@ -156,7 +164,11 @@ fun QueueBottomSheet(
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = "La file d'attente est vide.\nLancez un morceau depuis la bibliothèque.",
+                            text = if (tiragePondereActif) {
+                                "Aucun candidat dans cette source de tirage."
+                            } else {
+                                "La file d'attente est vide.\nLancez un morceau depuis la bibliothèque."
+                            },
                             color = KintanaGrisTexte,
                             fontSize = 13.sp
                         )
@@ -292,6 +304,13 @@ fun QueueBottomSheet(
                                                 tint = KintanaOr,
                                                 modifier = Modifier.size(18.dp)
                                             )
+                                        } else if (tiragePondereActif) {
+                                            Icon(
+                                                imageVector = Icons.Default.Shuffle,
+                                                contentDescription = "Candidat du tirage",
+                                                tint = KintanaGrisTexte,
+                                                modifier = Modifier.size(16.dp)
+                                            )
                                         } else {
                                             Text(
                                                 text = "${index + 1}",
@@ -324,6 +343,12 @@ fun QueueBottomSheet(
                                         color = KintanaGrisTexte,
                                         fontSize = 11.sp
                                     )
+
+                                    if (tiragePondereActif) {
+                                        TextButton(onClick = { onSelectActuel(index) }) {
+                                            Text("Choisir", color = KintanaOr, fontSize = 11.sp)
+                                        }
+                                    }
 
                                     Box(
                                         modifier = Modifier.size(36.dp),
