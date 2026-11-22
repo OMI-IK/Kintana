@@ -9,19 +9,14 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-/**
- * Chef d'orchestre de la lecture et de l'alimentation de la file d'attente.
- */
+/** Chef d'orchestre de la lecture et de l'alimentation de la file d'attente. */
 class OrchestrateurLecture(context: Context) {
 
-    private val appContext = context.applicationContext
     private val db = KintanaDb.getInstance(context)
     val insistance = GestionnaireInsistance(db)
     private val mutex = Mutex()
 
-    /**
-     * Choisit la chanson suivante selon le mode sélectionné.
-     */
+    /** Choisit la chanson suivante selon le mode sélectionné. */
     suspend fun choisirSuivante(
         mode: ModeLecture,
         bibliotheque: List<Song>,
@@ -29,9 +24,7 @@ class OrchestrateurLecture(context: Context) {
         fileEnCours: List<Song> = emptyList(),
         k: Double = MoteurTirageDeuxTemps.K_PAR_DEFAUT,
         antiRepetition: Boolean = true,
-        decouvertePrioritaire: Boolean = true,
-        diagnosticBibliotheque: List<Song> = bibliotheque,
-        fileActive: Boolean = fileEnCours.isNotEmpty()
+        decouvertePrioritaire: Boolean = true
     ): Song? = mutex.withLock {
         withContext(Dispatchers.Default) {
             if (bibliotheque.isEmpty()) return@withContext null
@@ -60,9 +53,7 @@ class OrchestrateurLecture(context: Context) {
                     chansonCourante = chansonCourante,
                     k = k,
                     antiRepetition = antiRepetition,
-                    decouvertePrioritaire = decouvertePrioritaire,
-                    diagnosticBibliotheque = diagnosticBibliotheque,
-                    fileActive = fileActive
+                    decouvertePrioritaire = decouvertePrioritaire
                 )
             }
         }
@@ -73,9 +64,7 @@ class OrchestrateurLecture(context: Context) {
         chansonCourante: Song?,
         k: Double,
         antiRepetition: Boolean,
-        decouvertePrioritaire: Boolean,
-        diagnosticBibliotheque: List<Song>,
-        fileActive: Boolean
+        decouvertePrioritaire: Boolean
     ): Song? {
         val recentIds = if (antiRepetition) {
             db.getRecentSongIds(MoteurTirageDeuxTemps.HISTORIQUE_MAX)
@@ -93,24 +82,16 @@ class OrchestrateurLecture(context: Context) {
             k = k,
             insistants = insistants,
             antiRepetition = antiRepetition,
-            decouvertePrioritaire = decouvertePrioritaire,
-            diagnosticLibrary = diagnosticBibliotheque,
-            activeQueue = fileActive,
-            onDiagnostic = { diagnostic -> ShuffleDiagnosticLogger.record(appContext, diagnostic) }
+            decouvertePrioritaire = decouvertePrioritaire
         )
     }
 
-    /**
-     * Appelé à 50 % d'écoute pour comptabiliser l'écoute en base.
-     */
+    /** Appelé à 50 % d'écoute pour comptabiliser l'écoute en base. */
     suspend fun enregistrerEcoute50Pourcent(song: Song) {
         db.recordPlay(song.id)
     }
 
-    /**
-     * Appelé en fin de lecture du morceau pour évaluer l'insistance et
-     * l'historique anti-répétition.
-     */
+    /** Appelé en fin de lecture du morceau pour évaluer l'insistance et l'historique anti-répétition. */
     suspend fun finaliserMorceau(song: Song) {
         if (!song.isRated) {
             insistance.evaluerFinEcoute(song.id)

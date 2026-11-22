@@ -1,0 +1,2 @@
+# Preserve kotlin.text package names so the mapped facade and superclass remain package-compatible.
+-keeppackagenames kotlin.text

@@ -3,6 +3,22 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+// Keep Firebase configuration local; debug/tests also work without a project.
+val firebaseConfigFile = layout.projectDirectory.file("google-services.json").asFile
+if (firebaseConfigFile.isFile) apply(plugin = "com.google.gms.google-services")
+
+// No private signing material belongs in Git. No variables means unsigned review APK.
+val releaseStoreFile = providers.environmentVariable("KINTANA_RELEASE_STORE_FILE").orNull
+val releaseStorePassword = providers.environmentVariable("KINTANA_RELEASE_STORE_PASSWORD").orNull
+val releaseKeyAlias = providers.environmentVariable("KINTANA_RELEASE_KEY_ALIAS").orNull
+val releaseKeyPassword = providers.environmentVariable("KINTANA_RELEASE_KEY_PASSWORD").orNull
+val releaseSigningValues = listOf(releaseStoreFile, releaseStorePassword, releaseKeyAlias, releaseKeyPassword)
+val releaseSigningConfigured = releaseSigningValues.all { !it.isNullOrBlank() }
+check(releaseSigningValues.none { it != null } || releaseSigningConfigured) {
+    "Signature release incomplète : fournir les quatre variables KINTANA_RELEASE_STORE_FILE, " +
+        "KINTANA_RELEASE_STORE_PASSWORD, KINTANA_RELEASE_KEY_ALIAS et KINTANA_RELEASE_KEY_PASSWORD."
+}
+
 android {
     namespace = "com.omik.myapplication"
     compileSdk {
@@ -12,14 +28,14 @@ android {
 
     defaultConfig {
         applicationId = "com.omik.myapplication"
-        buildConfigField("boolean", "DIAGNOSTICS_ENABLED", "false")
         minSdk = 26
         targetSdk = 37
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
         }
-        versionCode = 17
-        versionName = "1.4.8-review"
+        // Build17 is the source baseline; this candidate must be able to update it.
+        versionCode = 22
+        versionName = "1.4.12"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -31,13 +47,22 @@ android {
         }
     }
 
-    buildTypes {
-        create("diagnostic") {
-            initWith(getByName("debug"))
-            versionNameSuffix = "-diag"
-            buildConfigField("boolean", "DIAGNOSTICS_ENABLED", "true")
+    signingConfigs {
+        if (releaseSigningConfigured) {
+            create("privateRelease") {
+                storeFile = file(releaseStoreFile!!)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
         }
+    }
+
+    buildTypes {
         release {
+            isDebuggable = false
+            isJniDebuggable = false
+            if (releaseSigningConfigured) signingConfig = signingConfigs.getByName("privateRelease")
             optimization {
                 enable = true
                 packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
@@ -60,6 +85,22 @@ android {
     }
 }
 
+val verifyReleaseConfiguration = tasks.register("verifyReleaseConfiguration") {
+    group = "verification"
+    description = "Reject a production candidate without its local Firebase configuration."
+    // Capture a serializable value, not the script/File property, in the task action.
+    val configurationPresent = firebaseConfigFile.isFile
+    inputs.property("firebaseConfigurationPresent", configurationPresent)
+    doLast {
+        check(configurationPresent) {
+            "La build release exige app/google-services.json téléchargé depuis Firebase KINTANA, hors Git."
+        }
+    }
+}
+tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+    dependsOn(verifyReleaseConfiguration)
+}
+
 dependencies {
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
@@ -70,7 +111,9 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
-    // Google authentication and Drive authorization are separate user-consent flows.
+    // KINTANA identity and Drive authorization remain separate user-triggered flows.
+    implementation(platform(libs.firebase.bom))
+    implementation(libs.firebase.auth)
     implementation(libs.androidx.credentials)
     implementation(libs.androidx.credentials.play.services.auth)
     implementation(libs.googleid)
@@ -95,6 +138,7 @@ dependencies {
     implementation(libs.jaudiotagger)
 
     testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.espresso.core)

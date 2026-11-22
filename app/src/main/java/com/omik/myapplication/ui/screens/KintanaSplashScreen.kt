@@ -156,6 +156,7 @@ fun KintanaSplashScreen(songs: List<Song>) {
     }
 }
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
 private fun SplashVideoBackground(player: ExoPlayer, modifier: Modifier = Modifier) {
     AndroidView(

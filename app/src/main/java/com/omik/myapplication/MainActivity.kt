@@ -75,7 +75,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
+import androidx.activity.compose.LocalActivity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -99,6 +99,7 @@ import com.omik.myapplication.engine.QueuePlayback
 import com.omik.myapplication.data.metadata.MediaStoreWritePermission
 import com.omik.myapplication.ui.IdentifiedMetadataTagWrite
 import com.omik.myapplication.ui.MainViewModel
+import com.omik.myapplication.ui.AccountViewModel
 import com.omik.myapplication.player.PlaybackService
 import com.omik.myapplication.ui.components.AddToPlaylistDialog
 import com.omik.myapplication.ui.components.KintanaBottomNavBar
@@ -107,6 +108,7 @@ import com.omik.myapplication.ui.components.MetadataEditDialog
 import com.omik.myapplication.ui.components.MiniPlayerBar
 import com.omik.myapplication.ui.components.KintanaProfileAvatar
 import com.omik.myapplication.ui.components.KintanaProfileDrawerContent
+import com.omik.myapplication.ui.components.KintanaAccountDialog
 import com.omik.myapplication.ui.components.QueueBottomSheet
 import com.omik.myapplication.ui.QueuePresentation
 import com.omik.myapplication.ui.screens.EcranEnCours
@@ -146,6 +148,7 @@ private data class PendingMetadataEdit(
 class MainActivity : ComponentActivity() {
 
     private val viewModel: MainViewModel by viewModels()
+    private val accountViewModel: AccountViewModel by viewModels { AccountViewModel.factory(application) }
     private var scanBibliothequeLancee = false
     private var notificationLaunchDetected by mutableStateOf(false)
 
@@ -170,7 +173,6 @@ class MainActivity : ComponentActivity() {
 
         val ouvertureNotation = intent?.action == PlaybackService.ACTION_OPEN_NOTIFICATION_RATING
         val ouvertureDepuisNotification = intent?.action == PlaybackService.ACTION_OPEN_FROM_MEDIA_NOTIFICATION
-        if (ouvertureDepuisNotification) PlaybackDiagnosticLog.event("notification_open", "source=onCreate")
         notificationLaunchDetected = ouvertureNotation ||
             ouvertureDepuisNotification
         if (ouvertureNotation) viewModel.ouvrirMiniLecteurDepuisNotification()
@@ -214,7 +216,7 @@ class MainActivity : ComponentActivity() {
                     if (afficherSplash) {
                         KintanaSplashScreen(songs = splashSongs)
                     } else {
-                        KintanaNavigation(viewModel = viewModel)
+                        KintanaNavigation(viewModel = viewModel, accountViewModel = accountViewModel)
                     }
                 }
             }
@@ -225,7 +227,6 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         if (intent.action == PlaybackService.ACTION_OPEN_FROM_MEDIA_NOTIFICATION) {
-            PlaybackDiagnosticLog.event("notification_open", "source=onNewIntent")
             notificationLaunchDetected = true
         }
         if (intent.action == PlaybackService.ACTION_OPEN_NOTIFICATION_RATING) {
@@ -280,9 +281,9 @@ class MainActivity : ComponentActivity() {
 private enum class VideoOpenMode { PLAY, AUDIO, ALL, RESTART, SUBTITLES }
 
 @Composable
-private fun KintanaNavigation(viewModel: MainViewModel) {
+private fun KintanaNavigation(viewModel: MainViewModel, accountViewModel: AccountViewModel) {
     val navController = rememberNavController()
-    val activity = LocalContext.current as? Activity
+    val activity = LocalActivity.current
     val subtitlePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             runCatching { activity?.contentResolver?.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
@@ -291,7 +292,7 @@ private fun KintanaNavigation(viewModel: MainViewModel) {
     }
     NavHost(navController = navController, startDestination = "library") {
         composable("library") {
-            KintanaApp(viewModel = viewModel, onOpenVideo = { video, mode, saveHistory ->
+            KintanaApp(viewModel = viewModel, accountViewModel = accountViewModel, onOpenVideo = { video, mode, saveHistory ->
                 when (mode) {
                     VideoOpenMode.PLAY -> viewModel.playVideo(video, recordHistory = saveHistory)
                     VideoOpenMode.AUDIO -> viewModel.playVideoAsAudio(video, saveHistory)
@@ -354,8 +355,9 @@ private fun KintanaNavigation(viewModel: MainViewModel) {
 }
 
 @Composable
-private fun KintanaApp(viewModel: MainViewModel, onOpenVideo: (Video, VideoOpenMode, Boolean) -> Unit) {
-    val activity = LocalContext.current as? Activity
+private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewModel, onOpenVideo: (Video, VideoOpenMode, Boolean) -> Unit) {
+    val activity = LocalActivity.current
+    val accountState by accountViewModel.state.collectAsState()
     val songs by viewModel.songs.collectAsState()
     val videos by viewModel.videos.collectAsState()
     val playlists by viewModel.playlists.collectAsState()
@@ -422,6 +424,7 @@ private fun KintanaApp(viewModel: MainViewModel, onOpenVideo: (Video, VideoOpenM
     var afficherPageLangue by rememberSaveable { mutableStateOf(false) }
     var afficherAPropos by remember { mutableStateOf(false) }
     var afficherProfilUtilisateur by remember { mutableStateOf(false) }
+    var afficherCompteKintana by remember { mutableStateOf(false) }
     var afficherCompteDrive by remember { mutableStateOf(false) }
     var afficherAide by remember { mutableStateOf(false) }
     var afficherConfidentialite by remember { mutableStateOf(false) }
@@ -588,9 +591,14 @@ private fun KintanaApp(viewModel: MainViewModel, onOpenVideo: (Video, VideoOpenM
                         displayName = profileDisplayName,
                         photoUri = profilePhotoUri,
                         driveEmail = compteGoogle,
+                        accountEmail = accountState.account?.email,
                         backupInProgress = sauvegardeEnCours,
                         appVersion = appVersion,
                         onEditProfile = ::openProfileEditor,
+                        onAccount = {
+                            closeProfileDrawer()
+                            afficherCompteKintana = true
+                        },
                         onDriveBackup = {
                             closeProfileDrawer()
                             afficherCompteDrive = true
@@ -945,6 +953,15 @@ private fun KintanaApp(viewModel: MainViewModel, onOpenVideo: (Video, VideoOpenM
         )
     }
 
+    if (afficherCompteKintana) {
+        KintanaAccountDialog(
+            state = accountState,
+            viewModel = accountViewModel,
+            activity = activity,
+            onDismiss = { afficherCompteKintana = false }
+        )
+    }
+
     if (confirmerRestaurationDrive) {
         AlertDialog(
             onDismissRequest = { confirmerRestaurationDrive = false },
@@ -1005,6 +1022,7 @@ private fun KintanaApp(viewModel: MainViewModel, onOpenVideo: (Video, VideoOpenM
                 Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("KINTANA lit ta bibliothèque locale et fonctionne hors ligne. Les fichiers audio et les métadonnées privées restent sur l’appareil.", color = KintanaBlanc)
                     Text("Google Drive est facultatif et ne sert qu’aux sauvegardes manuelles des notes et préférences. La connexion ne synchronise pas le profil local.", color = KintanaBlanc)
+                    Text("Le compte KINTANA e-mail/Google est facultatif et utilise Firebase Authentication uniquement pour l’identité. Il ne synchronise ni notes ni préférences et n’envoie ni audio ni empreintes. Il est séparé du compte de sauvegarde Drive.", color = KintanaBlanc)
                     Text("L’identification AcoustID et l’analyse audio Gemini sont facultatives et séparées; consulte leurs explications et active-les seulement dans Réglages si tu l’acceptes.", color = KintanaBlanc)
                     Text("Le nom et la photo du profil sont conservés localement dans les données privées de l’application.", color = KintanaBlanc)
                 }
@@ -1053,7 +1071,7 @@ private fun KintanaApp(viewModel: MainViewModel, onOpenVideo: (Video, VideoOpenM
                     )
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        "La connexion Google sert actuellement aux sauvegardes manuelles de notes et de préférences dans Drive; les fichiers audio et les corrections locales de métadonnées ne sont pas inclus. Un compte KINTANA complet est une évolution future.",
+                        "Le compte KINTANA facultatif permet la connexion par e-mail ou Google, sans synchronisation des données musicales. Google Drive reste un service séparé de sauvegarde manuelle des notes et préférences; les fichiers audio et les corrections locales de métadonnées ne sont pas inclus.",
                         color = KintanaBlanc
                     )
                 }
@@ -1098,7 +1116,7 @@ private fun KintanaApp(viewModel: MainViewModel, onOpenVideo: (Video, VideoOpenM
                                         mediaUri?.scheme,
                                         mediaUri?.authority
                                     )
-                                    val writeRequest = if (mustRequestPermission) {
+                                    val writeRequest = if (mustRequestPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                                         activity?.let { currentActivity ->
                                             runCatching {
                                                 MediaStore.createWriteRequest(currentActivity.contentResolver, listOf(mediaUri!!))
@@ -1173,7 +1191,7 @@ private fun KintanaApp(viewModel: MainViewModel, onOpenVideo: (Video, VideoOpenM
                     mediaUri?.scheme,
                     mediaUri?.authority
                 )
-                val writeRequest = if (mustRequestPermission) {
+                val writeRequest = if (mustRequestPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     activity?.let { currentActivity ->
                         runCatching { MediaStore.createWriteRequest(currentActivity.contentResolver, listOf(mediaUri!!)) }.getOrNull()
                     }

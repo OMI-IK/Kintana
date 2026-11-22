@@ -43,7 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
+import androidx.activity.compose.LocalActivity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -126,7 +126,7 @@ fun EcranLecteurVideo(
     onClearQueue: () -> Unit,
     onEnterPictureInPicture: () -> Unit
 ) {
-    val activity = LocalContext.current as? Activity
+    val activity = LocalActivity.current
     var playerView by remember { mutableStateOf<PlayerView?>(null) }
     var showSettings by remember { mutableStateOf(false) }
     var showTracks by remember { mutableStateOf(false) }

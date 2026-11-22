@@ -82,9 +82,11 @@ fun KintanaProfileDrawerContent(
     displayName: String,
     photoUri: String?,
     driveEmail: String?,
+    accountEmail: String?,
     backupInProgress: Boolean,
     appVersion: String,
     onEditProfile: () -> Unit,
+    onAccount: () -> Unit,
     onDriveBackup: () -> Unit,
     onSettings: () -> Unit,
     onNotifications: () -> Unit,
@@ -150,7 +152,7 @@ fun KintanaProfileDrawerContent(
                 },
                 onClick = onDriveBackup
             )
-            ProfileMenuRow(Icons.Default.Person, "Profil utilisateur", "Nom et photo conservés sur cet appareil", onEditProfile)
+            ProfileMenuRow(Icons.Default.Person, "Compte KINTANA", accountEmail ?: "Connexion e-mail ou Google · facultative", onAccount)
             ProfileMenuRow(Icons.Default.Settings, "Réglages", "Préférences de lecture et de l’application", onSettings)
             ProfileMenuRow(Icons.Default.Notifications, "Notifications", "Ouvrir les réglages de notification Android", onNotifications)
             ProfileMenuRow(Icons.Default.Language, "Langue", "Choisir la langue de l’application", onLanguage)

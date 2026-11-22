@@ -52,9 +52,7 @@ object MoteurTirageDeuxTemps {
         return (base + bonusNouveaute + bonusInsistance).coerceAtLeast(0.1)
     }
 
-    /**
-     * Effectue le tirage parmi toutes les chansons éligibles.
-     */
+    /** Effectue le tirage parmi toutes les chansons éligibles. */
     fun tirer(
         candidates: List<Song>,
         recentSongIds: List<Long> = emptyList(),
@@ -64,18 +62,9 @@ object MoteurTirageDeuxTemps {
         insistants: Set<Long> = emptySet(),
         antiRepetition: Boolean = true,
         decouvertePrioritaire: Boolean = true,
-        random: Random = Random.Default,
-        diagnosticLibrary: List<Song> = candidates,
-        activeQueue: Boolean = false,
-        onDiagnostic: ((ShuffleDrawDiagnostic) -> Unit)? = null
+        random: Random = Random.Default
     ): Song? {
         if (candidates.isEmpty()) return null
-
-        var excludedCurrent = ShuffleDiagnosticLogger.zeroRatingCounts()
-        var excludedRecentTrack = ShuffleDiagnosticLogger.zeroRatingCounts()
-        var excludedRecentArtist = ShuffleDiagnosticLogger.zeroRatingCounts()
-        var recentTrackFilterRelaxed = false
-        var recentArtistFilterRelaxed = false
 
         // Tous les morceaux participent, y compris ceux qui ne sont pas notés.
         var pool = if (candidates.size > 1 && currentSongId != null) {
@@ -84,57 +73,17 @@ object MoteurTirageDeuxTemps {
             candidates
         }
         if (pool.isEmpty()) pool = candidates
-        excludedCurrent = excludedByRating(candidates, pool)
 
         if (antiRepetition && pool.size > 1) {
             val fenetre = tailleHistorique(candidates.size)
             // Les historiques sont fournis du plus récent au plus ancien.
             val recents = recentSongIds.distinct().take(fenetre).toSet()
             val sansRecents = pool.filter { it.id !in recents }
-            if (sansRecents.isNotEmpty()) {
-                excludedRecentTrack = excludedByRating(pool, sansRecents)
-                pool = sansRecents
-            } else {
-                recentTrackFilterRelaxed = true
-            }
+            if (sansRecents.isNotEmpty()) pool = sansRecents
 
             val artistesRecents = recentArtists.take(FENETRE_ARTISTE - 1).toSet()
             val sansArtistes = pool.filter { it.artist !in artistesRecents }
-            if (sansArtistes.isNotEmpty()) {
-                excludedRecentArtist = excludedByRating(pool, sansArtistes)
-                pool = sansArtistes
-            } else {
-                recentArtistFilterRelaxed = true
-            }
-        }
-
-        fun report(selected: Song, selectedWeight: Double?) {
-            val library = diagnosticLibrary.distinctBy { it.id }
-            val candidateIds = candidates.mapTo(mutableSetOf()) { it.id }
-            val outsideQueue = if (activeQueue) library.filter { it.id !in candidateIds } else emptyList()
-            val diagnostic = ShuffleDrawDiagnostic(
-                mode = "SELON_MES_NOTES",
-                activeQueue = activeQueue,
-                weighted = true,
-                antiRepetition = antiRepetition,
-                libraryByRating = ShuffleDiagnosticLogger.ratingCounts(library),
-                activeQueueByRating = if (activeQueue) {
-                    ShuffleDiagnosticLogger.ratingCounts(candidates)
-                } else {
-                    ShuffleDiagnosticLogger.zeroRatingCounts()
-                },
-                outsideActiveQueueByRating = ShuffleDiagnosticLogger.ratingCounts(outsideQueue),
-                candidatePoolByRating = ShuffleDiagnosticLogger.ratingCounts(candidates),
-                excludedCurrentByRating = excludedCurrent,
-                excludedRecentTrackByRating = excludedRecentTrack,
-                excludedRecentArtistByRating = excludedRecentArtist,
-                eligibleByRating = ShuffleDiagnosticLogger.ratingCounts(pool),
-                selectedRating = ShuffleDiagnosticLogger.ratingBucket(selected),
-                selectedWeight = selectedWeight,
-                recentTrackFilterRelaxed = recentTrackFilterRelaxed,
-                recentArtistFilterRelaxed = recentArtistFilterRelaxed
-            )
-            runCatching { onDiagnostic?.invoke(diagnostic) }
+            if (sansArtistes.isNotEmpty()) pool = sansArtistes
         }
 
         val poids = pool.map {
@@ -146,25 +95,13 @@ object MoteurTirageDeuxTemps {
             )
         }
         val total = poids.sum()
-        if (total <= 0.0) {
-            val selected = pool.random(random)
-            report(selected, poids.getOrNull(pool.indexOfFirst { it.id == selected.id }))
-            return selected
-        }
+        if (total <= 0.0) return pool.random(random)
 
         var seuil = random.nextDouble(total)
         for (i in pool.indices) {
             seuil -= poids[i]
-            if (seuil <= 0.0) {
-                report(pool[i], poids[i])
-                return pool[i]
-            }
+            if (seuil <= 0.0) return pool[i]
         }
-        return pool.last().also { report(it, poids.last()) }
-    }
-
-    private fun excludedByRating(before: List<Song>, after: List<Song>): Map<String, Int> {
-        val keptIds = after.mapTo(mutableSetOf()) { it.id }
-        return ShuffleDiagnosticLogger.ratingCounts(before.filter { it.id !in keptIds })
+        return pool.last()
     }
 }

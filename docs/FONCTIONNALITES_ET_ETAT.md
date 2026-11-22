@@ -34,6 +34,14 @@ La connexion Google et l’autorisation Drive sont deux étapes distinctes. La s
 
 La sauvegarde contient les notes et préférences KINTANA. Elle ne contient pas les fichiers audio ou vidéo, les playlists, l’historique d’écoute, les paroles, les métadonnées modifiées, les consentements ni la clé Gemini. À la restauration, les morceaux sont rapprochés par titre, artiste, album et durée; les correspondances absentes ou ambiguës sont ignorées, et les notes locales existantes ne sont pas remplacées. Les préférences ne sont remplacées qu’après approbation explicite. Le transport limite une sauvegarde à 10 Mio. Le contenu n’est pas chiffré par KINTANA lui-même; il est placé dans l’espace Drive privé de l’application.
 
+### Compte KINTANA (facultatif)
+
+L’entrée **Compte KINTANA** permet une connexion e-mail/mot de passe ou Google via Firebase Authentication : inscription, vérification de l’adresse, réinitialisation du mot de passe, actualisation et déconnexion. Le panneau reste refermable sans réseau et pendant une requête.
+
+Ce compte est distinct du profil local et de la connexion Google Drive : il n’accède ni à la bibliothèque, ni aux notes, ni aux préférences, ni aux fichiers audio. Aucun SDK Firestore, Analytics, Crashlytics ou Storage n’est utilisé. Les mots de passe ne sont pas conservés dans l’état du ViewModel, et la déconnexion ne supprime aucune donnée locale.
+
+Sans `app/google-services.json`, les builds debug et les tests restent possibles et le panneau indique que le compte n’est pas configuré ; une build release refuse l’absence de configuration. Un conflit de certificat Google est encore ouvert : le JSON reçu ne contient qu’un client OAuth Web, donc la connexion Google n’a pas été prouvée sur appareil (voir `docs/PRODUCTION_AUTH_SIGNATURE.md`).
+
 ### Identification musicale
 
 L’identification principale calcule une empreinte Chromaprint sur l’appareil à partir du morceau en cours lorsque des métadonnées sont incomplètes. Le décodeur traite au plus les deux premières minutes. Après consentement, AcoustID reçoit l’empreinte et la durée, jamais l’audio via ce parcours; les requêtes sont limitées à un Wi-Fi validé. Après confirmation d’une proposition, KINTANA enregistre localement uniquement les champs manquants et non protégés par une correction locale non vide, met à jour la bibliothèque et indique les champs modifiés. Si la pochette est absente et qu’un identifiant de groupe MusicBrainz est fourni, KINTANA tente de récupérer sa couverture avant sur Wi-Fi validé et la stocke dans son espace privé. Les informations déjà renseignées et les tags du fichier audio ne sont pas remplacés.
@@ -60,12 +68,17 @@ Les réglages proposent les thèmes sombre, clair et système, le crossfade, l�
 - Ajout du profil et du tiroir latéral gauche, du lancement aléatoire depuis Titres et des poignées de défilement rapide.
 - Application effective des métadonnées identifiées dans la bibliothèque et récupération facultative des pochettes manquantes sur Wi-Fi.
 - Ajout de l’icône adaptative, de l’écran de lancement et du slogan approuvé.
-- Ajout de tests pour le crossfade, la file, la qualité de métadonnées, le format de sauvegarde et le parsing AcoustID.
+- Ajout des tests pour le crossfade, la file, la qualité de métadonnées, le format de sauvegarde et le parsing AcoustID.
+- Ajout du compte KINTANA facultatif (Firebase Authentication) séparé du profil local et de Drive.
+- Retrait de la variante diagnostique et de ses journaux (`PlaybackDiagnosticLog`, `ShuffleDiagnosticLogger`) après la campagne de diagnostic.
+- Correction du démarrage de la release minifiée : conservation du paquet `kotlin.text` (`app/src/release/keepRules/kotlin-text-package.keep`).
+- Conservation du drawable de secours de la notification dans l’APK minifié (`tools:keep` sur `ic_notification_default_disc`), contrôlée par `scripts/verify_release_notification_fallback.py`.
+- Signature de release lue uniquement depuis l’environnement, sans matériel de signature dans Git.
 
-La version déclarée dans Gradle est `1.3` (code `4`). Cette valeur et le présent bilan ne signifient pas qu’un paquet a été publié sur un magasin d’applications.
+La version déclarée dans Gradle est `1.4.12` (code `22`). Cette valeur et le présent bilan ne signifient pas qu’un paquet a été publié sur un magasin d’applications.
 
 ## Vérifications et limites
 
-`bash ./gradlew testDebugUnitTest assembleDebug --no-daemon` a réussi pour ce lot. Les tests unitaires et la compilation Android passent; cela ne remplace pas les essais sur téléphone de la migration de base de données, de l’indexation MediaStore, des contrôles de l’égaliseur, du minuteur et de l’interface. Le parcours Gemini doit encore être vérifié avec une vraie clé.
+Sur la copie de travail locale (Windows, JDK 25, SDK 37, NDK `27.2.12479018`), `:app:testDebugUnitTest` passe (25 suites, 117 tests, 0 échec) et `:app:assembleRelease` produit un APK minifié R8 `1.4.12`/`22` contenant `drawable/ic_notification_default_disc` (`0x7f0800ca`) et conservant `kotlin.text.StringsKt__IndentKt` dans le paquet `kotlin.text`. Cela ne remplace pas les essais sur téléphone de la migration de base de données, de l’indexation MediaStore, des contrôles de l’égaliseur, du minuteur, de l’affichage réel de la notification et de l’interface. Le parcours Gemini doit encore être vérifié avec une vraie clé.
 
 Les fonctions qui dépendent d’un décodeur Android, d’une configuration Google ou d’un service en ligne doivent encore être validées sur des appareils et comptes de test. Les résultats AcoustID et Gemini restent des suggestions dépendant des métadonnées et de la disponibilité des services.

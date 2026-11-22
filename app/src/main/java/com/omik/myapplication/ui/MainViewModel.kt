@@ -28,8 +28,6 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
-import com.google.common.util.concurrent.MoreExecutors
-import com.omik.myapplication.PlaybackDiagnosticLog
 import com.omik.myapplication.data.db.KintanaDb
 import com.omik.myapplication.data.backup.KintanaLocalBackup
 import com.omik.myapplication.data.cloud.DriveAppDataBackupRepository
@@ -77,7 +75,6 @@ import com.omik.myapplication.data.settings.LanguagePreference
 import com.omik.myapplication.data.settings.PreferencesKintana
 import com.omik.myapplication.data.video.VideoResumeRepository
 import com.omik.myapplication.engine.OrchestrateurLecture
-import com.omik.myapplication.engine.ShuffleDiagnosticLogger
 import com.omik.myapplication.engine.CrossfadeGuard
 import com.omik.myapplication.engine.FadeProgress
 import com.omik.myapplication.engine.QueuePlayback
@@ -135,6 +132,7 @@ private data class IdentifiedMetadataWriteOutcome(
     val renameRequested: Boolean = false
 )
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val db = KintanaDb.getInstance(application)
@@ -366,15 +364,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
             val service = (binder as? PlaybackService.LocalBinder)?.service
             if (service == null) {
-                PlaybackDiagnosticLog.event("service_link", "connected=true binderValid=false")
                 return
             }
-            PlaybackDiagnosticLog.event(
-                "service_link",
-                "connected=true binderValid=true positionMs=${service.currentPlayer.currentPosition.coerceAtLeast(0L)} " +
-                    "playWhenReady=${service.currentPlayer.playWhenReady} " +
-                    "playbackState=${PlaybackDiagnosticLog.playbackStateName(service.currentPlayer.playbackState)}"
-            )
             playbackService = service
             val modesDetaches = service.detachedPlaybackModes()
             val fileDejaChoisie = queueControlHandoff.isUiOwnershipRequested
@@ -405,7 +396,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
-            PlaybackDiagnosticLog.event("service_link", "connected=false reason=service_disconnected")
             annulerCrossfade()
             playbackService?.setNotificationPlaybackCallbacks(null, null)
             lecteurObserve?.let { lecteur -> listenerLecteur?.let(lecteur::removeListener) }
@@ -1046,30 +1036,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // Keep a MediaController connected so MediaSessionService registers the session and
         // manages the notification. App commands use the same service players on the main looper.
         val token = SessionToken(application, ComponentName(application, PlaybackService::class.java))
-        val mediaControllerBuilder = MediaController.Builder(application, token)
-        if (PlaybackDiagnosticLog.enabled) {
-            mediaControllerBuilder.setListener(object : MediaController.Listener {
-                override fun onDisconnected(controller: MediaController) {
-                    PlaybackDiagnosticLog.event("media_controller_link", "connected=false reason=disconnected")
-                }
-            })
-        }
-        val mediaControllerFuture = mediaControllerBuilder.buildAsync()
+        val mediaControllerFuture = MediaController.Builder(application, token).buildAsync()
         controllerFuture = mediaControllerFuture
-        if (PlaybackDiagnosticLog.enabled) {
-            mediaControllerFuture.addListener(
-                {
-                    val outcome = try {
-                        mediaControllerFuture.get()
-                        "connected=true"
-                    } catch (error: Exception) {
-                        "connected=false error=${error.javaClass.simpleName}"
-                    }
-                    PlaybackDiagnosticLog.event("media_controller_link", outcome)
-                },
-                MoreExecutors.directExecutor()
-            )
-        }
         serviceLie = application.bindService(
             Intent(application, PlaybackService::class.java).setAction(PlaybackService.LOCAL_BIND_ACTION),
             connexionService,
@@ -1080,7 +1048,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun observerLecteur(lecteur: ExoPlayer) {
         lecteurObserve?.let { ancien ->
             listenerLecteur?.let(ancien::removeListener)
-            PlaybackDiagnosticLog.event("player_observer_detached", "reason=replaced")
         }
         lecteurObserve = lecteur
         val listener = object : Player.Listener {
@@ -1144,7 +1111,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         listenerLecteur = listener
         lecteur.addListener(listener)
-        PlaybackDiagnosticLog.event("player_observer_attached")
         if (lecteur.isPlaying) demarrerPollingPosition()
     }
 
@@ -1311,7 +1277,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun lecteurMorceau(song: Song, startPositionMs: Long = 0L, startPlayback: Boolean = true) {
-        PlaybackDiagnosticLog.resumePosition(startPositionMs, startPlayback)
         val ancienne = _currentSong.value
         annulerCrossfade()
         nextSongJob?.cancel()
@@ -1473,10 +1438,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         if (repeterFile) {
             val prochainIndex = QueuePlayback.nextIndex(file.size, index, repeatQueue = true) ?: return
-            ShuffleDiagnosticLogger.recordDirectChoice(
-                getApplication(), "REPETER_FILE", _songs.value, file, file.isNotEmpty(),
-                file[prochainIndex], antiRepetition = false
-            )
             _queueIndex.value = prochainIndex
             lecteurMorceau(file[prochainIndex])
             return
@@ -1486,10 +1447,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             ModeLecture.DANS_LORDRE -> {
                 val prochainIndex = QueuePlayback.nextIndex(file.size, index, repeatQueue = false)
                 if (prochainIndex != null) {
-                    ShuffleDiagnosticLogger.recordDirectChoice(
-                        getApplication(), "DANS_L_ORDRE", _songs.value, file, file.isNotEmpty(),
-                        file[prochainIndex], antiRepetition = false
-                    )
                     _queueIndex.value = prochainIndex
                     lecteurMorceau(file[prochainIndex])
                 } else if (auto) _isPlaying.value = false
@@ -1498,10 +1455,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             ModeLecture.ALEATOIRE -> {
                 val prochainIndex = QueuePlayback.nextIndex(file.size, index, repeatQueue = false)
                 if (prochainIndex != null) {
-                    ShuffleDiagnosticLogger.recordDirectChoice(
-                        getApplication(), "ALEATOIRE_SIMPLE", _songs.value, file, file.isNotEmpty(),
-                        file[prochainIndex], antiRepetition = false
-                    )
                     _queueIndex.value = prochainIndex
                     lecteurMorceau(file[prochainIndex])
                 } else if (auto) _isPlaying.value = false
@@ -1523,9 +1476,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             fileEnCours = file,
                             k = preferences.ponderationNotes.value.toDouble(),
                             antiRepetition = preferences.antiRepetition.value,
-                            decouvertePrioritaire = preferences.decouvertePrioritaire.value,
-                            diagnosticBibliotheque = _songs.value,
-                            fileActive = file.isNotEmpty()
+                            decouvertePrioritaire = preferences.decouvertePrioritaire.value
                         )
                     }
                     if (suivante == null || _currentSong.value?.id != courante.id ||
@@ -2929,7 +2880,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         playbackService?.setNotificationPlaybackCallbacks(null, null)
         if (serviceLie) getApplication<Application>().unbindService(connexionService)
         playbackService = null
-        PlaybackDiagnosticLog.event("media_controller_detach_requested")
         controllerFuture?.let { MediaController.releaseFuture(it) }
     }
 }
