@@ -224,41 +224,61 @@ fun EcranMusique(
     }
 
     val filtre = searchQuery.trim()
-    val chansonsCorrespondantes = if (filtre.isBlank()) {
-        songs
-    } else {
-        songs.filter {
-            it.title.contains(filtre, ignoreCase = true) ||
-                it.artist.contains(filtre, ignoreCase = true) ||
-                it.album.contains(filtre, ignoreCase = true) ||
-                it.genre.contains(filtre, ignoreCase = true)
+    // Ces dérivations parcourent toute la bibliothèque : elles ne doivent pas
+    // être refaites à chaque recomposition (fondu de thème, navigation, etc.).
+    val chansonsCorrespondantes = remember(songs, filtre) {
+        if (filtre.isBlank()) {
+            songs
+        } else {
+            songs.filter {
+                it.title.contains(filtre, ignoreCase = true) ||
+                    it.artist.contains(filtre, ignoreCase = true) ||
+                    it.album.contains(filtre, ignoreCase = true) ||
+                    it.genre.contains(filtre, ignoreCase = true)
+            }
         }
     }
-    val chansonsFiltrees = chansonsCorrespondantes.filter { chanson ->
-        when (val valeur = filtreEtoiles) {
-            null -> true
-            0f -> !chanson.isRated
-            else -> chanson.rating == valeur
+    val chansonsFiltrees = remember(chansonsCorrespondantes, filtreEtoiles) {
+        chansonsCorrespondantes.filter { chanson ->
+            when (val valeur = filtreEtoiles) {
+                null -> true
+                0f -> !chanson.isRated
+                else -> chanson.rating == valeur
+            }
         }
     }
 
-    val nbAlbums = songs.map { it.album }.distinct().size
-    val nbArtistes = songs.map { it.artist }.distinct().size
-    val nbGenres = songs.map { it.genre }.distinct().size
-    val titresClassiques = chansonsFiltrees.filter { it.contentClassification?.isClassical == true }
-    val titresInstrumentaux = chansonsFiltrees.filter { it.contentClassification?.isInstrumental == true }
-    val podcasts = chansonsFiltrees.filter { it.contentClassification?.type == ContentType.PODCAST }
+    val (nbAlbums, nbArtistes, nbGenres) = remember(songs) {
+        Triple(
+            songs.map { it.album }.distinct().size,
+            songs.map { it.artist }.distinct().size,
+            songs.map { it.genre }.distinct().size
+        )
+    }
+    val titresClassiques = remember(chansonsFiltrees) {
+        chansonsFiltrees.filter { it.contentClassification?.isClassical == true }
+    }
+    val titresInstrumentaux = remember(chansonsFiltrees) {
+        chansonsFiltrees.filter { it.contentClassification?.isInstrumental == true }
+    }
+    val podcasts = remember(chansonsFiltrees) {
+        chansonsFiltrees.filter { it.contentClassification?.type == ContentType.PODCAST }
+    }
     val categorieSelectionnee = customCategories.getOrNull(selectedSubTab - 8)
-    val titresPersonnalises = categorieSelectionnee?.let { categorie ->
-        chansonsFiltrees.filter { categorie.id in it.contentClassification?.customCategoryIds.orEmpty() }
-    }.orEmpty()
-    val chansonsGenerales = chansonsFiltrees.filter {
-        val classification = it.contentClassification
-        classification == null || (
-            classification.type != ContentType.PODCAST &&
-                !classification.isClassical && !classification.isInstrumental &&
-                classification.customCategoryIds.isEmpty()
-            )
+    val titresPersonnalises = remember(chansonsFiltrees, categorieSelectionnee) {
+        categorieSelectionnee?.let { categorie ->
+            chansonsFiltrees.filter { categorie.id in it.contentClassification?.customCategoryIds.orEmpty() }
+        }.orEmpty()
+    }
+    val chansonsGenerales = remember(chansonsFiltrees) {
+        chansonsFiltrees.filter {
+            val classification = it.contentClassification
+            classification == null || (
+                classification.type != ContentType.PODCAST &&
+                    !classification.isClassical && !classification.isInstrumental &&
+                    classification.customCategoryIds.isEmpty()
+                )
+        }
     }
     val chansonsSection = when (selectedSubTab) {
         0 -> chansonsGenerales
@@ -268,29 +288,48 @@ fun EcranMusique(
         else -> titresPersonnalises
     }
     val sectionSelectionnable = selectedSubTab == 0 || selectedSubTab in 5..7 || selectedSubTab >= 8
-    val groupesLectureAleatoire: List<Pair<String, List<Song>>> = when {
-        playlistSelectionnee != null -> listOf(playlistSelectionnee.name to songsPlaylistSelectionnee)
-        groupe != null -> listOf(groupe!!.nom to groupe!!.chansons)
-        selectedSubTab == 1 -> chansonsFiltrees
-            .filter { it.displayAlbum() != null }
-            .groupBy { it.album }.toList()
-        selectedSubTab == 2 -> chansonsFiltrees.groupBy { it.artist }.toList()
-        selectedSubTab == 3 -> chansonsFiltrees.groupBy { it.genre }.toList()
-        selectedSubTab == 4 -> emptyList()
-        else -> listOf(
-            when (selectedSubTab) {
-                0 -> "Titres aléatoires"
-                5 -> "Classique"
-                6 -> "Instrumental"
-                7 -> "Podcasts"
-                else -> categorieSelectionnee?.name ?: "Catégorie"
-            } to chansonsSection
-        )
-    }.filter { it.second.isNotEmpty() }
-    val afficherLectureAleatoire = !modeSelection && when {
-        selectedSubTab == 4 && playlistSelectionnee == null -> playlists.count { it.songCount > 0 } >= 2
-        selectedSubTab in 1..3 && groupe == null -> groupesLectureAleatoire.size >= 2
-        else -> groupesLectureAleatoire.any { it.second.size >= 2 }
+    val groupeAffiche = groupe
+    val groupesLectureAleatoire: List<Pair<String, List<Song>>> = remember(
+        playlistSelectionnee,
+        songsPlaylistSelectionnee,
+        groupeAffiche,
+        selectedSubTab,
+        chansonsFiltrees,
+        chansonsSection,
+        categorieSelectionnee
+    ) {
+        when {
+            playlistSelectionnee != null -> listOf(playlistSelectionnee.name to songsPlaylistSelectionnee)
+            groupeAffiche != null -> listOf(groupeAffiche.nom to groupeAffiche.chansons)
+            selectedSubTab == 1 -> chansonsFiltrees
+                .filter { it.displayAlbum() != null }
+                .groupBy { it.album }.toList()
+            selectedSubTab == 2 -> chansonsFiltrees.groupBy { it.artist }.toList()
+            selectedSubTab == 3 -> chansonsFiltrees.groupBy { it.genre }.toList()
+            selectedSubTab == 4 -> emptyList()
+            else -> listOf(
+                when (selectedSubTab) {
+                    0 -> "Titres aléatoires"
+                    5 -> "Classique"
+                    6 -> "Instrumental"
+                    7 -> "Podcasts"
+                    else -> categorieSelectionnee?.name ?: "Catégorie"
+                } to chansonsSection
+            )
+        }.filter { it.second.isNotEmpty() }
+    }
+    val afficherLectureAleatoire = !modeSelection && remember(
+        groupesLectureAleatoire,
+        selectedSubTab,
+        playlistSelectionnee,
+        playlists,
+        groupeAffiche
+    ) {
+        when {
+            selectedSubTab == 4 && playlistSelectionnee == null -> playlists.count { it.songCount > 0 } >= 2
+            selectedSubTab in 1..3 && groupeAffiche == null -> groupesLectureAleatoire.size >= 2
+            else -> groupesLectureAleatoire.any { it.second.size >= 2 }
+        }
     }
 
     LaunchedEffect(customCategories, categorieAjouteeEnAttente) {
@@ -1097,8 +1136,10 @@ private fun ListeAlbums(
     onOuvrir: (String, String) -> Unit,
     onPlayAll: (String) -> Unit
 ) {
-    val albums = chansons.filter { it.displayAlbum() != null }
-        .groupBy { it.album }.toList().sortedBy { it.first.lowercase() }
+    val albums = remember(chansons) {
+        chansons.filter { it.displayAlbum() != null }
+            .groupBy { it.album }.toList().sortedBy { it.first.lowercase() }
+    }
     if (albums.isEmpty()) {
         EtatVide(Icons.Default.Album, "Aucun album", "Les albums apparaîtront après le scan de votre musique.")
         return
@@ -1125,14 +1166,16 @@ private fun ListeArtistes(
     onOuvrir: (String) -> Unit,
     onPlayAll: (String) -> Unit
 ) {
-    val artistes = chansons.groupBy { it.artist }.toList().sortedBy { it.first.lowercase() }
+    val artistes = remember(chansons) {
+        chansons.groupBy { it.artist }.toList().sortedBy { it.first.lowercase() }
+    }
     if (artistes.isEmpty()) {
         EtatVide(Icons.Default.Person, "Aucun artiste", "Les artistes apparaîtront après le scan de votre musique.")
         return
     }
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         items(artistes, key = { it.first }) { (artiste, liste) ->
-            val albums = liste.map { it.album }.distinct().size
+            val albums = remember(liste) { liste.map { it.album }.distinct().size }
             LigneArtiste(
                 artiste = artiste,
                 nombreTitres = liste.size,
@@ -1151,7 +1194,9 @@ private fun ListeGenres(
     onOuvrir: (String) -> Unit,
     onPlayAll: (String) -> Unit
 ) {
-    val genres = chansons.groupBy { it.genre }.toList().sortedBy { it.first.lowercase() }
+    val genres = remember(chansons) {
+        chansons.groupBy { it.genre }.toList().sortedBy { it.first.lowercase() }
+    }
     if (genres.isEmpty()) {
         EtatVide(Icons.Default.LibraryMusic, "Aucun genre", "Les genres seront renseignés à partir des métadonnées des fichiers.")
         return

@@ -81,7 +81,7 @@ fun EcranNotes(
     profilePhotoUri: String? = null,
     modifier: Modifier = Modifier
 ) {
-    val note05Songs = songs.filter { it.rating == 0.5f }
+    val note05Songs = remember(songs) { songs.filter { it.rating == 0.5f } }
     var afficherDialogueExamen by remember { mutableStateOf(false) }
     var afficherNonNotees by rememberSaveable { mutableStateOf(false) }
     var filtreDemiEtoiles by rememberSaveable { mutableStateOf<Int?>(null) }
@@ -113,12 +113,16 @@ fun EcranNotes(
         }
     }
 
-    val noteAller = songs.filter {
-        it.isRated && (filtreDemiEtoiles == null || it.demiEtoiles == filtreDemiEtoiles)
-    }.sortedByDescending { it.rating }
-    val nonNotees = songs.filter { !it.isRated }
-    val repartitionNotes = (10 downTo 1).map { demiEtoiles ->
-        demiEtoiles to songs.count { it.demiEtoiles == demiEtoiles }
+    val noteAller = remember(songs, filtreDemiEtoiles) {
+        songs.filter {
+            it.isRated && (filtreDemiEtoiles == null || it.demiEtoiles == filtreDemiEtoiles)
+        }.sortedByDescending { it.rating }
+    }
+    val nonNotees = remember(songs) { songs.filter { !it.isRated } }
+    val repartitionNotes = remember(songs) {
+        (10 downTo 1).map { demiEtoiles ->
+            demiEtoiles to songs.count { it.demiEtoiles == demiEtoiles }
+        }
     }
 
     Box(modifier = modifier.fillMaxSize()) {

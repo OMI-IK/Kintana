@@ -1,7 +1,7 @@
 package com.omik.myapplication.ui.components
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -21,6 +20,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -62,8 +63,11 @@ fun KintanaSegmentedTabs(
             largeurAvant += maxWidth * (poidsEffectifs[i] / totalPoids)
         }
         val largeurPastille = maxWidth * (poidsEffectifs[index] / totalPoids)
-        val decalage by animateDpAsState(
-            targetValue = largeurAvant,
+        val densite = LocalDensity.current
+        // Une translation graphique évite une mesure et une mise en page à
+        // chaque frame du glissement de la pastille.
+        val decalagePx by animateFloatAsState(
+            targetValue = with(densite) { largeurAvant.toPx() },
             animationSpec = spring(dampingRatio = 0.78f, stiffness = 480f),
             label = "segment-pastille"
         )
@@ -71,7 +75,7 @@ fun KintanaSegmentedTabs(
         Box(
             modifier = Modifier
                 .align(Alignment.CenterStart)
-                .offset(x = decalage)
+                .graphicsLayer { translationX = decalagePx }
                 .width(largeurPastille)
                 .height(paddingVertical * 2 + 18.dp)
                 .clip(RoundedCornerShape(20.dp))

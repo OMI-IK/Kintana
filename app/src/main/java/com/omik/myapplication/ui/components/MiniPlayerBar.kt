@@ -34,7 +34,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -54,6 +56,7 @@ import com.omik.myapplication.ui.theme.KintanaNoirSurface
 import com.omik.myapplication.ui.theme.KintanaNoirSurfaceElevee
 import com.omik.myapplication.ui.theme.KintanaOr
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -192,12 +195,16 @@ private fun MiniEqualizer(isPlaying: Boolean, color: Color, modifier: Modifier =
         }
         val sommets = listOf(0.95f, 0.48f, 0.82f, 0.38f)
         while (true) {
-            hauteurs.forEachIndexed { index, animation ->
-                launch { animation.animateTo(sommets[index], tween(340 + index * 80)) }
+            coroutineScope {
+                hauteurs.forEachIndexed { index, animation ->
+                    launch { animation.animateTo(sommets[index], tween(340 + index * 80)) }
+                }
             }
             delay(430)
-            hauteurs.forEachIndexed { index, animation ->
-                launch { animation.animateTo(0.24f + (index % 2) * 0.12f, tween(300)) }
+            coroutineScope {
+                hauteurs.forEachIndexed { index, animation ->
+                    launch { animation.animateTo(0.24f + (index % 2) * 0.12f, tween(300)) }
+                }
             }
             delay(390)
         }
@@ -211,7 +218,13 @@ private fun MiniEqualizer(isPlaying: Boolean, color: Color, modifier: Modifier =
             Box(
                 modifier = Modifier
                     .width(2.dp)
-                    .height(12.dp * animation.value)
+                    .height(12.dp)
+                    // Une mise à l'échelle graphique évite de remesurer les
+                    // quatre barres à chaque frame de l'égaliseur.
+                    .graphicsLayer {
+                        scaleY = animation.value
+                        transformOrigin = TransformOrigin(0.5f, 1f)
+                    }
                     .clip(RoundedCornerShape(1.dp))
                     .background(color)
             )

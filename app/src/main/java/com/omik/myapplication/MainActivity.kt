@@ -145,6 +145,17 @@ private data class PendingMetadataEdit(
     val renameFileToTitle: Boolean = false
 )
 
+private data class StatistiquesBibliotheque(
+    val totalSongs: Int,
+    val totalAlbums: Int,
+    val totalArtistes: Int,
+    val totalGenres: Int,
+    val totalVideos: Int,
+    val totalPlaylists: Int,
+    val totalNotes: Int,
+    val totalNonNotes: Int
+)
+
 class MainActivity : ComponentActivity() {
 
     private val viewModel: MainViewModel by viewModels()
@@ -361,6 +372,20 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
     val songs by viewModel.songs.collectAsState()
     val videos by viewModel.videos.collectAsState()
     val playlists by viewModel.playlists.collectAsState()
+    // L'écran Réglages affiche ces totaux : les calculer une seule fois évite
+    // quatre parcours de la bibliothèque à chaque recomposition.
+    val statistiquesBibliotheque = remember(songs, videos, playlists) {
+        StatistiquesBibliotheque(
+            totalSongs = songs.size,
+            totalAlbums = songs.map { it.album }.distinct().size,
+            totalArtistes = songs.map { it.artist }.distinct().size,
+            totalGenres = songs.map { it.genre }.distinct().size,
+            totalVideos = videos.size,
+            totalPlaylists = playlists.size,
+            totalNotes = songs.count { it.isRated },
+            totalNonNotes = songs.count { !it.isRated }
+        )
+    }
     val customCategories by viewModel.customCategories.collectAsState()
     val playlistSelectionnee by viewModel.playlistSelectionnee.collectAsState()
     val songsPlaylistSelectionnee by viewModel.songsPlaylistSelectionnee.collectAsState()
@@ -765,14 +790,14 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
                         donneesMobilesAutorisees = donneesMobilesAutorisees,
                         geminiKeyConfigured = geminiKeyConfigured,
                         videoModuleEnabled = videoModuleEnabled,
-                        totalSongs = songs.size,
-                        totalAlbums = songs.map { it.album }.distinct().size,
-                        totalArtistes = songs.map { it.artist }.distinct().size,
-                        totalGenres = songs.map { it.genre }.distinct().size,
-                        totalVideos = videos.size,
-                        totalPlaylists = playlists.size,
-                        totalNotes = songs.count { it.isRated },
-                        totalNonNotes = songs.count { !it.isRated },
+                        totalSongs = statistiquesBibliotheque.totalSongs,
+                        totalAlbums = statistiquesBibliotheque.totalAlbums,
+                        totalArtistes = statistiquesBibliotheque.totalArtistes,
+                        totalGenres = statistiquesBibliotheque.totalGenres,
+                        totalVideos = statistiquesBibliotheque.totalVideos,
+                        totalPlaylists = statistiquesBibliotheque.totalPlaylists,
+                        totalNotes = statistiquesBibliotheque.totalNotes,
+                        totalNonNotes = statistiquesBibliotheque.totalNonNotes,
                         onThemeChange = { viewModel.setThemeMode(it) },
                         onCrossfadeToggle = { viewModel.setCrossfadeActif(it) },
                         onCrossfadeDureeChange = { viewModel.setCrossfadeDureeSec(it) },

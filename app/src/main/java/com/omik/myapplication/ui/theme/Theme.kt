@@ -1,6 +1,6 @@
 package com.omik.myapplication.ui.theme
 
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
@@ -9,8 +9,14 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 
 private val KintanaColorSchemeSombre = darkColorScheme(
     primary = PaletteSombre.or,
@@ -60,59 +66,53 @@ private val KintanaColorSchemeVinyle = darkColorScheme(
     outline = PaletteVinyle.bordure
 )
 
-private val transitionDuree = tween<Color>(durationMillis = 320)
+private val transitionDuree = tween<Float>(durationMillis = 320)
 
-/** Fondu des couleurs KINTANA : le changement de thème n'est plus une bascule sèche. */
-@Composable
-private fun KintanaPalette.animee(): KintanaPalette {
-    val animFond by animateColorAsState(fond, transitionDuree, label = "palette-fond")
-    val animSurface by animateColorAsState(surface, transitionDuree, label = "palette-surface")
-    val animSurfaceElevee by animateColorAsState(surfaceElevee, transitionDuree, label = "palette-surface-elevee")
-    val animBordure by animateColorAsState(bordure, transitionDuree, label = "palette-bordure")
-    val animOr by animateColorAsState(or, transitionDuree, label = "palette-or")
-    val animOrClair by animateColorAsState(orClair, transitionDuree, label = "palette-or-clair")
-    val animOrSombre by animateColorAsState(orSombre, transitionDuree, label = "palette-or-sombre")
-    val animTexte by animateColorAsState(textePrimaire, transitionDuree, label = "palette-texte")
-    val animGrisTexte by animateColorAsState(grisTexte, transitionDuree, label = "palette-gris-texte")
-    val animGrisPiste by animateColorAsState(grisPiste, transitionDuree, label = "palette-gris-piste")
-    val animRouge by animateColorAsState(rougeSuppression, transitionDuree, label = "palette-rouge")
-    val animVoile by animateColorAsState(voile, transitionDuree, label = "palette-voile")
-    return KintanaPalette(
-        fond = animFond,
-        surface = animSurface,
-        surfaceElevee = animSurfaceElevee,
-        bordure = animBordure,
-        or = animOr,
-        orClair = animOrClair,
-        orSombre = animOrSombre,
-        textePrimaire = animTexte,
-        grisTexte = animGrisTexte,
-        grisPiste = animGrisPiste,
-        rougeSuppression = animRouge,
-        voile = animVoile,
-        estVinyle = estVinyle,
-        estClair = estClair
-    )
-}
-
-/** Les composants Material suivent le même fondu que la palette KINTANA. */
-@Composable
-private fun ColorScheme.animee(): ColorScheme = copy(
-    primary = animateColorAsState(primary, transitionDuree, label = "cs-primary").value,
-    onPrimary = animateColorAsState(onPrimary, transitionDuree, label = "cs-on-primary").value,
-    primaryContainer = animateColorAsState(primaryContainer, transitionDuree, label = "cs-primary-container").value,
-    onPrimaryContainer = animateColorAsState(onPrimaryContainer, transitionDuree, label = "cs-on-primary-container").value,
-    secondary = animateColorAsState(secondary, transitionDuree, label = "cs-secondary").value,
-    onSecondary = animateColorAsState(onSecondary, transitionDuree, label = "cs-on-secondary").value,
-    background = animateColorAsState(background, transitionDuree, label = "cs-background").value,
-    onBackground = animateColorAsState(onBackground, transitionDuree, label = "cs-on-background").value,
-    surface = animateColorAsState(surface, transitionDuree, label = "cs-surface").value,
-    onSurface = animateColorAsState(onSurface, transitionDuree, label = "cs-on-surface").value,
-    surfaceVariant = animateColorAsState(surfaceVariant, transitionDuree, label = "cs-surface-variant").value,
-    onSurfaceVariant = animateColorAsState(onSurfaceVariant, transitionDuree, label = "cs-on-surface-variant").value,
-    outline = animateColorAsState(outline, transitionDuree, label = "cs-outline").value
+/** Une seule interpolation pilote désormais toute la palette, au lieu d'un animateur par couleur. */
+private fun KintanaPalette.lerpVers(cible: KintanaPalette, fraction: Float): KintanaPalette = copy(
+    fond = lerp(fond, cible.fond, fraction),
+    surface = lerp(surface, cible.surface, fraction),
+    surfaceElevee = lerp(surfaceElevee, cible.surfaceElevee, fraction),
+    bordure = lerp(bordure, cible.bordure, fraction),
+    or = lerp(or, cible.or, fraction),
+    orClair = lerp(orClair, cible.orClair, fraction),
+    orSombre = lerp(orSombre, cible.orSombre, fraction),
+    textePrimaire = lerp(textePrimaire, cible.textePrimaire, fraction),
+    grisTexte = lerp(grisTexte, cible.grisTexte, fraction),
+    grisPiste = lerp(grisPiste, cible.grisPiste, fraction),
+    rougeSuppression = lerp(rougeSuppression, cible.rougeSuppression, fraction),
+    voile = lerp(voile, cible.voile, fraction),
+    estVinyle = cible.estVinyle,
+    estClair = cible.estClair
 )
 
+/** Les couleurs Material suivent la même progression que la palette KINTANA. */
+private fun ColorScheme.lerpVers(cible: ColorScheme, fraction: Float): ColorScheme = cible.copy(
+    primary = lerp(primary, cible.primary, fraction),
+    onPrimary = lerp(onPrimary, cible.onPrimary, fraction),
+    primaryContainer = lerp(primaryContainer, cible.primaryContainer, fraction),
+    onPrimaryContainer = lerp(onPrimaryContainer, cible.onPrimaryContainer, fraction),
+    secondary = lerp(secondary, cible.secondary, fraction),
+    onSecondary = lerp(onSecondary, cible.onSecondary, fraction),
+    background = lerp(background, cible.background, fraction),
+    onBackground = lerp(onBackground, cible.onBackground, fraction),
+    surface = lerp(surface, cible.surface, fraction),
+    onSurface = lerp(onSurface, cible.onSurface, fraction),
+    surfaceVariant = lerp(surfaceVariant, cible.surfaceVariant, fraction),
+    onSurfaceVariant = lerp(onSurfaceVariant, cible.onSurfaceVariant, fraction),
+    outline = lerp(outline, cible.outline, fraction)
+)
+
+private data class ApparenceKintana(
+    val palette: KintanaPalette,
+    val colorScheme: ColorScheme
+)
+
+/**
+ * Fondu des couleurs KINTANA : une seule animation (et donc une seule
+ * recomposition par frame) remplace les douze animateurs de palette et les
+ * douze animateurs de ColorScheme utilisés auparavant.
+ */
 @Composable
 fun KintanaTheme(
     themeMode: ThemeMode = ThemeMode.SOMBRE,
@@ -134,10 +134,37 @@ fun KintanaTheme(
         sombre -> KintanaColorSchemeSombre
         else -> KintanaColorSchemeClair
     }
+    val cible = ApparenceKintana(palette, colorScheme)
 
-    CompositionLocalProvider(LocalKintanaPalette provides palette.animee()) {
+    var apparenceCible by remember { mutableStateOf(cible) }
+    var apparenceDepart by remember { mutableStateOf(cible) }
+    var apparenceCourante by remember { mutableStateOf(cible) }
+    val progressionAnimatable = remember { Animatable(1f) }
+
+    LaunchedEffect(palette) {
+        if (apparenceCible.palette === palette) return@LaunchedEffect
+        // On part de l'apparence réellement affichée : un changement en cours
+        // de fondu enchaîne sans saut brutal.
+        apparenceDepart = apparenceCourante
+        apparenceCible = cible
+        progressionAnimatable.snapTo(0f)
+        progressionAnimatable.animateTo(1f, transitionDuree)
+    }
+
+    val progression = progressionAnimatable.value
+    val apparence = if (progression >= 1f) {
+        apparenceCible
+    } else {
+        ApparenceKintana(
+            palette = apparenceDepart.palette.lerpVers(apparenceCible.palette, progression),
+            colorScheme = apparenceDepart.colorScheme.lerpVers(apparenceCible.colorScheme, progression)
+        )
+    }
+    SideEffect { apparenceCourante = apparence }
+
+    CompositionLocalProvider(LocalKintanaPalette provides apparence.palette) {
         MaterialTheme(
-            colorScheme = colorScheme.animee(),
+            colorScheme = apparence.colorScheme,
             typography = Typography,
             content = content
         )
