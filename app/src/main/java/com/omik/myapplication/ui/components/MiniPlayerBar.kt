@@ -3,25 +3,24 @@ package com.omik.myapplication.ui.components
 import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -55,7 +54,9 @@ import com.omik.myapplication.ui.theme.KintanaNoirSurface
 import com.omik.myapplication.ui.theme.KintanaNoirSurfaceElevee
 import com.omik.myapplication.ui.theme.KintanaOr
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
@@ -93,19 +94,21 @@ fun MiniPlayerBar(
         couleursTeintees?.first?.let { lerp(KintanaNoirSurface, it, 0.20f) } ?: KintanaNoirSurface
     } else couleursTeintees?.first ?: KintanaNoirSurface
     val outlineColor = if (estVinyle) KintanaNoirBordure else couleursTeintees?.second ?: KintanaNoirBordure
+    val fondAnime by animateColorAsState(backgroundColor, tween(280), label = "mini-fond")
+    val contourAnime by animateColorAsState(outlineColor, tween(280), label = "mini-contour")
 
     Row(
         modifier = modifier
             .fillMaxWidth()
             .refletVerre(16.dp)
             .clip(RoundedCornerShape(16.dp))
-            .background(backgroundColor)
+            .background(fondAnime)
             .background(
                 if (estVinyle) Brush.linearGradient(
                     listOf(Color(0x3350D8E8), Color.Transparent, Color(0x22002D56))
                 ) else Brush.linearGradient(listOf(Color.Transparent, Color.Transparent))
             )
-            .border(1.5.dp, outlineColor, RoundedCornerShape(16.dp))
+            .border(1.5.dp, contourAnime, RoundedCornerShape(16.dp))
             .clickable { onClick() }
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -123,6 +126,18 @@ fun MiniPlayerBar(
                 modifier = Modifier.fillMaxSize(),
                 rotateVinyl = isPlaying
             )
+            if (isPlaying) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(2.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Color(0x99000000))
+                        .padding(horizontal = 2.dp, vertical = 2.dp)
+                ) {
+                    MiniEqualizer(isPlaying = true, color = KintanaOr)
+                }
+            }
         }
 
         Spacer(modifier = Modifier.width(12.dp))
@@ -153,19 +168,52 @@ fun MiniPlayerBar(
             )
         }
 
-        IconButton(
+        KintanaPlayPauseButton(
+            isPlaying = isPlaying,
             onClick = onPlayPauseClick,
-            modifier = Modifier
-                .size(40.dp)
-                .clip(CircleShape)
-                .background(if (estVinyle) KintanaNoirFond else KintanaBlanc)
-                .border(if (estVinyle) 1.dp else 0.dp, if (estVinyle) KintanaOr else Color.Transparent, CircleShape)
-        ) {
-            Icon(
-                imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                contentDescription = if (isPlaying) "Pause" else "Lecture",
-                tint = if (estVinyle) KintanaBlanc else KintanaNoirFond,
-                modifier = Modifier.size(24.dp)
+            modifier = Modifier.size(40.dp),
+            containerColor = if (estVinyle) KintanaNoirFond else KintanaBlanc,
+            contentColor = if (estVinyle) KintanaBlanc else KintanaNoirFond,
+            borderColor = if (estVinyle) KintanaOr else Color.Transparent,
+            bordure = if (estVinyle) 1.dp else 0.dp,
+            iconSize = 24.dp
+        )
+    }
+}
+
+/** Petites barres qui dansent pendant la lecture, superposées à la pochette. */
+@Composable
+private fun MiniEqualizer(isPlaying: Boolean, color: Color, modifier: Modifier = Modifier) {
+    val hauteurs = remember { List(4) { Animatable(0.22f) } }
+    LaunchedEffect(isPlaying) {
+        if (!isPlaying) {
+            hauteurs.forEach { it.animateTo(0.22f, tween(180)) }
+            return@LaunchedEffect
+        }
+        val sommets = listOf(0.95f, 0.48f, 0.82f, 0.38f)
+        while (true) {
+            hauteurs.forEachIndexed { index, animation ->
+                launch { animation.animateTo(sommets[index], tween(340 + index * 80)) }
+            }
+            delay(430)
+            hauteurs.forEachIndexed { index, animation ->
+                launch { animation.animateTo(0.24f + (index % 2) * 0.12f, tween(300)) }
+            }
+            delay(390)
+        }
+    }
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.Bottom,
+        horizontalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        hauteurs.forEach { animation ->
+            Box(
+                modifier = Modifier
+                    .width(2.dp)
+                    .height(12.dp * animation.value)
+                    .clip(RoundedCornerShape(1.dp))
+                    .background(color)
             )
         }
     }

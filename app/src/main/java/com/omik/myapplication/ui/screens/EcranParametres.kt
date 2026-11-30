@@ -33,6 +33,9 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextButton
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -41,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -293,11 +297,25 @@ fun EcranParametres(
                     Row(modifier = Modifier.fillMaxWidth()) {
                         groupe.forEach { mode ->
                             val selectionne = mode == themeMode
+                            val fondBouton by animateColorAsState(
+                                targetValue = if (selectionne) KintanaOr else Color.Transparent,
+                                animationSpec = spring(stiffness = 420f),
+                                label = "theme-fond-${mode.name}"
+                            )
+                            val echelleBouton by animateFloatAsState(
+                                targetValue = if (selectionne) 1.04f else 1f,
+                                animationSpec = spring(dampingRatio = 0.55f, stiffness = 520f),
+                                label = "theme-echelle-${mode.name}"
+                            )
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
                                     .clip(RoundedCornerShape(18.dp))
-                                    .background(if (selectionne) KintanaOr else Color.Transparent)
+                                    .background(fondBouton)
+                                    .graphicsLayer {
+                                        scaleX = echelleBouton
+                                        scaleY = echelleBouton
+                                    }
                                     .clickable { onThemeChange(mode) }
                                     .padding(vertical = 9.dp),
                                 contentAlignment = Alignment.Center

@@ -80,6 +80,8 @@ import com.omik.myapplication.data.model.ContentClassification
 import com.omik.myapplication.data.model.CustomCategory
 import com.omik.myapplication.ui.displaySubtitle
 import com.omik.myapplication.ui.displayTitle
+import com.omik.myapplication.ui.components.KintanaPlayPauseButton
+import com.omik.myapplication.ui.components.KintanaSegmentedTabs
 import com.omik.myapplication.ui.components.RatingBar
 import com.omik.myapplication.ui.components.SongArtwork
 import com.omik.myapplication.ui.components.SongOptionsMenu
@@ -247,25 +249,11 @@ fun EcranEnCours(
 
         Spacer(modifier = Modifier.height(6.dp))
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(24.dp))
-                .background(KintanaNoirSurface)
-                .border(1.dp, KintanaNoirBordure, RoundedCornerShape(24.dp))
-                .padding(4.dp)
-        ) {
-            Onglet(
-                libelle = "Lecture",
-                selectionne = onglet == 0,
-                modifier = Modifier.weight(1f)
-            ) { onglet = 0 }
-            Onglet(
-                libelle = "Paroles",
-                selectionne = onglet == 1,
-                modifier = Modifier.weight(1f)
-            ) { onglet = 1 }
-        }
+        KintanaSegmentedTabs(
+            libelles = listOf("Lecture", "Paroles"),
+            selectionne = onglet,
+            surSelection = { onglet = it }
+        )
 
         Spacer(modifier = Modifier.height(18.dp))
 
@@ -478,26 +466,16 @@ fun EcranEnCours(
                 )
             }
 
-            Box(
-                modifier = Modifier
-                    .size(68.dp)
-                    .clip(CircleShape)
-                    .background(KintanaNoirSurface)
-                    .border(2.dp, KintanaOr, CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                IconButton(
-                    onClick = onPlayPauseClick,
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    Icon(
-                        imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                        contentDescription = if (isPlaying) "Pause" else "Lecture",
-                        tint = KintanaBlanc,
-                        modifier = Modifier.size(36.dp)
-                    )
-                }
-            }
+            KintanaPlayPauseButton(
+                isPlaying = isPlaying,
+                onClick = onPlayPauseClick,
+                modifier = Modifier.size(68.dp),
+                containerColor = KintanaNoirSurface,
+                contentColor = KintanaBlanc,
+                borderColor = KintanaOr,
+                bordure = 2.dp,
+                iconSize = 36.dp
+            )
 
             IconButton(onClick = onNextClick) {
                 Icon(
@@ -678,30 +656,6 @@ fun EcranEnCours(
                 }
             )
         }
-    }
-}
-
-@Composable
-private fun Onglet(
-    libelle: String,
-    selectionne: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(20.dp))
-            .background(if (selectionne) KintanaOr else Color.Transparent)
-            .clickable { onClick() }
-            .padding(vertical = 9.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = libelle,
-            color = if (selectionne) KintanaNoirFond else KintanaBlanc,
-            fontSize = 13.sp,
-            fontWeight = if (selectionne) FontWeight.Bold else FontWeight.Medium
-        )
     }
 }
 
