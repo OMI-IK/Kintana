@@ -40,8 +40,8 @@ android {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
         }
         // Build17 is the source baseline; this candidate must be able to update it.
-        versionCode = versionCodeOverride ?: 22
-        versionName = versionNameOverride ?: "1.4.12"
+        versionCode = versionCodeOverride ?: 10413
+        versionName = versionNameOverride ?: "1.4.13"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

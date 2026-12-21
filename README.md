@@ -53,7 +53,7 @@ Contrôle du drawable de secours de la notification dans un APK minifié :
 python3 scripts/verify_release_notification_fallback.py app/build/outputs/apk/release/app-release.apk
 ```
 
-Les valeurs de version déclarées actuellement dans `app/build.gradle.kts` sont `versionName = "1.4.12"` et `versionCode = 22`. Elles ne signifient pas, à elles seules, qu’une version a été publiée sur un magasin d’applications.
+Les valeurs de version déclarées actuellement dans `app/build.gradle.kts` sont `versionName = "1.4.13"` et `versionCode = 10413` (formule `major×10000 + minor×100 + patch`, également utilisée par le workflow pour les tags `vX.Y.Z`). Elles ne signifient pas, à elles seules, qu’une version a été publiée sur un magasin d’applications.
 
 ## Publication GitHub et mises à jour intégrées
 
