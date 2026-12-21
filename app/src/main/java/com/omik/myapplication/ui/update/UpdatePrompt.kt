@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.omik.myapplication.BuildConfig
+import com.omik.myapplication.data.update.UpdateCheckOutcome
 import com.omik.myapplication.data.update.UpdateChecker
 import com.omik.myapplication.data.update.UpdateInfo
 import kotlinx.coroutines.launch
@@ -31,12 +32,12 @@ import java.io.File
  * depuis GitHub Releases et ouvre l'installeur Android.
  *
  * @param updateRequest incrémenté pour forcer une vérification (notification, Réglages).
- * @param onResult reçoit la version trouvée, ou null si l'app est à jour / hors ligne.
+ * @param onResult reçoit le résultat explicite de la vérification (disponible, à jour, échec, ignorée).
  */
 @Composable
 fun UpdatePrompt(
     updateRequest: Int = 0,
-    onResult: ((UpdateInfo?) -> Unit)? = null,
+    onResult: ((UpdateCheckOutcome) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val checker = remember { UpdateChecker(context) }
@@ -51,21 +52,23 @@ fun UpdatePrompt(
     LaunchedEffect(updateRequest) {
         // updateRequest > 0 : demande explicite (notification ou Réglages),
         // on force la vérification malgré la limite de 12 h.
-        val latest = checker.check(force = updateRequest > 0)
-        onResult?.invoke(latest)
-        if (latest == null) return@LaunchedEffect
+        val outcome = checker.check(force = updateRequest > 0)
+        onResult?.invoke(outcome)
+        val latest = (outcome as? UpdateCheckOutcome.Available)?.info ?: return@LaunchedEffect
         if (updateRequest > 0 || checker.shouldPrompt(latest)) info = latest
     }
 
     val current = info ?: return
 
-    fun install() {
-        val file = apk ?: return
+    /** @return vrai si l'installeur Android a réellement été ouvert. */
+    fun install(): Boolean {
+        val file = apk ?: return false
         if (checker.canInstall()) {
             context.startActivity(checker.installIntent(file))
-        } else {
-            checker.openInstallSettings()
+            return true
         }
+        checker.openInstallSettings()
+        return false
     }
 
     AlertDialog(
@@ -119,7 +122,7 @@ fun UpdatePrompt(
                 enabled = !downloading,
                 onClick = {
                     if (apk != null) {
-                        install()
+                        if (install()) checker.markPrompted(current)
                         return@TextButton
                     }
                     downloading = true
@@ -127,8 +130,8 @@ fun UpdatePrompt(
                     scope.launch {
                         try {
                             apk = checker.download(current) { progress = it }
-                            checker.markPrompted(current)
-                            install()
+                            // Marqué comme vu seulement si l'installeur a pu s'ouvrir.
+                            if (install()) checker.markPrompted(current)
                         } catch (e: Exception) {
                             error = "Échec du téléchargement : ${e.message ?: "réseau"}"
                         } finally {

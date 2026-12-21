@@ -98,6 +98,7 @@ import com.omik.myapplication.data.model.MediaViewMode
 import com.omik.myapplication.data.model.ModeRepetition
 import com.omik.myapplication.engine.QueuePlayback
 import com.omik.myapplication.data.metadata.MediaStoreWritePermission
+import com.omik.myapplication.data.update.UpdateCheckOutcome
 import com.omik.myapplication.ui.IdentifiedMetadataTagWrite
 import com.omik.myapplication.ui.MainViewModel
 import com.omik.myapplication.ui.AccountViewModel
@@ -242,8 +243,9 @@ class MainActivity : ComponentActivity() {
                             WhatsNewAutoPopup()
                             UpdatePrompt(
                                 updateRequest = updateRequest,
-                                onResult = { latest ->
-                                    if (latest == null && updateRequest > 0) {
+                                onResult = { outcome ->
+                                    // Un échec réseau ne doit jamais être annoncé comme « à jour ».
+                                    if (outcome is UpdateCheckOutcome.UpToDate && updateRequest > 0) {
                                         Toast.makeText(
                                             this@MainActivity,
                                             "KINTANA ${BuildConfig.VERSION_NAME} est à jour.",

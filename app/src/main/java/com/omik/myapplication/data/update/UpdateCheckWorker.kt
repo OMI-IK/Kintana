@@ -8,6 +8,7 @@ import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import com.omik.myapplication.data.network.NetworkAccessPolicy
 import java.util.concurrent.TimeUnit
 
 /**
@@ -20,8 +21,13 @@ class UpdateCheckWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
-        val checker = UpdateChecker(applicationContext)
-        val info = checker.check() ?: return Result.success()
+        // Le worker peut tourner sur réseau mobile : ne rien faire si l'utilisateur
+        // n'a autorisé que le Wi-Fi (la prochaine exécution réessaiera).
+        val networkPolicy = NetworkAccessPolicy(applicationContext)
+        if (!networkPolicy.hasAllowedNetwork()) return Result.success()
+        val checker = UpdateChecker(applicationContext, networkPolicy)
+        val info = (checker.check() as? UpdateCheckOutcome.Available)?.info
+            ?: return Result.success()
         if (checker.shouldNotify(info)) {
             UpdateNotifier.notify(applicationContext, info)
             checker.markNotified(info)
