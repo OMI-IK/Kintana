@@ -21,3 +21,9 @@ google-services.json
 *.keystore
 /keystore.properties
 /signing.properties
+
+# Working artifacts kept outside version control.
+/releases/
+/archives/
+/debug-runs/
+/operations/

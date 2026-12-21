@@ -63,6 +63,9 @@ import com.omik.myapplication.ui.theme.KintanaNoirSurfaceElevee
 import com.omik.myapplication.ui.theme.KintanaOr
 import com.omik.myapplication.ui.theme.ThemeMode
 import com.omik.myapplication.ui.components.FastScrollVerticalIndicator
+import com.omik.myapplication.ui.whatsnew.WhatsNewDialog
+import com.omik.myapplication.ui.whatsnew.WhatsNewRepository
+import androidx.compose.ui.platform.LocalContext
 
 @Composable
 fun EcranParametres(
@@ -104,8 +107,12 @@ fun EcranParametres(
     onDeconnexionGoogle: () -> Unit,
     onSauvegarderDrive: () -> Unit,
     onRestaurerDrive: () -> Unit,
+    onCheckUpdate: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    val whatsNew = remember { WhatsNewRepository.load(context) }
+    var afficherNouveautes by remember { mutableStateOf(false) }
     var confirmerRestauration by remember { mutableStateOf(false) }
     var confirmerIdentification by remember { mutableStateOf(false) }
     var confirmerGemini by remember { mutableStateOf(false) }
@@ -238,6 +245,15 @@ fun EcranParametres(
             },
             dismissButton = {
                 TextButton(onClick = { confirmerSuppressionCleGemini = false }) { Text("Annuler") }
+            }
+        )
+    }
+    if (afficherNouveautes && whatsNew != null) {
+        WhatsNewDialog(
+            content = whatsNew,
+            onDismiss = {
+                afficherNouveautes = false
+                WhatsNewRepository.markSeen(context.applicationContext, whatsNew.version)
             }
         )
     }
@@ -596,6 +612,27 @@ fun EcranParametres(
                 color = KintanaGrisTexte,
                 fontSize = 11.sp
             )
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        Section("Mise à jour") {
+            Text(
+                text = "KINTANA vérifie les nouvelles versions publiées sur GitHub Releases. " +
+                    "La nouvelle version sera téléchargée puis l'installeur Android s'ouvrira.",
+                color = KintanaGrisTexte,
+                fontSize = 12.sp
+            )
+            TextButton(
+                onClick = onCheckUpdate,
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Vérifier les mises à jour", color = KintanaOr) }
+            if (whatsNew != null) {
+                TextButton(
+                    onClick = { afficherNouveautes = true },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Nouveautés de la version ${whatsNew.version}", color = KintanaOr) }
+            }
         }
 
         Spacer(modifier = Modifier.height(96.dp))

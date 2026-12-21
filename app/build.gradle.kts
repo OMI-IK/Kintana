@@ -7,6 +7,12 @@ plugins {
 val firebaseConfigFile = layout.projectDirectory.file("google-services.json").asFile
 if (firebaseConfigFile.isFile) apply(plugin = "com.google.gms.google-services")
 
+// Allows the CI workflow to derive the version from a release tag (vX.Y.Z).
+val versionNameOverride: String? = (project.findProperty("versionNameOverride") as String?)
+    ?.takeIf { it.isNotBlank() }
+val versionCodeOverride: Int? = (project.findProperty("versionCodeOverride") as String?)
+    ?.toIntOrNull()
+
 // No private signing material belongs in Git. No variables means unsigned review APK.
 val releaseStoreFile = providers.environmentVariable("KINTANA_RELEASE_STORE_FILE").orNull
 val releaseStorePassword = providers.environmentVariable("KINTANA_RELEASE_STORE_PASSWORD").orNull
@@ -34,8 +40,8 @@ android {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
         }
         // Build17 is the source baseline; this candidate must be able to update it.
-        versionCode = 22
-        versionName = "1.4.12"
+        versionCode = versionCodeOverride ?: 22
+        versionName = versionNameOverride ?: "1.4.12"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -119,6 +125,9 @@ dependencies {
     implementation(libs.googleid)
     implementation(libs.play.services.auth)
     implementation(libs.kotlinx.coroutines.android)
+
+    // Vérification périodique des mises à jour publiées sur GitHub Releases.
+    implementation("androidx.work:work-runtime-ktx:2.10.0")
 
     // Media3
     implementation(libs.media3.exoplayer)

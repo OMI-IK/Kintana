@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -130,6 +131,8 @@ import com.omik.myapplication.ui.theme.KintanaBlanc
 import com.omik.myapplication.ui.theme.KintanaGrisTexte
 import com.omik.myapplication.ui.theme.KintanaRougeSuppression
 import com.omik.myapplication.ui.theme.KintanaTheme
+import com.omik.myapplication.ui.update.UpdatePrompt
+import com.omik.myapplication.ui.whatsnew.WhatsNewAutoPopup
 import java.io.File
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
@@ -162,6 +165,8 @@ class MainActivity : ComponentActivity() {
     private val accountViewModel: AccountViewModel by viewModels { AccountViewModel.factory(application) }
     private var scanBibliothequeLancee = false
     private var notificationLaunchDetected by mutableStateOf(false)
+    /** Incrémenté à chaque demande explicite : notification de mise à jour ou Réglages. */
+    private var updateRequest by mutableStateOf(0)
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -186,6 +191,7 @@ class MainActivity : ComponentActivity() {
         val ouvertureDepuisNotification = intent?.action == PlaybackService.ACTION_OPEN_FROM_MEDIA_NOTIFICATION
         notificationLaunchDetected = ouvertureNotation ||
             ouvertureDepuisNotification
+        if (intent?.getBooleanExtra(EXTRA_CHECK_UPDATE, false) == true) updateRequest++
         if (ouvertureNotation) viewModel.ouvrirMiniLecteurDepuisNotification()
 
         setContent {
@@ -227,7 +233,26 @@ class MainActivity : ComponentActivity() {
                     if (afficherSplash) {
                         KintanaSplashScreen(songs = splashSongs)
                     } else {
-                        KintanaNavigation(viewModel = viewModel, accountViewModel = accountViewModel)
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            KintanaNavigation(
+                                viewModel = viewModel,
+                                accountViewModel = accountViewModel,
+                                onCheckUpdate = { updateRequest++ }
+                            )
+                            WhatsNewAutoPopup()
+                            UpdatePrompt(
+                                updateRequest = updateRequest,
+                                onResult = { latest ->
+                                    if (latest == null && updateRequest > 0) {
+                                        Toast.makeText(
+                                            this@MainActivity,
+                                            "KINTANA ${BuildConfig.VERSION_NAME} est à jour.",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -243,6 +268,9 @@ class MainActivity : ComponentActivity() {
         if (intent.action == PlaybackService.ACTION_OPEN_NOTIFICATION_RATING) {
             notificationLaunchDetected = true
             viewModel.ouvrirMiniLecteurDepuisNotification()
+        }
+        if (intent.getBooleanExtra(EXTRA_CHECK_UPDATE, false)) {
+            updateRequest++
         }
     }
 
@@ -261,7 +289,8 @@ class MainActivity : ComponentActivity() {
         val permissions = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             arrayOf(
                 Manifest.permission.READ_MEDIA_AUDIO,
-                Manifest.permission.READ_MEDIA_VIDEO
+                Manifest.permission.READ_MEDIA_VIDEO,
+                Manifest.permission.POST_NOTIFICATIONS
             )
         } else {
             arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
@@ -287,12 +316,16 @@ class MainActivity : ComponentActivity() {
         }
         return ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
     }
+
+    companion object {
+        const val EXTRA_CHECK_UPDATE = "check_update"
+    }
 }
 
 private enum class VideoOpenMode { PLAY, AUDIO, ALL, RESTART, SUBTITLES }
 
 @Composable
-private fun KintanaNavigation(viewModel: MainViewModel, accountViewModel: AccountViewModel) {
+private fun KintanaNavigation(viewModel: MainViewModel, accountViewModel: AccountViewModel, onCheckUpdate: () -> Unit) {
     val navController = rememberNavController()
     val activity = LocalActivity.current
     val subtitlePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -303,7 +336,7 @@ private fun KintanaNavigation(viewModel: MainViewModel, accountViewModel: Accoun
     }
     NavHost(navController = navController, startDestination = "library") {
         composable("library") {
-            KintanaApp(viewModel = viewModel, accountViewModel = accountViewModel, onOpenVideo = { video, mode, saveHistory ->
+            KintanaApp(viewModel = viewModel, accountViewModel = accountViewModel, onCheckUpdate = onCheckUpdate, onOpenVideo = { video, mode, saveHistory ->
                 when (mode) {
                     VideoOpenMode.PLAY -> viewModel.playVideo(video, recordHistory = saveHistory)
                     VideoOpenMode.AUDIO -> viewModel.playVideoAsAudio(video, saveHistory)
@@ -366,7 +399,7 @@ private fun KintanaNavigation(viewModel: MainViewModel, accountViewModel: Accoun
 }
 
 @Composable
-private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewModel, onOpenVideo: (Video, VideoOpenMode, Boolean) -> Unit) {
+private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewModel, onCheckUpdate: () -> Unit, onOpenVideo: (Video, VideoOpenMode, Boolean) -> Unit) {
     val activity = LocalActivity.current
     val accountState by accountViewModel.state.collectAsState()
     val songs by viewModel.songs.collectAsState()
@@ -817,7 +850,8 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
                         onConnexionGoogle = { activity?.let(viewModel::connecterGoogle) },
                         onDeconnexionGoogle = { viewModel.deconnecterGoogle() },
                         onSauvegarderDrive = { viewModel.sauvegarderSurDrive() },
-                        onRestaurerDrive = { viewModel.restaurerDepuisDrive() }
+                        onRestaurerDrive = { viewModel.restaurerDepuisDrive() },
+                        onCheckUpdate = onCheckUpdate
                     )
                 }
             }

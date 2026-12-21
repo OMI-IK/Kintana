@@ -1,0 +1,27 @@
+{
+  "version": "1.4.12",
+  "title": "Nouveautés KINTANA 1.4.12",
+  "subtitle": "Mises à jour intégrées directement dans l'application.",
+  "items": [
+    {
+      "emoji": "🔄",
+      "title": "Mise à jour intégrée",
+      "text": "KINTANA vérifie la dernière version publiée sur GitHub Releases, la télécharge et ouvre l'installeur Android, sans passer par un magasin d'applications."
+    },
+    {
+      "emoji": "🔔",
+      "title": "Notification de mise à jour",
+      "text": "Une vérification tourne en arrière-plan toutes les 15 heures et prévient par notification lorsqu'une nouvelle version est disponible, même quand l'application est fermée."
+    },
+    {
+      "emoji": "⚙️",
+      "title": "Vérification manuelle",
+      "text": "Dans Réglages → Mise à jour, appuie sur « Vérifier les mises à jour » pour contrôler immédiatement si une version plus récente existe."
+    },
+    {
+      "emoji": "✨",
+      "title": "Écran Nouveautés",
+      "text": "Ce résumé s'affiche une seule fois après chaque mise à jour. Tu peux le rouvrir depuis Réglages → Mise à jour."
+    }
+  ]
+}
