@@ -319,6 +319,11 @@ private class JsonParser(private val input: String) {
     }
 
     private fun skipWhitespace() {
-        while (index < input.length && input[index] in listOf(' ', '\n', '\r', '\t')) index++
+        while (index < input.length) {
+            when (input[index]) {
+                ' ', '\n', '\r', '\t' -> index++
+                else -> return
+            }
+        }
     }
 }

@@ -850,6 +850,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 genre = ancien?.genre,
                 coverPath = cheminPochette
             )
+            if (nouvellePochette != null && ancien?.coverPath != nouvellePochette) {
+                supprimerPochettePrivee(ancien?.coverPath)
+            }
             val transformer: (Song) -> Song = {
                 if (it.id == song.id) it.copy(
                     title = titre ?: it.title,
@@ -985,7 +988,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (!requested) return ""
         return when (result?.status) {
             AudioFileRenamer.Status.RENAMED -> " Le fichier a aussi été renommé en « ${result.displayName.orEmpty()} »." +
-                if (result.matchingLyricsSidecar) " Le fichier de paroles local .lrc/.txt garde son ancien nom; renommez-le avec le même nom de base pour que KINTANA le retrouve." else ""
+                if (result.lyricsSidecarRenameFailed) " Le fichier de paroles local .lrc/.txt n’a pas pu être renommé; renommez-le avec le même nom de base pour que KINTANA le retrouve." else ""
             AudioFileRenamer.Status.ALREADY_MATCHED -> " Le nom physique du fichier correspond déjà au titre."
             AudioFileRenamer.Status.PERMISSION_REQUIRED -> " Les tags ont été vérifiés, mais Android n’a pas autorisé le renommage du nom physique."
             AudioFileRenamer.Status.SOURCE_UNAVAILABLE -> " Les tags ont été écrits, mais le fichier source n’a pas pu être renommé."
@@ -1709,7 +1712,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val propre = nom.trim()
         if (propre.isEmpty()) return
         viewModelScope.launch(Dispatchers.IO) {
-            db.creerPlaylist(propre)
+            val id = db.creerPlaylist(propre)
+            if (id <= 0L) {
+                _uiMessages.tryEmit("La playlist n’a pas pu être créée.")
+                return@launch
+            }
             rechargerPlaylistsInterne()
         }
     }
@@ -1736,6 +1743,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (propre.isEmpty()) return
         viewModelScope.launch(Dispatchers.IO) {
             val id = db.creerPlaylist(propre)
+            if (id <= 0L) {
+                _uiMessages.tryEmit("La playlist n’a pas pu être créée.")
+                return@launch
+            }
             db.ajouterChansonPlaylist(id, song.id)
             rechargerPlaylistsInterne()
         }
@@ -1823,6 +1834,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 genre = genre.trim().takeIf { it.isNotEmpty() },
                 coverPath = cheminPochette
             )
+            if (nouveauCheminPochette != null && ancienneSurcharge?.coverPath != nouveauCheminPochette) {
+                supprimerPochettePrivee(ancienneSurcharge?.coverPath)
+            }
             val chansonSource = (_songs.value + _queue.value + listOfNotNull(_currentSong.value))
                 .firstOrNull { it.id == songId }
             val titreEffectif = titre.trim().ifBlank { chansonSource?.title.orEmpty() }
@@ -1907,6 +1921,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Supprime une pochette interne devenue orpheline, sans jamais toucher hors de files/covers. */
+    private fun supprimerPochettePrivee(chemin: String?) {
+        if (chemin.isNullOrBlank()) return
+        runCatching {
+            val fichier = File(chemin)
+            val dossier = File(getApplication<Application>().filesDir, "covers").canonicalFile
+            if (fichier.canonicalFile.parentFile == dossier) fichier.delete()
+        }
+    }
+
     private fun copierPochettePrivee(songId: Long, uri: Uri): String? {
         val resolver = getApplication<Application>().contentResolver
         val extension = when (resolver.getType(uri)?.lowercase()) {
@@ -1934,7 +1958,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun reinitialiserMetadonnees(songId: Long) {
         viewModelScope.launch(Dispatchers.IO) {
+            val ancienne = db.getAllMetadataOverrides()[songId]
             db.clearMetadataOverride(songId)
+            supprimerPochettePrivee(ancienne?.coverPath)
             val nouvelles = scanner.scanSongs()
             val parId = nouvelles.associateBy { it.id }
             launch(Dispatchers.Main) {

@@ -25,7 +25,8 @@ object AudioFileRenamer {
         val status: Status,
         val newPath: String? = null,
         val displayName: String? = null,
-        val matchingLyricsSidecar: Boolean = false
+        /** Un fichier de paroles voisin existait mais n'a pas pu être renommé. */
+        val lyricsSidecarRenameFailed: Boolean = false
     )
 
     private val invalidCharacters = Regex("""[\\/:*?"<>|\p{Cntrl}]""")
@@ -89,7 +90,12 @@ object AudioFileRenamer {
                     ?: sourceFile?.parentFile?.let { File(it, actualName).absolutePath }
                     ?: providerPath
                 if (actualName != currentName) {
-                    Result(Status.RENAMED, actualPath, actualName, hasMatchingLyricsSidecar(sourceFile, currentName))
+                    Result(
+                        Status.RENAMED,
+                        actualPath,
+                        actualName,
+                        lyricsSidecarRenameFailed = !renommerSidecarsParoles(sourceFile, currentName, actualName)
+                    )
                 } else {
                     Result(Status.FAILED, currentPath, currentName)
                 }
@@ -108,7 +114,12 @@ object AudioFileRenamer {
         return try {
             Files.move(sourceFile.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
             MediaScannerConnection.scanFile(context, arrayOf(target.absolutePath), null, null)
-            Result(Status.RENAMED, target.absolutePath, targetName, hasMatchingLyricsSidecar(sourceFile, currentName))
+            Result(
+                Status.RENAMED,
+                target.absolutePath,
+                targetName,
+                lyricsSidecarRenameFailed = !renommerSidecarsParoles(sourceFile, currentName, targetName)
+            )
         } catch (_: SecurityException) {
             Result(Status.PERMISSION_REQUIRED, currentPath, currentName)
         } catch (_: Exception) {
@@ -126,12 +137,30 @@ object AudioFileRenamer {
         }
     }.getOrNull()
 
-    private fun hasMatchingLyricsSidecar(audioFile: File?, audioName: String): Boolean {
-        val parent = audioFile?.parentFile ?: return false
-        val audioBase = audioName.substringBeforeLast('.', audioName)
-        return parent.listFiles()?.any { file ->
-            file.isFile && file.extension.lowercase() in setOf("lrc", "txt") &&
-                file.nameWithoutExtension.equals(audioBase, ignoreCase = true)
-        } == true
+    /**
+     * Renomme les fichiers de paroles voisins (.lrc/.txt) pour qu'ils gardent le
+     * même nom de base que l'audio. Retourne faux si un sidecar existant n'a pas
+     * pu être renommé (par exemple s'il existe déjà un fichier du même nom).
+     */
+    private fun renommerSidecarsParoles(
+        audioFile: File?,
+        ancienNomAudio: String,
+        nouveauNomAudio: String
+    ): Boolean {
+        val parent = audioFile?.parentFile ?: return true
+        val ancienneBase = ancienNomAudio.substringBeforeLast('.', ancienNomAudio)
+        val nouvelleBase = nouveauNomAudio.substringBeforeLast('.', nouveauNomAudio)
+        if (ancienneBase == nouvelleBase) return true
+        var succes = true
+        parent.listFiles()?.forEach { sidecar ->
+            if (!sidecar.isFile || sidecar.extension.lowercase() !in setOf("lrc", "txt") ||
+                !sidecar.nameWithoutExtension.equals(ancienneBase, ignoreCase = true)
+            ) {
+                return@forEach
+            }
+            val cible = File(parent, "$nouvelleBase.${sidecar.extension}")
+            if (cible.exists() || !sidecar.renameTo(cible)) succes = false
+        }
+        return succes
     }
 }

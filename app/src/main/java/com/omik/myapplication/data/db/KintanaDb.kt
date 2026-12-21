@@ -487,25 +487,38 @@ class KintanaDb private constructor(context: Context) :
 
     suspend fun supprimerPlaylist(playlistId: Long): Unit = withContext(Dispatchers.IO) {
         val db = writableDatabase
-        db.delete("playlist_tracks", "playlist_id = ?", arrayOf(playlistId.toString()))
-        db.delete("playlists", "id = ?", arrayOf(playlistId.toString()))
+        db.beginTransaction()
+        try {
+            db.delete("playlist_tracks", "playlist_id = ?", arrayOf(playlistId.toString()))
+            db.delete("playlists", "id = ?", arrayOf(playlistId.toString()))
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
     }
 
     suspend fun ajouterChansonPlaylist(playlistId: Long, songId: Long): Unit = withContext(Dispatchers.IO) {
         val db = writableDatabase
-        val nextPos = db.rawQuery(
-            "SELECT COALESCE(MAX(position), -1) + 1 FROM playlist_tracks WHERE playlist_id = ?",
-            arrayOf(playlistId.toString())
-        ).use { cursor ->
-            if (cursor.moveToFirst()) cursor.getInt(0) else 0
-        }
+        db.beginTransaction()
+        try {
+            val nextPos = db.rawQuery(
+                "SELECT COALESCE(MAX(position), -1) + 1 FROM playlist_tracks WHERE playlist_id = ?",
+                arrayOf(playlistId.toString())
+            ).use { cursor ->
+                if (cursor.moveToFirst()) cursor.getInt(0) else 0
+            }
 
-        val cv = ContentValues().apply {
-            put("playlist_id", playlistId)
-            put("song_id", songId)
-            put("position", nextPos)
+            val cv = ContentValues().apply {
+                put("playlist_id", playlistId)
+                put("song_id", songId)
+                put("position", nextPos)
+            }
+            // IGNORE : une chanson déjà présente garde sa position d'origine.
+            db.insertWithOnConflict("playlist_tracks", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
         }
-        db.insertWithOnConflict("playlist_tracks", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
     suspend fun retirerChansonPlaylist(playlistId: Long, songId: Long): Unit = withContext(Dispatchers.IO) {
