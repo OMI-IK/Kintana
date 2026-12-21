@@ -53,7 +53,7 @@ Contrôle du drawable de secours de la notification dans un APK minifié :
 python3 scripts/verify_release_notification_fallback.py app/build/outputs/apk/release/app-release.apk
 ```
 
-Les valeurs de version déclarées actuellement dans `app/build.gradle.kts` sont `versionName = "1.4.13"` et `versionCode = 10413` (formule `major×10000 + minor×100 + patch`, également utilisée par le workflow pour les tags `vX.Y.Z`). Elles ne signifient pas, à elles seules, qu’une version a été publiée sur un magasin d’applications.
+Les valeurs de version déclarées actuellement dans `app/build.gradle.kts` sont `versionName = "1.4.13"` et `versionCode = 10413` (formule `major×10000 + minor×100 + patch`, également utilisée par le workflow pour les tags `vX.Y.Z`). La version `1.4.13` a été publiée le 2026-12-21 dans une release GitHub (voir ci-dessous).
 
 ## Publication GitHub et mises à jour intégrées
 
@@ -61,22 +61,37 @@ Dépôt public : <https://github.com/OMI-IK/Kintana> (branche `main`).
 
 ### Workflow de release (`.github/workflows/release.yml`)
 
-À chaque tag `vX.Y.Z` poussé (ex. `v1.4.13`), GitHub Actions :
+À chaque tag `vX.Y.Z` poussé (ex. `v1.4.14`), GitHub Actions :
 
-1. déduit la version du tag : `versionName = X.Y.Z`, `versionCode = X×10000 + Y×100 + Z` (ex. `v1.4.13` → `1.4.13` / `10413`, passé aux builds via `-PversionNameOverride` / `-PversionCodeOverride`) ;
-2. installe Android SDK/API 37, NDK `27.2.12479018` et CMake `3.22.1` ;
+1. déduit la version du tag : `versionName = X.Y.Z`, `versionCode = X×10000 + Y×100 + Z` (ex. `v1.4.14` → `1.4.14` / `10414`, passé aux builds via `-PversionNameOverride` / `-PversionCodeOverride`) ;
+2. installe `platforms;android-37.0` (nom exact du paquet API 37, `platforms;android-37` n’existe pas), `build-tools;36.0.0`, NDK `27.2.12479018` et CMake `3.22.1` ;
 3. reconstruit la clé de signature et `app/google-services.json` depuis les secrets du dépôt ;
 4. lance `:app:testDebugUnitTest` et `:app:assembleRelease`, puis vérifie le drawable de secours de la notification ;
 5. crée la release GitHub avec `KINTANA-<version>.apk` et `KINTANA-latest.apk` (lien stable).
 
-Secrets Actions utilisés : `KINTANA_RELEASE_KEYSTORE_BASE64` (keystore encodé en base64), `KINTANA_RELEASE_STORE_PASSWORD`, `KINTANA_RELEASE_KEY_ALIAS`, `KINTANA_RELEASE_KEY_PASSWORD` et `GOOGLE_SERVICES_JSON_BASE64` (`app/google-services.json` encodé en base64). La clé actuellement configurée est la clé debug du poste, identique au certificat des APK historiques (`C3:B8:…:33:58`) pour permettre les mises à jour sans réinstallation ; une clé de production dédiée reste recommandée à terme.
+Secrets Actions utilisés : `KINTANA_RELEASE_KEYSTORE_BASE64` (keystore encodé en base64), `KINTANA_RELEASE_STORE_PASSWORD`, `KINTANA_RELEASE_KEY_ALIAS`, `KINTANA_RELEASE_KEY_PASSWORD` et `GOOGLE_SERVICES_JSON_BASE64` (`app/google-services.json` encodé en base64). La clé actuellement configurée est la clé debug du poste, identique au certificat des APK historiques (`C3:B8:…:33:58`, SHA-256 `8f09fe97…beb2`) pour permettre les mises à jour sans réinstallation ; une clé de production dédiée reste recommandée à terme.
 
 Publier une version :
 
+1. reporter le nouveau numéro dans `res/raw/whats_new.json` et dans les valeurs par défaut de `app/build.gradle.kts` (`versionName` / `versionCode`), puis commiter et pousser sur `main` ;
+2. créer et pousser le tag :
+
 ```bash
-git tag v1.4.13
-git push origin v1.4.13
+git tag vX.Y.Z
+git push origin vX.Y.Z
 ```
+
+Le workflow dure environ 7 minutes (build natif Chromaprint + R8 compris). En cas de correction après l’échec d’un run, on peut déplacer le tag (`git tag -fa vX.Y.Z`, puis `git push origin vX.Y.Z --force`) tant qu’aucune release n’a été publiée.
+
+### Releases publiées
+
+| Version | Date | Tag | `versionCode` | Release |
+|---|---|---|---|---|
+| 1.4.13 | 2026-12-21 | `v1.4.13` (`0e39f99`) | 10413 | [KINTANA 1.4.13](https://github.com/OMI-IK/Kintana/releases/tag/v1.4.13) |
+
+- Run GitHub Actions n° `50734299233` : réussi en 6 min 48 s (tests JVM + `assembleRelease` + vérification du drawable + publication).
+- Assets : `KINTANA-1.4.13.apk` et `KINTANA-latest.apk` (~9,5 Mo). APK téléchargé et contrôlé : `versionCode=10413`, `versionName=1.4.13`, signé avec le certificat `CN=Android Debug` historique.
+- **Installation de départ** : les builds installées jusqu’à `1.4.12` / code 22 sont antérieures au vérificateur intégré ; il faut donc installer la `1.4.13` une fois manuellement (`adb install -r`, même signature) pour que les mises à jour suivantes soient détectées automatiquement par l’application.
 
 ### Mise à jour intégrée à l’application
 
@@ -111,16 +126,16 @@ git push origin v1.4.13
 
 - **Lot P1 d’animations** : livré dans `app/src/main/java/com/omik/myapplication/ui/`, validé sur le ZTE (DEBUG REPORT DBG-20261130-01 dans `debug-runs/1.4.12-build22_ui-p1_20261130-1229/`) et commité sur `release/1.4.12-build22` sous `a485d93`.
 - **Ergonomie sur écran compact (ZTE 320 dp), 2026-11-30** : dans `EcranEnCours.kt`, la rangée des six commandes passe en marges 16 dp / boutons 44 dp / lecture 60 dp avec des cellules de même hauteur (icônes alignées) et un libellé « Tirage/File » sur une seule ligne ; dans `QueueSheet.kt`, l’en-tête et les lignes passent sur deux niveaux (titre + durée, puis artiste + « Choisir ») pour libérer les titres, avec une cible « Choisir » conservée à 58×48 dp. Seuil commun `maxWidth < 380.dp` via `BoxWithConstraints` ; au-delà, la disposition d’origine est inchangée. Vérifié sur le ZTE avec la build debug 1.4.12/code 22 installée en `-r` : plus de troncature, ni crash, note d’« attention » restaurée à 0,5. Les deux fichiers ont ensuite été commités sous `e64f5f0`.
-- **Mise à jour intégrée et dépôt public, 2026-12-21** : dépôt `OMI-IK/Kintana` passé en public ; workflow `.github/workflows/release.yml` (tag `vX.Y.Z` → build release signée + release GitHub avec `KINTANA-<version>.apk` et `KINTANA-latest.apk`) ; secrets Actions configurés (keystore debug compatible avec les APK historiques + `google-services.json`) ; dans l’app : `UpdateChecker`, `UpdatePrompt`, `UpdateCheckWorker` (15 h), `UpdateNotifier`, `WhatsNewAutoPopup` et entrée Réglages → Mise à jour. Commit `0e575b3` poussé sur `main` et `release/1.4.12-build22`.
-- **Fluidité, 2026-11-30** : le GPU du ZTE reste rapide (p50 8–12 ms) mais le thread UI sature. Mesures `gfxinfo` contrôlées : changements de section 65,8 % de frames janky, onglets Lecture/Paroles 32,8 %, fondu de thème 4,8 % sur Réglages et 12,7 % au retour bibliothèque. Causes code : 24 animateurs de couleurs dans `Theme.kt` (recomposition globale), dégradés plein écran recréés à chaque navigation dans `KintanaAtmosphere.kt`, dérivations de listes non mémorisées dans `EcranMusique`/`EcranNotes`/`MainActivity`, pastille segmentée et égaliseur animés par layout. Corrections livrées et commitées sous `4639758` sur `release/1.4.12-build22` : une seule progression de fondu, `drawWithCache` pour l’atmosphère, `graphicsLayer` pour pastille/égaliseur, `remember` des calculs de bibliothèque. Après mesure sur le même appareil : sections 13,0 %, onglets 17,5 %, thème puis retour 9,4 % (tests JVM verts, notification 5 actions, aucun crash). Le téléphone reste une contrainte réelle (1,9 Go de RAM, ~86 Mo libres, swap utilisé) mais n’était pas la cause principale. APK debug réinstallé en `-r` sans perte de données, thème VINYLE et lecture en pause restaurés. `QueueSheet.kt` et `EcranEnCours.kt` restent modifiés et non commités. Rapport détaillé : `debug-runs/1.4.12-build22_perf_20261130-1803/report.md` (DBG-20261130-02).
+- **Mise à jour intégrée, dépôt public et release 1.4.13, 2026-12-21** : dépôt `OMI-IK/Kintana` passé en public ; workflow `.github/workflows/release.yml` (tag `vX.Y.Z` → build release signée + release GitHub avec `KINTANA-<version>.apk` et `KINTANA-latest.apk`) ; secrets Actions configurés (keystore debug compatible avec les APK historiques + `google-services.json`) ; dans l’app : `UpdateChecker`, `UpdatePrompt`, `UpdateCheckWorker` (15 h), `UpdateNotifier`, `WhatsNewAutoPopup` et entrée Réglages → Mise à jour. Commits `0e575b3`, `05f708f`, `195979f` et `0e39f99` poussés sur `main` et `release/1.4.12-build22`. Tag `v1.4.13` (`0e39f99`) poussé : workflow réussi en 6 min 48 s (run `50734299233`), release [KINTANA 1.4.13](https://github.com/OMI-IK/Kintana/releases/tag/v1.4.13) publiée avec les deux APK, `versionCode` 10413 vérifié. Première publication arrêtée par le paquet SDK `platforms;android-37` inexistant, corrigé en `platforms;android-37.0`.
+- **Fluidité, 2026-11-30** : le GPU du ZTE reste rapide (p50 8–12 ms) mais le thread UI sature. Mesures `gfxinfo` contrôlées : changements de section 65,8 % de frames janky, onglets Lecture/Paroles 32,8 %, fondu de thème 4,8 % sur Réglages et 12,7 % au retour bibliothèque. Causes code : 24 animateurs de couleurs dans `Theme.kt` (recomposition globale), dégradés plein écran recréés à chaque navigation dans `KintanaAtmosphere.kt`, dérivations de listes non mémorisées dans `EcranMusique`/`EcranNotes`/`MainActivity`, pastille segmentée et égaliseur animés par layout. Corrections livrées et commitées sous `4639758` sur `release/1.4.12-build22` : une seule progression de fondu, `drawWithCache` pour l’atmosphère, `graphicsLayer` pour pastille/égaliseur, `remember` des calculs de bibliothèque. Après mesure sur le même appareil : sections 13,0 %, onglets 17,5 %, thème puis retour 9,4 % (tests JVM verts, notification 5 actions, aucun crash). Le téléphone reste une contrainte réelle (1,9 Go de RAM, ~86 Mo libres, swap utilisé) mais n’était pas la cause principale. APK debug réinstallé en `-r` sans perte de données, thème VINYLE et lecture en pause restaurés. `QueueSheet.kt` et `EcranEnCours.kt`, alors non commités, l’ont été ensuite sous `e64f5f0`. Rapport détaillé : `debug-runs/1.4.12-build22_perf_20261130-1803/report.md` (DBG-20261130-02).
 
 ### Prochaines étapes convenues
 
-Le lot fluidité est clos et livré ; l’utilisateur veut reprendre le reste le 2026-12-01. Ordre d’attaque convenu :
+Fait le 2026-12-21 : release `1.4.13` signée publiée par la CI, secrets Actions configurés, dépôt passé en public, fichiers d’ergonomie commités (`e64f5f0`). Reste à faire :
 
-1. Produire la release signée avec les 4 variables `KINTANA_RELEASE_*` saisies localement par le propriétaire, jamais dans le chat ni dans un fichier, puis valider la notification sur le ZTE (voir `operations/memo-release-et-oauth.md`).
-2. Inventorier le client OAuth Google en conflit avant toute modification, puis régénérer `google-services.json`.
-3. Committer ou abandonner explicitement les deux fichiers d’ergonomie encore modifiés (`QueueSheet.kt`, `EcranEnCours.kt`).
+1. Installer `KINTANA-1.4.13.apk` une fois sur le ZTE (avec accord explicite, même signature donc `-r` conserve les données), puis valider la mise à jour intégrée et la notification — idéalement en publiant une `v1.4.14` de test.
+2. Inventorier le client OAuth Google en conflit avant toute modification, puis régénérer `google-services.json` (et mettre à jour le secret `GOOGLE_SERVICES_JSON_BASE64`).
+3. Optionnel : migrer vers une clé de signature de production dédiée ; cela impose une réinstallation propre sur les appareils existants.
 4. Seulement si demandé, chercher à réduire le jank résiduel (p90 ≈ 40 ms en navigation) en gardant les écrans composés en mémoire, en tenant compte des ~86 Mo de RAM libre.
 
 Ne pas réinstaller une APK ni toucher aux données du ZTE sans accord explicite.
