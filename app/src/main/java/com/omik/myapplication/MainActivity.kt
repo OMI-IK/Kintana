@@ -188,11 +188,16 @@ class MainActivity : ComponentActivity() {
             }
         viewModel.setDriveResolutionRequester { request -> driveResolutionLauncher.launch(request) }
 
-        val ouvertureNotation = intent?.action == PlaybackService.ACTION_OPEN_NOTIFICATION_RATING
-        val ouvertureDepuisNotification = intent?.action == PlaybackService.ACTION_OPEN_FROM_MEDIA_NOTIFICATION
+        // L'activité est exportée (lanceur) : n'honore les actions internes que si
+        // l'intent porte le jeton privé ajouté par nos propres notifications.
+        val intentInterne = InternalLaunchToken.isValid(this, intent)
+        val ouvertureNotation = intentInterne &&
+            intent?.action == PlaybackService.ACTION_OPEN_NOTIFICATION_RATING
+        val ouvertureDepuisNotification = intentInterne &&
+            intent?.action == PlaybackService.ACTION_OPEN_FROM_MEDIA_NOTIFICATION
         notificationLaunchDetected = ouvertureNotation ||
             ouvertureDepuisNotification
-        if (intent?.getBooleanExtra(EXTRA_CHECK_UPDATE, false) == true) updateRequest++
+        if (intentInterne && intent?.getBooleanExtra(EXTRA_CHECK_UPDATE, false) == true) updateRequest++
         if (ouvertureNotation) viewModel.ouvrirMiniLecteurDepuisNotification()
 
         setContent {
@@ -264,14 +269,15 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (intent.action == PlaybackService.ACTION_OPEN_FROM_MEDIA_NOTIFICATION) {
+        val intentInterne = InternalLaunchToken.isValid(this, intent)
+        if (intentInterne && intent.action == PlaybackService.ACTION_OPEN_FROM_MEDIA_NOTIFICATION) {
             notificationLaunchDetected = true
         }
-        if (intent.action == PlaybackService.ACTION_OPEN_NOTIFICATION_RATING) {
+        if (intentInterne && intent.action == PlaybackService.ACTION_OPEN_NOTIFICATION_RATING) {
             notificationLaunchDetected = true
             viewModel.ouvrirMiniLecteurDepuisNotification()
         }
-        if (intent.getBooleanExtra(EXTRA_CHECK_UPDATE, false)) {
+        if (intentInterne && intent.getBooleanExtra(EXTRA_CHECK_UPDATE, false)) {
             updateRequest++
         }
     }

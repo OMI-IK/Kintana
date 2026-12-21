@@ -11,6 +11,7 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import com.omik.myapplication.InternalLaunchToken
 import com.omik.myapplication.MainActivity
 import com.omik.myapplication.R
 
@@ -49,6 +50,8 @@ object UpdateNotifier {
             // Force la vérification à l'ouverture : le worker vient de la faire,
             // donc la limite des 12 h la bloquerait sinon.
             putExtra(MainActivity.EXTRA_CHECK_UPDATE, true)
+            // Prouve à MainActivity que l'intent vient de KINTANA et non d'une app tierce.
+            putExtra(InternalLaunchToken.EXTRA, InternalLaunchToken.current(context))
         }
         val pending = PendingIntent.getActivity(
             context,

@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.Process
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -24,6 +25,7 @@ import androidx.media3.session.SessionResult
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.omik.myapplication.InternalLaunchToken
 import com.omik.myapplication.MainActivity
 import com.omik.myapplication.data.model.ModeLecture
 import com.omik.myapplication.data.model.ModeRepetition
@@ -164,6 +166,20 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    /**
+     * Commandes accordées aux applications tierces connectées au service exporté :
+     * transport de base, sans accès à la file complète ni remplacement des médias.
+     */
+    private val externalPlayerCommands: Player.Commands by lazy {
+        MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS.buildUpon()
+            .remove(Player.COMMAND_SET_MEDIA_ITEM)
+            .remove(Player.COMMAND_CHANGE_MEDIA_ITEMS)
+            .remove(Player.COMMAND_PREPARE)
+            .remove(Player.COMMAND_RELEASE)
+            .remove(Player.COMMAND_GET_TIMELINE)
+            .build()
+    }
+
     private val mediaSessionCallback = object : MediaSession.Callback {
         override fun onConnect(
             session: MediaSession,
@@ -183,10 +199,17 @@ class PlaybackService : MediaSessionService() {
                     .remove(Player.COMMAND_SEEK_TO_NEXT)
                     .remove(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
                     .build()
-                result
+                return result
                     .setAvailableSessionCommands(sessionCommands)
                     .setAvailablePlayerCommands(playerCommands)
                     .setMediaButtonPreferences(notificationButtonPreferences)
+                    .build()
+            }
+            if (!controller.isTrusted && controller.packageName != packageName) {
+                // App tierce : elle ne doit ni lire la file ni remplacer le média en cours.
+                return result
+                    .setAvailablePlayerCommands(externalPlayerCommands)
+                    .build()
             }
             return result.build()
         }
@@ -197,6 +220,11 @@ class PlaybackService : MediaSessionService() {
             customCommand: SessionCommand,
             args: Bundle
         ): ListenableFuture<SessionResult> {
+            val allowed = session.isMediaNotificationController(controller) ||
+                controller.isTrusted || controller.packageName == packageName
+            if (!allowed) {
+                return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_NOT_SUPPORTED))
+            }
             when (customCommand.customAction) {
                 ACTION_NOTIFICATION_PREVIOUS -> {
                     val callback = notificationPreviousCallback
@@ -255,7 +283,11 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onBind(intent: Intent?): IBinder? {
-        return if (intent?.action == LOCAL_BIND_ACTION) localBinder else super.onBind(intent)
+        // Le binder local n'est rendu qu'à notre propre processus, jamais à une app tierce.
+        if (intent?.action == LOCAL_BIND_ACTION && Binder.getCallingUid() == Process.myUid()) {
+            return localBinder
+        }
+        return super.onBind(intent)
     }
 
     override fun onCreate() {
@@ -276,6 +308,10 @@ class PlaybackService : MediaSessionService() {
             Intent(this, MainActivity::class.java).apply {
                 action = ACTION_OPEN_FROM_MEDIA_NOTIFICATION
                 flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                putExtra(
+                    InternalLaunchToken.EXTRA,
+                    InternalLaunchToken.current(this@PlaybackService)
+                )
             },
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
