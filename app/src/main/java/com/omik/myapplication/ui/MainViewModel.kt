@@ -1973,7 +1973,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val contenuPrecedent = _rawLyrics.value
         _lyrics.value = LyricsUiState.Chargement
         lyricsJob = viewModelScope.launch(Dispatchers.IO) {
-            val resultat = RemoteLyricsRepository.chercher(song)
+            val resultat = RemoteLyricsRepository.chercher(song, networkPolicy)
             withContext(Dispatchers.Main) {
                 if (_currentSong.value?.id != song.id) return@withContext
                 when (resultat) {

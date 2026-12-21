@@ -45,18 +45,9 @@ class MusicBrainzLookupClient(
         val network = networkPolicy.activeValidatedNetwork()
             ?: return@withContext MusicBrainzResult.Failure("Aucun réseau autorisé n’est disponible pour MusicBrainz.")
 
-        synchronized(rateLock) {
-            val wait = (lastRequestAtMs + 1_100L - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
-            if (wait > 0L) {
-                // Delay outside the monitor below to preserve cancellation and avoid blocking another caller.
-                pendingDelayMs = maxOf(pendingDelayMs, wait)
-            }
-        }
-        val wait = synchronized(rateLock) { pendingDelayMs.also { pendingDelayMs = 0L } }
-        if (wait > 0L) delay(wait)
+        throttleRequests()
         currentCoroutineContext().ensureActive()
         if (!networkPolicy.isAllowed(network)) return@withContext MusicBrainzResult.Failure("Le réseau autorisé s’est interrompu avant la recherche; aucun autre réseau n’a été utilisé.")
-        synchronized(rateLock) { lastRequestAtMs = SystemClock.elapsedRealtime() }
 
         val query = "recording:\"${escapeLucene(title)}\" AND artist:\"${escapeLucene(artist)}\""
         val url = URL(
@@ -102,6 +93,21 @@ class MusicBrainzLookupClient(
         }
     }
 
+    /**
+     * Réserve un créneau à au moins [MIN_INTERVAL_MS] du précédent sous le verrou,
+     * puis attend hors du verrou : deux appels concurrents ne peuvent pas partir
+     * en même temps, et l'attente reste annulable.
+     */
+    private suspend fun throttleRequests() {
+        val waitMs = synchronized(rateLock) {
+            val now = SystemClock.elapsedRealtime()
+            val slot = maxOf(now, lastRequestAtMs + MIN_INTERVAL_MS)
+            lastRequestAtMs = slot
+            slot - now
+        }
+        if (waitMs > 0L) delay(waitMs)
+    }
+
     private fun parseMatches(json: String, guess: GeminiAudioGuess): List<MusicBrainzMatch> {
         val root = try { JsonReader(json).readDocument() as? JsonValue.ObjectValue } catch (_: Exception) { null } ?: return emptyList()
         return root.array("recordings")?.values.orEmpty().mapNotNull { value ->
@@ -137,8 +143,8 @@ class MusicBrainzLookupClient(
     private companion object {
         const val USER_AGENT = "KINTANA/1.3 (https://github.com/OMI-IK/Kintana)"
         const val MAX_RESPONSE_BYTES = 1_048_576
+        const val MIN_INTERVAL_MS = 1_100L
         val rateLock = Any()
         @Volatile var lastRequestAtMs: Long = 0L
-        var pendingDelayMs: Long = 0L
     }
 }

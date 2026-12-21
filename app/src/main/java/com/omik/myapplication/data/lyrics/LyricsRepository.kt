@@ -3,6 +3,7 @@ package com.omik.myapplication.data.lyrics
 import com.omik.myapplication.data.model.LyricsLine
 import com.omik.myapplication.data.model.LyricsUiState
 import com.omik.myapplication.data.model.Song
+import java.io.ByteArrayOutputStream
 import java.io.File
 
 /**
@@ -13,6 +14,9 @@ import java.io.File
  *  2. paroles saisies manuellement et stockées dans la base KINTANA.
  */
 object LyricsRepository {
+
+    /** Un fichier de paroles n'a aucune raison de dépasser cette taille. */
+    private const val MAX_LYRICS_BYTES = 256 * 1024
 
     fun chargerContenuFichier(song: Song): String? {
         val chemin = song.path ?: return null
@@ -27,7 +31,7 @@ object LyricsRepository {
             )
             candidats.forEach { nom ->
                 val f = File(dossier, nom)
-                if (f.isFile && f.canRead()) return f.readText()
+                if (f.isFile && f.canRead()) return lireTexteBorne(f)
             }
 
             dossier.listFiles()
@@ -37,10 +41,27 @@ object LyricsRepository {
                         it.extension.lowercase() in setOf("lrc", "txt") &&
                         it.canRead()
                 }
-                ?.readText()
+                ?.let(::lireTexteBorne)
         } catch (_: Exception) {
             null
         }
+    }
+
+    /** Lit un fichier de paroles en refusant les fichiers trop volumineux (risque d'OOM). */
+    private fun lireTexteBorne(fichier: File): String? = try {
+        fichier.inputStream().use { input ->
+            val out = ByteArrayOutputStream()
+            val buffer = ByteArray(8 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                if (out.size() + read > MAX_LYRICS_BYTES) return null
+                out.write(buffer, 0, read)
+            }
+            out.toString(Charsets.UTF_8.name())
+        }
+    } catch (_: Exception) {
+        null
     }
 
     fun analyser(contenu: String?, source: LyricsUiState.Source): LyricsUiState {

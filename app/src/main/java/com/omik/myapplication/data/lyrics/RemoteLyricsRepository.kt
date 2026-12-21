@@ -1,11 +1,14 @@
 package com.omik.myapplication.data.lyrics
 
 import com.omik.myapplication.data.model.Song
+import com.omik.myapplication.data.network.NetworkAccessPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -25,8 +28,12 @@ object RemoteLyricsRepository {
     private const val BASE_URL = "https://lrclib.net"
     private const val USER_AGENT = "KINTANA/1.3 (https://github.com/OMI-IK/Kintana)"
     private const val TIMEOUT_MS = 8_000
+    private const val MAX_RESPONSE_BYTES = 512 * 1024
 
-    suspend fun chercher(song: Song): RemoteLyricsLookup = withContext(Dispatchers.IO) {
+    suspend fun chercher(
+        song: Song,
+        networkPolicy: NetworkAccessPolicy,
+    ): RemoteLyricsLookup = withContext(Dispatchers.IO) {
         if (song.title.isBlank() || song.artist.isBlank() ||
             song.title.equals("Lecture en cours", ignoreCase = true) ||
             song.artist.equals("Artiste inconnu", ignoreCase = true)
@@ -46,7 +53,7 @@ object RemoteLyricsRepository {
                 "$key=${URLEncoder.encode(value, Charsets.UTF_8.name())}"
             }
 
-            val direct = request("/api/get?$params")
+            val direct = request("/api/get?$params", networkPolicy)
             when (direct.status) {
                 200 -> {
                     val record = JSONObject(direct.body)
@@ -61,7 +68,7 @@ object RemoteLyricsRepository {
             }
 
             val query = URLEncoder.encode("${song.artist} ${song.title}", Charsets.UTF_8.name())
-            val search = request("/api/search?q=$query")
+            val search = request("/api/search?q=$query", networkPolicy)
             when (search.status) {
                 200 -> {
                     val records = JSONArray(search.body)
@@ -83,23 +90,39 @@ object RemoteLyricsRepository {
         }
     }
 
-    private fun request(path: String): HttpResponse {
-        val connection = (URL(BASE_URL + path).openConnection() as HttpURLConnection).apply {
+    private fun request(path: String, networkPolicy: NetworkAccessPolicy): HttpResponse {
+        // Respecte le réglage « Wi-Fi uniquement » et utilise la Network validée.
+        val network = networkPolicy.activeValidatedNetwork() ?: return HttpResponse(-1, "")
+        val connection = (network.openConnection(URL(BASE_URL + path)) as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = TIMEOUT_MS
             readTimeout = TIMEOUT_MS
             useCaches = false
+            instanceFollowRedirects = false
             setRequestProperty("Accept", "application/json")
             setRequestProperty("User-Agent", USER_AGENT)
         }
         return try {
             val status = connection.responseCode
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-            val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            val body = stream?.use { readBoundedText(it) }.orEmpty()
             HttpResponse(status, body)
         } finally {
             connection.disconnect()
         }
+    }
+
+    /** Lit au plus [MAX_RESPONSE_BYTES] : null si la réponse est trop grande. */
+    private fun readBoundedText(input: InputStream): String? {
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(8 * 1024)
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            if (out.size() + read > MAX_RESPONSE_BYTES) return null
+            out.write(buffer, 0, read)
+        }
+        return out.toString(Charsets.UTF_8.name())
     }
 
     private fun recordLyrics(record: JSONObject): String? {
