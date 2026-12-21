@@ -6,7 +6,9 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -100,15 +102,18 @@ fun QueueBottomSheet(
         sheetState = sheetState,
         containerColor = KintanaNoirSurface
     ) {
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
         ) {
+            // Feuille compacte (ZTE Blade A35 : 320 dp) : marges réduites pour
+            // laisser plus de place aux titres et au libellé « Choisir ».
+            val compact = maxWidth < 380.dp
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
+                    .padding(horizontal = if (compact) 12.dp else 16.dp)
                     .padding(bottom = 56.dp)
             ) {
                 Row(
@@ -126,13 +131,19 @@ fun QueueBottomSheet(
                         Text(
                             text = presentation.title,
                             color = KintanaBlanc,
-                            fontSize = 17.sp,
+                            fontSize = if (compact) 16.sp else 17.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = presentation.detail,
+                            text = if (compact) {
+                                // Coupure maîtrisée sur écran étroit : le libellé
+                                // « Choisir » ne se retrouve pas séparé de ses guillemets.
+                                presentation.detail.replace(" · ", "\n")
+                            } else {
+                                presentation.detail
+                            },
                             color = KintanaGrisTexte,
-                            fontSize = 12.sp
+                            fontSize = if (compact) 11.sp else 12.sp
                         )
                         presentation.source?.let { source ->
                             Text(text = source, color = KintanaGrisTexte, fontSize = 10.sp)
@@ -286,9 +297,9 @@ fun QueueBottomSheet(
                                         .clip(RoundedCornerShape(10.dp))
                                         .background(if (courant || reorganisationEnCours) KintanaNoirSurfaceElevee else KintanaNoirSurface)
                                         .clickable { onSelectActuel(index) }
-                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        .padding(horizontal = if (compact) 8.dp else 10.dp, vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(9.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 9.dp)
                                 ) {
                                     Box(
                                         modifier = Modifier
@@ -321,32 +332,56 @@ fun QueueBottomSheet(
                                     }
 
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = song.displayTitle(),
-                                            color = if (courant) KintanaOr else KintanaBlanc,
-                                            fontSize = 14.sp,
-                                            fontWeight = if (courant) FontWeight.Bold else FontWeight.Normal,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = song.displayArtist(),
-                                            color = KintanaGrisTexte,
-                                            fontSize = 11.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                text = song.displayTitle(),
+                                                color = if (courant) KintanaOr else KintanaBlanc,
+                                                fontSize = 14.sp,
+                                                fontWeight = if (courant) FontWeight.Bold else FontWeight.Normal,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            if (compact) {
+                                                Text(
+                                                    text = song.durationLabel,
+                                                    color = KintanaGrisTexte,
+                                                    fontSize = 10.sp,
+                                                    modifier = Modifier.padding(start = 6.dp)
+                                                )
+                                            }
+                                        }
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                text = song.displayArtist(),
+                                                color = KintanaGrisTexte,
+                                                fontSize = 11.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            if (compact && tiragePondereActif) {
+                                                TextButton(
+                                                    onClick = { onSelectActuel(index) },
+                                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                                                ) {
+                                                    Text("Choisir", color = KintanaOr, fontSize = 11.sp)
+                                                }
+                                            }
+                                        }
                                     }
 
-                                    Text(
-                                        text = song.durationLabel,
-                                        color = KintanaGrisTexte,
-                                        fontSize = 11.sp
-                                    )
+                                    if (!compact) {
+                                        Text(
+                                            text = song.durationLabel,
+                                            color = KintanaGrisTexte,
+                                            fontSize = 11.sp
+                                        )
 
-                                    if (tiragePondereActif) {
-                                        TextButton(onClick = { onSelectActuel(index) }) {
-                                            Text("Choisir", color = KintanaOr, fontSize = 11.sp)
+                                        if (tiragePondereActif) {
+                                            TextButton(onClick = { onSelectActuel(index) }) {
+                                                Text("Choisir", color = KintanaOr, fontSize = 11.sp)
+                                            }
                                         }
                                     }
 

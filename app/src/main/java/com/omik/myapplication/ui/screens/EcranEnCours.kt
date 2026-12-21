@@ -7,6 +7,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -42,6 +43,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -53,6 +55,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -189,11 +192,17 @@ fun EcranEnCours(
 
     Box(modifier = modifier.fillMaxSize().background(KintanaNoirFond)) {
         KintanaAtmosphere(Modifier.fillMaxSize())
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        // Écrans compacts (ZTE Blade A35 : 320 dp de large) : marges réduites pour
+        // que la rangée de commandes du bas garde des boutons lisibles. Le seuil
+        // couvre aussi les écrans de 360 à 379 dp, où six commandes pleine taille
+        // ne laisseraient presque aucun espace entre les icônes.
+        val ecranCompact = maxWidth < 380.dp
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .background(KintanaFondEcran)
-                .padding(horizontal = 24.dp)
+                .padding(horizontal = if (ecranCompact) 16.dp else 24.dp)
                 .verticalScroll(scrollState),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -376,157 +385,209 @@ fun EcranEnCours(
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box {
-                IconButton(
-                    onClick = {
-                        val modeSuivant = modeRepetition.suivant()
-                        onCycleRepetition()
-                        coroutineScope.launch {
-                            snackbarHostState.showSnackbar(
-                                "Répétition : ${modeSuivant.label}",
-                                duration = SnackbarDuration.Short
-                            )
-                        }
-                    }
+        // Six commandes sur une seule ligne : les tailles suivent la largeur
+        // disponible pour que rien ne déborde quand l'écran est étroit.
+        val tailleControle = if (ecranCompact) 44.dp else 48.dp
+        val tailleLecture = if (ecranCompact) 60.dp else 68.dp
+        val iconeSecondaire = if (ecranCompact) 22.dp else 24.dp
+        val iconeMode = if (ecranCompact) 24.dp else 26.dp
+        val iconeNavigation = if (ecranCompact) 30.dp else 36.dp
+        val iconeLecture = if (ecranCompact) 32.dp else 36.dp
+
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides tailleControle) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                // Chaque commande est centrée dans une cellule de même hauteur :
+                // les icônes restent ainsi toutes alignées sur le même axe, même
+                // si la commande « File / Tirage » porte un libellé en dessous.
+                Box(
+                    modifier = Modifier.height(tailleLecture),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = when (modeRepetition) {
-                            ModeRepetition.DESACTIVEE -> Icons.Outlined.Repeat
-                            ModeRepetition.REPETER_MORCEAU,
-                            ModeRepetition.REPETER_FILE -> Icons.Default.Repeat
-                        },
-                        contentDescription = "Répétition : ${modeRepetition.label}",
-                        tint = if (modeRepetition == ModeRepetition.DESACTIVEE) KintanaGrisTexte else KintanaOr,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-                if (modeRepetition == ModeRepetition.REPETER_MORCEAU) {
-                    Text(
-                        text = "1",
-                        color = KintanaNoirFond,
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(top = 3.dp, end = 5.dp)
-                            .background(KintanaOr, CircleShape)
-                            .padding(horizontal = 3.dp)
-                    )
-                }
-            }
-
-            Box {
-                IconButton(
-                    onClick = {
-                        val modeSuivant = modeLecture.suivant()
-                        onModeLectureChange(modeSuivant)
-                        coroutineScope.launch {
-                            snackbarHostState.showSnackbar(
-                                modeSuivant.label,
-                                duration = SnackbarDuration.Short
-                            )
-                        }
-                    }
-                ) {
-                    Icon(
-                        imageVector = if (modeLecture == ModeLecture.DANS_LORDRE) {
-                            Icons.AutoMirrored.Filled.CompareArrows
-                        } else {
-                            Icons.Default.Shuffle
-                        },
-                        contentDescription = "Mode de lecture : ${modeLecture.label}",
-                        tint = KintanaOr,
-                        modifier = Modifier.size(26.dp)
-                    )
-                }
-                if (modeLecture == ModeLecture.SELON_MES_NOTES) {
-                    Icon(
-                        imageVector = Icons.Default.Star,
-                        contentDescription = "Lecture intelligente selon les notes",
-                        tint = KintanaOr,
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .size(14.dp)
-                            .background(KintanaNoirFond, CircleShape)
-                    )
-                }
-            }
-
-            IconButton(onClick = onPreviousClick) {
-                Icon(
-                    imageVector = Icons.Default.SkipPrevious,
-                    contentDescription = "Précédent",
-                    tint = KintanaBlanc,
-                    modifier = Modifier.size(36.dp)
-                )
-            }
-
-            KintanaPlayPauseButton(
-                isPlaying = isPlaying,
-                onClick = onPlayPauseClick,
-                modifier = Modifier.size(68.dp),
-                containerColor = KintanaNoirSurface,
-                contentColor = KintanaBlanc,
-                borderColor = KintanaOr,
-                bordure = 2.dp,
-                iconSize = 36.dp
-            )
-
-            IconButton(onClick = onNextClick) {
-                Icon(
-                    imageVector = Icons.Default.SkipNext,
-                    contentDescription = "Suivant",
-                    tint = KintanaBlanc,
-                    modifier = Modifier.size(36.dp)
-                )
-            }
-
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Box {
-                    IconButton(onClick = onQueueClick) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.QueueMusic,
-                            contentDescription = if (tiragePondereActif) {
-                                "Ouvrir les candidats du tirage pondéré"
-                            } else {
-                                "Ouvrir la file d'attente"
+                    Box {
+                        IconButton(
+                            onClick = {
+                                val modeSuivant = modeRepetition.suivant()
+                                onCycleRepetition()
+                                coroutineScope.launch {
+                                    snackbarHostState.showSnackbar(
+                                        "Répétition : ${modeSuivant.label}",
+                                        duration = SnackbarDuration.Short
+                                    )
+                                }
                             },
-                            tint = if (nombreFile > 0) KintanaOr else KintanaGrisTexte,
-                            modifier = Modifier.size(24.dp)
+                            modifier = Modifier.size(tailleControle)
+                        ) {
+                            Icon(
+                                imageVector = when (modeRepetition) {
+                                    ModeRepetition.DESACTIVEE -> Icons.Outlined.Repeat
+                                    ModeRepetition.REPETER_MORCEAU,
+                                    ModeRepetition.REPETER_FILE -> Icons.Default.Repeat
+                                },
+                                contentDescription = "Répétition : ${modeRepetition.label}",
+                                tint = if (modeRepetition == ModeRepetition.DESACTIVEE) KintanaGrisTexte else KintanaOr,
+                                modifier = Modifier.size(iconeSecondaire)
+                            )
+                        }
+                        if (modeRepetition == ModeRepetition.REPETER_MORCEAU) {
+                            Text(
+                                text = "1",
+                                color = KintanaNoirFond,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(top = 3.dp, end = 5.dp)
+                                    .background(KintanaOr, CircleShape)
+                                    .padding(horizontal = 3.dp)
+                            )
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier.height(tailleLecture),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box {
+                        IconButton(
+                            onClick = {
+                                val modeSuivant = modeLecture.suivant()
+                                onModeLectureChange(modeSuivant)
+                                coroutineScope.launch {
+                                    snackbarHostState.showSnackbar(
+                                        modeSuivant.label,
+                                        duration = SnackbarDuration.Short
+                                    )
+                                }
+                            },
+                            modifier = Modifier.size(tailleControle)
+                        ) {
+                            Icon(
+                                imageVector = if (modeLecture == ModeLecture.DANS_LORDRE) {
+                                    Icons.AutoMirrored.Filled.CompareArrows
+                                } else {
+                                    Icons.Default.Shuffle
+                                },
+                                contentDescription = "Mode de lecture : ${modeLecture.label}",
+                                tint = KintanaOr,
+                                modifier = Modifier.size(iconeMode)
+                            )
+                        }
+                        if (modeLecture == ModeLecture.SELON_MES_NOTES) {
+                            Icon(
+                                imageVector = Icons.Default.Star,
+                                contentDescription = "Lecture intelligente selon les notes",
+                                tint = KintanaOr,
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .size(14.dp)
+                                    .background(KintanaNoirFond, CircleShape)
+                            )
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier.height(tailleLecture),
+                    contentAlignment = Alignment.Center
+                ) {
+                    IconButton(
+                        onClick = onPreviousClick,
+                        modifier = Modifier.size(tailleControle)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.SkipPrevious,
+                            contentDescription = "Précédent",
+                            tint = KintanaBlanc,
+                            modifier = Modifier.size(iconeNavigation)
                         )
                     }
-                    if (nombreFile > 0) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .size(15.dp)
-                                .clip(CircleShape)
-                                .background(KintanaOr),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = if (nombreFile > 99) "99" else nombreFile.toString(),
-                                color = KintanaNoirFond,
-                                fontSize = 8.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
+                }
+
+                KintanaPlayPauseButton(
+                    isPlaying = isPlaying,
+                    onClick = onPlayPauseClick,
+                    modifier = Modifier.size(tailleLecture),
+                    containerColor = KintanaNoirSurface,
+                    contentColor = KintanaBlanc,
+                    borderColor = KintanaOr,
+                    bordure = 2.dp,
+                    iconSize = iconeLecture
+                )
+
+                Box(
+                    modifier = Modifier.height(tailleLecture),
+                    contentAlignment = Alignment.Center
+                ) {
+                    IconButton(
+                        onClick = onNextClick,
+                        modifier = Modifier.size(tailleControle)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.SkipNext,
+                            contentDescription = "Suivant",
+                            tint = KintanaBlanc,
+                            modifier = Modifier.size(iconeNavigation)
+                        )
                     }
                 }
-                Text(
-                    text = if (tiragePondereActif) "Tirage" else "File",
-                    color = if (nombreFile > 0) KintanaOr else KintanaGrisTexte,
-                    fontSize = 9.sp
-                )
+
+                Box(
+                    modifier = Modifier.height(tailleLecture),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box {
+                        IconButton(
+                            onClick = onQueueClick,
+                            modifier = Modifier.size(tailleControle)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.QueueMusic,
+                                contentDescription = if (tiragePondereActif) {
+                                    "Ouvrir les candidats du tirage pondéré"
+                                } else {
+                                    "Ouvrir la file d'attente"
+                                },
+                                tint = if (nombreFile > 0) KintanaOr else KintanaGrisTexte,
+                                modifier = Modifier.size(iconeSecondaire)
+                            )
+                        }
+                        if (nombreFile > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .size(15.dp)
+                                    .clip(CircleShape)
+                                    .background(KintanaOr),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (nombreFile > 99) "99" else nombreFile.toString(),
+                                    color = KintanaNoirFond,
+                                    fontSize = 8.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        text = if (tiragePondereActif) "Tirage" else "File",
+                        color = if (nombreFile > 0) KintanaOr else KintanaGrisTexte,
+                        fontSize = 9.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.align(Alignment.BottomCenter)
+                    )
+                }
             }
         }
 
         Spacer(modifier = Modifier.height(28.dp))
+        }
         }
 
         SnackbarHost(
