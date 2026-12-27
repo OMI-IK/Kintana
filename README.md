@@ -101,6 +101,35 @@ Le workflow dure environ 7 minutes (build natif Chromaprint + R8 compris). En ca
 - `ui/whatsnew/WhatsNew.kt` + `res/raw/whats_new.json` : pop-up « Nouveautés » affichée une seule fois par version après le splash, et accessible depuis Réglages → Mise à jour. Mettre à jour `whats_new.json` à chaque release.
 - Android demande toujours une confirmation avant d’installer : un appui sur « Installer » par mise à jour (pas d’installation silencieuse sans Play Store). Le `versionCode` doit augmenter et la même clé de signature doit être conservée.
 
+## Travailler sur deux postes (synchronisation et signature)
+
+GitHub (`OMI-IK/Kintana`) est la **source de vérité unique** : on ne s’échange pas le dossier du projet par copie, clé USB ou OneDrive. Chaque poste garde son propre clone, avec un chemin **ASCII hors OneDrive** (l’AGP refuse les chemins contenant des accents comme `Projet par défaut`, et le NDK/CMake peuvent échouer dessus).
+
+Boucle quotidienne, sur chaque poste :
+
+```powershell
+git status --short --branch   # ne jamais écraser des changements existants
+git pull --rebase             # avant de commencer, et avant de pousser
+# ... modifications, puis :
+git diff --check
+git add -A
+git commit -m "..."
+git push
+```
+
+Sur l’autre poste, `git pull --rebase` avant de reprendre (avec un arbre de travail propre : pas de modifications non commitées avant un rebase). Le `push`/`pull` ne transporte **que du code source** : il ne modifie jamais la signature des APK et ne casse donc pas les mises à jour.
+
+Fichiers locaux **non versionnés**, à copier une seule fois d’un poste à l’autre (coffre-fort ou Drive privé, jamais dans Git) :
+
+- `local.properties` (`sdk.dir=…`, adapté au SDK de chaque poste) ;
+- `app/google-services.json` (configuration Firebase, exigée par la build release) ;
+- `~/.android/debug.keystore` **si** tu veux tester une installation « par-dessus » avec un APK debug compilé localement ;
+- le keystore + les quatre variables `KINTANA_RELEASE_STORE_FILE`, `KINTANA_RELEASE_STORE_PASSWORD`, `KINTANA_RELEASE_KEY_ALIAS`, `KINTANA_RELEASE_KEY_PASSWORD` pour une release locale signée.
+
+**Attention à la signature des builds locaux :** un `app-debug.apk` est signé avec le `debug.keystore` du poste qui compile. Sur un poste neuf, Gradle génère une clé différente du certificat historique (`8f09fe97…beb2`) : installer cet APK local par-dessus une version déjà en place échouera (« signature différente »). Ce build ne sert qu’à valider la compilation et les tests ; il n’est jamais publié.
+
+Pour publier une mise à jour, quel que soit le poste utilisé : incrémenter `versionCode`/`versionName` dans `app/build.gradle.kts`, mettre à jour `res/raw/whats_new.json`, pousser sur `main`, puis pousser **un seul** tag `vX.Y.Z` depuis **un seul** poste. GitHub Actions reconstruit et signe l’APK avec les secrets du dépôt : la signature reste identique (`8f09fe97…beb2`), donc l’application se met à jour normalement sur tous les téléphones.
+
 ## Mémoire du projet
 
 ### Règles produit et principes
