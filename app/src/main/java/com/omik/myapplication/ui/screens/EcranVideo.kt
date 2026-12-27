@@ -9,6 +9,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -172,7 +173,12 @@ fun EcranVideo(
                     .padding(horizontal = 16.dp)
             ) {
                 Spacer(Modifier.height(8.dp))
-                Row(Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically) {
+                BoxWithConstraints {
+                    // Sur écran compact, cinq boutons de 48 dp ne laisseraient que « Vid »
+                    // au titre : réduire les cibles et la taille du titre pour qu'il reste lisible.
+                    val compact = maxWidth < 380.dp
+                    val tailleBouton = if (compact) 40.dp else 48.dp
+                    Row(Modifier.fillMaxWidth().height(52.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (showSearch) {
                         BasicTextField(
                             value = query,
@@ -191,9 +197,10 @@ fun EcranVideo(
                         Text(
                             text = "Vidéos",
                             color = KintanaBlanc,
-                            fontSize = 28.sp,
+                            fontSize = if (compact) 22.sp else 28.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -205,7 +212,7 @@ fun EcranVideo(
                                 keyboardController?.hide()
                             } else showSearch = true
                         },
-                        modifier = Modifier.size(48.dp)
+                        modifier = Modifier.size(tailleBouton)
                     ) {
                         Icon(
                             imageVector = if (showSearch) Icons.Default.Close else Icons.Default.Search,
@@ -214,7 +221,7 @@ fun EcranVideo(
                         )
                     }
                     Box {
-                        IconButton(onClick = { sortMenu = true }, modifier = Modifier.size(48.dp)) {
+                        IconButton(onClick = { sortMenu = true }, modifier = Modifier.size(tailleBouton)) {
                             Icon(Icons.Default.Sort, "Trier les vidéos", tint = KintanaGrisTexte)
                         }
                         DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
@@ -237,7 +244,7 @@ fun EcranVideo(
                     }
                     IconButton(
                         onClick = { onViewModeChange(if (viewMode == MediaViewMode.LISTE) MediaViewMode.GRILLE else MediaViewMode.LISTE) },
-                        modifier = Modifier.size(48.dp)
+                        modifier = Modifier.size(tailleBouton)
                     ) {
                         Icon(
                             imageVector = if (viewMode == MediaViewMode.LISTE) Icons.Default.GridView else Icons.Default.ViewList,
@@ -245,11 +252,11 @@ fun EcranVideo(
                             tint = KintanaGrisTexte
                         )
                     }
-                    IconButton(onClick = { showHistory = true }, enabled = historyVideos.isNotEmpty(), modifier = Modifier.size(48.dp)) {
+                    IconButton(onClick = { showHistory = true }, enabled = historyVideos.isNotEmpty(), modifier = Modifier.size(tailleBouton)) {
                         Icon(Icons.Default.History, "Historique vidéo", tint = if (historyVideos.isEmpty()) KintanaGrisTexte else KintanaOr)
                     }
                     Box {
-                        IconButton(onClick = { libraryMenu = true }, modifier = Modifier.size(48.dp)) {
+                        IconButton(onClick = { libraryMenu = true }, modifier = Modifier.size(tailleBouton)) {
                             Icon(Icons.Default.MoreVert, "Options de la bibliothèque", tint = KintanaGrisTexte)
                         }
                         DropdownMenu(expanded = libraryMenu, onDismissRequest = { libraryMenu = false }) {
@@ -259,6 +266,7 @@ fun EcranVideo(
                             DropdownMenuItem(text = { Text(if (groupByFolder) "Dégrouper les vidéos" else "Regrouper par dossier") }, onClick = { groupByFolder = !groupByFolder; libraryMenu = false })
                             DropdownMenuItem(text = { Text("Actualiser la bibliothèque") }, onClick = { libraryMenu = false; onRefresh() })
                         }
+                    }
                     }
                 }
                 if (showSearch && query.isNotBlank()) {

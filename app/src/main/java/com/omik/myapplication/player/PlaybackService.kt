@@ -99,6 +99,8 @@ class PlaybackService : MediaSessionService() {
     private var notificationPreviousCallback: (() -> Unit)? = null
     private var notificationNextCallback: (() -> Unit)? = null
     private var notificationSeekCallback: ((Long) -> Unit)? = null
+    /** Notifie l'UI après une permutation de platines décidée dans le service (fondu détaché). */
+    var onActivePlayerSwapped: (() -> Unit)? = null
 
     private val notificationPreviousCommand = SessionCommand(ACTION_NOTIFICATION_PREVIOUS, Bundle.EMPTY)
     private val notificationNextCommand = SessionCommand(ACTION_NOTIFICATION_NEXT, Bundle.EMPTY)
@@ -864,6 +866,7 @@ class PlaybackService : MediaSessionService() {
         incoming.setAudioAttributes(audioAttributes, true)
         attachEqualizer(incoming, incoming.audioSessionId)
         attachEqualizer(outgoing, outgoing.audioSessionId)
+        onActivePlayerSwapped?.invoke()
         return true
     }
 
@@ -872,6 +875,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        onActivePlayerSwapped = null
         arreterCrossfadeDetache()
         serviceScope.cancel()
         releaseVideoPlayer()

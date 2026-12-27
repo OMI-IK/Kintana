@@ -53,6 +53,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.omik.myapplication.BuildConfig
 import com.omik.myapplication.ui.theme.KintanaBlanc
 import com.omik.myapplication.ui.theme.KintanaFondEcran
 import com.omik.myapplication.ui.theme.KintanaGrisTexte
@@ -430,7 +431,7 @@ fun EcranParametres(
         Section("Réseau et données") {
             LigneReglageAvecSwitch(
                 titre = "Autoriser les données mobiles",
-                sousTitre = "Désactivé par défaut; activez pour les fonctions qui utilisent le Wi-Fi.",
+                sousTitre = "Désactivé par défaut; autorise les fonctions en ligne à utiliser le réseau mobile (le Wi-Fi reste autorisé).",
                 actif = donneesMobilesAutorisees,
                 onChange = { actif ->
                     if (actif) confirmerDonneesMobiles = true else onDonneesMobilesChange(false)
@@ -595,7 +596,7 @@ fun EcranParametres(
                 fontWeight = FontWeight.SemiBold
             )
             Text(
-                text = "Version 1.4.1 · Interface Compose · Lecture Media3",
+                text = "Version ${BuildConfig.VERSION_NAME} · Interface Compose · Lecture Media3",
                 color = KintanaGrisTexte,
                 fontSize = 12.sp
             )

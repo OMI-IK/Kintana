@@ -39,6 +39,16 @@ Sous Windows (PowerShell) :
 .\gradlew.bat :app:assembleRelease
 ```
 
+Si le chemin du projet contient des caractères non ASCII (ex. `Projet par défaut`), deux contournements sont nécessaires sous Windows : ajouter `-Pandroid.overridePathCheck=true` à la commande Gradle, et placer `buildDir` dans un chemin ASCII via un script d'initialisation. Sans cela, le worker JUnit échoue sur toutes les classes (`ClassNotFoundException`) car le classpath passé dans l'argfile Java est mal décodé. Exemple de script `C:\Users\USER\AppData\Local\Kintana\kintana-build.init.gradle` :
+
+```groovy
+gradle.beforeProject { p ->
+    p.layout.buildDirectory.set(new File('C:/Users/USER/AppData/Local/Kintana/build', p.path.replace(':', '/')))
+}
+```
+
+Commande de test utilisée sur ce poste : `.\gradlew.bat :app:testDebugUnitTest --no-daemon -Pandroid.overridePathCheck=true -I "$env:LOCALAPPDATA\Kintana\kintana-build.init.gradle"` (définir `JAVA_HOME` vers un JDK 25 si `java` n'est pas dans le `PATH`). Sur ce poste, le projet de travail est la copie locale hors OneDrive `C:\Users\USER\Documents\Projet par défaut\Kintana` ; la synchronisation OneDrive est arrêtée (processus stoppés, démarrage automatique retiré et tâche de démarrage désactivée) et l'original reste intact dans `C:\Users\USER\OneDrive\Documents\Projet par défaut`. La redirection du `buildDir` hors d'OneDrive évite aussi les `AccessDeniedException` dues aux verrous de synchronisation.
+
 Pour les tests instrumentés, configurez un appareil ou un émulateur Android puis lancez :
 
 ```bash
@@ -158,6 +168,13 @@ Pour publier une mise à jour, quel que soit le poste utilisé : incrémenter `v
 - **Mise à jour intégrée, dépôt public et release 1.4.13, 2026-12-21** : dépôt `OMI-IK/Kintana` passé en public ; workflow `.github/workflows/release.yml` (tag `vX.Y.Z` → build release signée + release GitHub avec `KINTANA-<version>.apk` et `KINTANA-latest.apk`) ; secrets Actions configurés (keystore debug compatible avec les APK historiques + `google-services.json`) ; dans l’app : `UpdateChecker`, `UpdatePrompt`, `UpdateCheckWorker` (15 h), `UpdateNotifier`, `WhatsNewAutoPopup` et entrée Réglages → Mise à jour. Commits `0e575b3`, `05f708f`, `195979f` et `0e39f99` poussés sur `main` et `release/1.4.12-build22`. Tag `v1.4.13` (`0e39f99`) poussé : workflow réussi en 6 min 48 s (run `50734299233`), release [KINTANA 1.4.13](https://github.com/OMI-IK/Kintana/releases/tag/v1.4.13) publiée avec les deux APK, `versionCode` 10413 vérifié. Première publication arrêtée par le paquet SDK `platforms;android-37` inexistant, corrigé en `platforms;android-37.0`.
 - **Fluidité, 2026-11-30** : le GPU du ZTE reste rapide (p50 8–12 ms) mais le thread UI sature. Mesures `gfxinfo` contrôlées : changements de section 65,8 % de frames janky, onglets Lecture/Paroles 32,8 %, fondu de thème 4,8 % sur Réglages et 12,7 % au retour bibliothèque. Causes code : 24 animateurs de couleurs dans `Theme.kt` (recomposition globale), dégradés plein écran recréés à chaque navigation dans `KintanaAtmosphere.kt`, dérivations de listes non mémorisées dans `EcranMusique`/`EcranNotes`/`MainActivity`, pastille segmentée et égaliseur animés par layout. Corrections livrées et commitées sous `4639758` sur `release/1.4.12-build22` : une seule progression de fondu, `drawWithCache` pour l’atmosphère, `graphicsLayer` pour pastille/égaliseur, `remember` des calculs de bibliothèque. Après mesure sur le même appareil : sections 13,0 %, onglets 17,5 %, thème puis retour 9,4 % (tests JVM verts, notification 5 actions, aucun crash). Le téléphone reste une contrainte réelle (1,9 Go de RAM, ~86 Mo libres, swap utilisé) mais n’était pas la cause principale. APK debug réinstallé en `-r` sans perte de données, thème VINYLE et lecture en pause restaurés. `QueueSheet.kt` et `EcranEnCours.kt`, alors non commités, l’ont été ensuite sous `e64f5f0`. Rapport détaillé : `debug-runs/1.4.12-build22_perf_20261130-1803/report.md` (DBG-20261130-02).
 
+- **Debogage utilisateur sur le ZTE, 2026-12-27 (DBG-20261227-01)** : parcours complet de la 1.4.13 installée (~20 min, sans modification des données ni réinstallation, aucun crash). Corrections livrées dans l'arbre de travail (à installer et valider sur appareil) :
+  - désynchronisation de la session média en fondu détaché : `PlaybackService.swapPlayers()` notifie désormais le `MainViewModel` via `onActivePlayerSwapped` pour réobserver la platine active et resynchroniser le titre affiché ; la mise à jour de la file UI est ignorée quand `detachedQueueActive` est vrai (`PlaybackService.kt`, `MainViewModel.kt`) ;
+  - paysage : suppression des paddings systèmes doubles sur le conteneur racine de `MainActivity` qui laissaient une bande du tiroir de profil visible sur la barre de navigation ;
+  - écran compact (320 dp) : en-tête « Vidéos » tronqué en « Vid » (`EcranVideo.kt`, boutons 40 dp + titre 22 sp avec ellipsis), onglet « Genres » tronqué en « Ge » (`EcranMusique.kt`, onglets et actions compacts sous 380 dp), lecteur « EN COURS » resserré pour faire apparaître davantage la notation et la progression sans défilement (`EcranEnCours.kt`) ;
+  - textes : « Version 1.4.1 » codée en dur remplacée par `BuildConfig.VERSION_NAME` dans Réglages → À propos (`EcranParametres.kt`), description du réglage « Autoriser les données mobiles » corrigée, pluriel des étoiles corrigé dans le filtre (« 1 étoile », « 3,5 étoiles »).
+  - Vérification : `:app:compileDebugKotlin` et `:app:testDebugUnitTest` verts (26 classes, 118 tests JVM, 0 échec, dont le nouveau `FiltreEtoilesTest` couvrant « 1 étoile » / « 3,5 étoiles »), exécutés depuis la copie locale hors OneDrive. Validation visuelle sur le ZTE encore à faire après installation de l'APK.
+
 ### Prochaines étapes convenues
 
 Fait le 2026-12-21 : release `1.4.13` signée publiée par la CI, secrets Actions configurés, dépôt passé en public, fichiers d’ergonomie commités (`e64f5f0`). Reste à faire :
@@ -166,5 +183,6 @@ Fait le 2026-12-21 : release `1.4.13` signée publiée par la CI, secrets Action
 2. Inventorier le client OAuth Google en conflit avant toute modification, puis régénérer `google-services.json` (et mettre à jour le secret `GOOGLE_SERVICES_JSON_BASE64`).
 3. Optionnel : migrer vers une clé de signature de production dédiée ; cela impose une réinstallation propre sur les appareils existants.
 4. Seulement si demandé, chercher à réduire le jank résiduel (p90 ≈ 40 ms en navigation) en gardant les écrans composés en mémoire, en tenant compte des ~86 Mo de RAM libre.
+5. Compiler un APK de test avec les corrections DBG-20261227-01 et les installer sur le ZTE (avec accord explicite) pour valider la désynchronisation média, le tiroir en paysage et les écrans compacts.
 
 Ne pas réinstaller une APK ni toucher aux données du ZTE sans accord explicite.

@@ -41,9 +41,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.Scaffold
@@ -634,8 +632,6 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
         modifier = Modifier
             .fillMaxSize()
             .background(KintanaNoirFond)
-            .statusBarsPadding()
-            .navigationBarsPadding()
     ) {
         KintanaAtmosphere(Modifier.fillMaxSize())
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {

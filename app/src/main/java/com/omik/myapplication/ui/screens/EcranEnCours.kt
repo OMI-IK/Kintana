@@ -206,7 +206,7 @@ fun EcranEnCours(
                 .verticalScroll(scrollState),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(if (ecranCompact) 8.dp else 16.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -264,12 +264,12 @@ fun EcranEnCours(
             surSelection = { onglet = it }
         )
 
-        Spacer(modifier = Modifier.height(18.dp))
+        Spacer(modifier = Modifier.height(if (ecranCompact) 10.dp else 18.dp))
 
         if (onglet == 0) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth(0.82f)
+                    .fillMaxWidth(if (ecranCompact) 0.66f else 0.82f)
                     .aspectRatio(1f)
                     .clip(RoundedCornerShape(18.dp))
                     .background(KintanaNoirSurfaceElevee),
@@ -284,12 +284,12 @@ fun EcranEnCours(
             }
         }
 
-        Spacer(modifier = Modifier.height(if (onglet == 0) 22.dp else 0.dp))
+        Spacer(modifier = Modifier.height(if (onglet == 0) if (ecranCompact) 10.dp else 22.dp else 0.dp))
 
         Text(
             text = song.displayTitle(),
             color = KintanaBlanc,
-            fontSize = if (onglet == 0) 24.sp else 20.sp,
+            fontSize = if (onglet == 0) (if (ecranCompact) 20.sp else 24.sp) else 20.sp,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center,
             maxLines = 1,
@@ -312,12 +312,12 @@ fun EcranEnCours(
         )
 
         if (onglet == 0) {
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(if (ecranCompact) 10.dp else 16.dp))
 
             RatingBar(
                 rating = song.rating,
                 onRatingChange = onRatingChange,
-                starSize = 34.dp,
+                starSize = if (ecranCompact) 28.dp else 34.dp,
                 activeColor = KintanaOr,
                 inactiveColor = KintanaOrSombre
             )

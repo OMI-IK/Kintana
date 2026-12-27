@@ -367,6 +367,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 return
             }
             playbackService = service
+            service.onActivePlayerSwapped = {
+                // Le fondu détaché permute la platine de la MediaSession sans passer par
+                // validerCrossfade() : réobserver le lecteur actif évite que l'écran reste
+                // figé sur l'ancien titre alors que la notification avance.
+                val actuel = service.currentPlayer
+                if (lecteurObserve !== actuel) observerLecteur(actuel)
+                synchroniserEtatDepuisControleur(ajouterPisteAbsenteALaFile = !service.detachedQueueActive)
+            }
             val modesDetaches = service.detachedPlaybackModes()
             val fileDejaChoisie = queueControlHandoff.isUiOwnershipRequested
             if (queueRestored && !fileDejaChoisie) adopterFileDuService(service)
@@ -1252,7 +1260,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (_songs.value.none { it.id == chanson.id }) {
             _songs.value = _songs.value + chanson
         }
-        if (queueRestored) {
+        if (queueRestored && playbackService?.detachedQueueActive != true) {
             val indexDansFile = _queue.value.indexOfLast { it.id == chanson.id }
             if (indexDansFile < 0) {
                 if (ajouterPisteAbsenteALaFile) {

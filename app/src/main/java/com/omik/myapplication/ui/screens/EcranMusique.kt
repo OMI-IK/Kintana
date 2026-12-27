@@ -25,6 +25,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -125,6 +126,13 @@ private val SOUS_ONGLETS = listOf(
     "Titres", "Albums", "Artistes", "Genres", "Playlists",
     "Classique", "Instrumental", "Podcasts"
 )
+
+/** Libellé français du filtre par note : singulier sous 2 étoiles, pluriel à partir de 2. */
+internal fun libelleFiltreEtoiles(note: Float): String {
+    val valeur = if (note % 1f == 0f) note.toInt().toString() else note.toString().replace('.', ',')
+    val pluriel = if (note < 2f) "étoile" else "étoiles"
+    return "$valeur $pluriel"
+}
 
 @Composable
 fun EcranMusique(
@@ -356,7 +364,7 @@ fun EcranMusique(
             add("Non notées" to 0f)
             for (demiEtoile in 1..10) {
                 val note = demiEtoile / 2f
-                val etiquette = if (note % 1f == 0f) "${note.toInt()} étoiles" else "${note.toString().replace('.', ',')} étoile"
+                val etiquette = libelleFiltreEtoiles(note)
                 add(etiquette to note)
             }
         }
@@ -497,7 +505,14 @@ fun EcranMusique(
             }
         }
                 Spacer(modifier = Modifier.height(4.dp))
-                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                BoxWithConstraints {
+                    // Sur écran compact (≤ 360 dp), réduire les onglets pour que « Genres »
+                    // reste visible sans devoir faire défiler la rangée.
+                    val ongletsCompact = maxWidth < 380.dp
+                    val margeOnglet = if (ongletsCompact) 6.dp else 12.dp
+                    val tailleOnglet = if (ongletsCompact) 12.sp else 14.sp
+                    val tailleAction = if (ongletsCompact) 36.dp else 40.dp
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Row(
                         modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()).heightIn(min = 44.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -513,7 +528,7 @@ fun EcranMusique(
                             }
                             onSubTabSelected(index)
                         }
-                        .heightIn(min = 44.dp).padding(horizontal = 12.dp, vertical = 4.dp),
+                        .heightIn(min = 44.dp).padding(horizontal = margeOnglet, vertical = 4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     val nombre = when (index) {
@@ -524,7 +539,7 @@ fun EcranMusique(
                     }
                     Text(
                         text = if (nombre != null) "$titre $nombre" else titre,
-                        fontSize = 14.sp,
+                        fontSize = tailleOnglet,
                         fontWeight = if (selectionne) FontWeight.Bold else FontWeight.Normal,
                         color = if (selectionne) KintanaOr else KintanaGrisTexte
                     )
@@ -547,12 +562,12 @@ fun EcranMusique(
                             if (playlistSelectionnee != null) onFermerPlaylist()
                             onSubTabSelected(8 + index)
                         }
-                        .heightIn(min = 44.dp).padding(horizontal = 12.dp, vertical = 4.dp),
+                        .heightIn(min = 44.dp).padding(horizontal = margeOnglet, vertical = 4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
                         text = "${category.name} $count",
-                        fontSize = 14.sp,
+                        fontSize = tailleOnglet,
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
                         color = if (selected) KintanaOr else KintanaGrisTexte
                     )
@@ -568,10 +583,10 @@ fun EcranMusique(
             Column(
                 modifier = Modifier
                     .clickable { dialogueCreationCategorie = true }
-                    .heightIn(min = 44.dp).padding(horizontal = 12.dp, vertical = 4.dp),
+                    .heightIn(min = 44.dp).padding(horizontal = margeOnglet, vertical = 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text("+ Catégorie", fontSize = 14.sp, color = KintanaOr)
+                Text("+ Catégorie", fontSize = tailleOnglet, color = KintanaOr)
                 Spacer(modifier = Modifier.height(5.dp))
                 Box(
                     modifier = Modifier
@@ -584,7 +599,7 @@ fun EcranMusique(
                     if (sectionSelectionnable && groupe == null && playlistSelectionnee == null) {
                         IconButton(
                             onClick = { onViewModeChange(if (viewMode == MediaViewMode.LISTE) MediaViewMode.GRILLE else MediaViewMode.LISTE) },
-                            modifier = Modifier.size(40.dp)
+                            modifier = Modifier.size(tailleAction)
                         ) {
                             Icon(
                                 imageVector = if (viewMode == MediaViewMode.LISTE) Icons.Default.GridView else Icons.Default.ViewList,
@@ -595,7 +610,7 @@ fun EcranMusique(
                     }
                     if (selectedSubTab != 4 && groupe == null && playlistSelectionnee == null) {
                         Box {
-                            IconButton(onClick = { menuTriOuvert = true }, modifier = Modifier.size(40.dp)) {
+                            IconButton(onClick = { menuTriOuvert = true }, modifier = Modifier.size(tailleAction)) {
                                 Icon(
                                     imageVector = Icons.Default.FilterAlt,
                                     contentDescription = "Tri et filtres",
@@ -655,6 +670,7 @@ fun EcranMusique(
                             }
                         }
                     }
+                }
                 }
             }
         },
