@@ -1,27 +1,27 @@
 {
-  "version": "1.4.13",
-  "title": "Nouveautés KINTANA 1.4.13",
-  "subtitle": "Mises à jour intégrées directement dans l'application.",
+  "version": "1.4.14",
+  "title": "Nouveautés KINTANA 1.4.14",
+  "subtitle": "Corrections d'affichage et de lecture, et localisation FR / EN / MG hors ligne.",
   "items": [
     {
-      "emoji": "🔄",
-      "title": "Mise à jour intégrée",
-      "text": "KINTANA vérifie la dernière version publiée sur GitHub Releases, la télécharge et ouvre l'installeur Android, sans passer par un magasin d'applications."
+      "emoji": "🎵",
+      "title": "Synchronisation de la lecture",
+      "text": "L'écran reste aligné avec le morceau en cours et la notification lors des transitions en fondu enchaîné en arrière-plan."
     },
     {
-      "emoji": "🔔",
-      "title": "Notification de mise à jour",
-      "text": "Une vérification tourne en arrière-plan toutes les 15 heures et prévient par notification lorsqu'une nouvelle version est disponible, même quand l'application est fermée."
+      "emoji": "📱",
+      "title": "Écrans compacts et mode paysage",
+      "text": "Disposition affinée sous 380 dp (en-tête Vidéos, onglets Musique et écran En cours) et correction du tiroir de profil en mode paysage."
     },
     {
-      "emoji": "⚙️",
-      "title": "Vérification manuelle",
-      "text": "Dans Réglages → Mise à jour, appuie sur « Vérifier les mises à jour » pour contrôler immédiatement si une version plus récente existe."
+      "emoji": "🌍",
+      "title": "Langues hors ligne",
+      "text": "Localisation française, anglaise et malgache intégrée directement dans l'application, sans connexion Internet."
     },
     {
-      "emoji": "✨",
-      "title": "Écran Nouveautés",
-      "text": "Ce résumé s'affiche une seule fois après chaque mise à jour. Tu peux le rouvrir depuis Réglages → Mise à jour."
+      "emoji": "ℹ️",
+      "title": "À propos et libellés",
+      "text": "Version affichée dynamiquement, pluriel corrigé dans le filtre par étoiles, libellé des données mobiles clarifié et mention du créateur mise à jour (Bazary et KINTANA)."
     }
   ]
 }

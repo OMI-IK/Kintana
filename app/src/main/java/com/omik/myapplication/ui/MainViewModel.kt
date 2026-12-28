@@ -405,6 +405,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         override fun onServiceDisconnected(name: ComponentName?) {
             annulerCrossfade()
+            playbackService?.onActivePlayerSwapped = null
             playbackService?.setNotificationPlaybackCallbacks(null, null)
             lecteurObserve?.let { lecteur -> listenerLecteur?.let(lecteur::removeListener) }
             lecteurObserve = null
@@ -2885,6 +2886,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 discoveryFirst = preferences.decouvertePrioritaire.value
             )
         }
+        playbackService?.onActivePlayerSwapped = null
         playbackService?.setNotificationPlaybackCallbacks(null, null)
         if (serviceLie) getApplication<Application>().unbindService(connexionService)
         playbackService = null
