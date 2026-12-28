@@ -285,7 +285,11 @@ class KintanaDb private constructor(context: Context) :
      * NOTES (0.0 non noté, 0.5 à 5.0)
      * ========================================================================= */
 
-    suspend fun setRating(songId: Long, rating: Float): Unit = withContext(Dispatchers.IO) {
+    suspend fun setRating(
+        songId: Long,
+        rating: Float,
+        timestampMs: Long = System.currentTimeMillis(),
+    ): Unit = withContext(Dispatchers.IO) {
         val db = writableDatabase
         if (rating <= 0.0f) {
             db.delete("notes", "song_id = ?", arrayOf(songId.toString()))
@@ -293,7 +297,7 @@ class KintanaDb private constructor(context: Context) :
             val cv = ContentValues().apply {
                 put("song_id", songId)
                 put("rating", rating)
-                put("timestamp", System.currentTimeMillis())
+                put("timestamp", timestampMs)
             }
             db.insertWithOnConflict("notes", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
             // Si la chanson était en insistance, l'attribution d'une note la retire immédiatement.

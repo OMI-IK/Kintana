@@ -56,6 +56,7 @@ import com.omik.myapplication.data.model.ContentClassification
 import com.omik.myapplication.data.model.CustomCategory
 import com.omik.myapplication.data.model.Playlist
 import com.omik.myapplication.data.model.Song
+import com.omik.myapplication.data.model.isHalfStarReviewDue
 import com.omik.myapplication.data.model.Video
 import com.omik.myapplication.data.model.sortSongs
 import com.omik.myapplication.data.model.sortVideos
@@ -628,18 +629,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         ratingRefreshTokens[songId] = (ratingRefreshTokens[songId] ?: 0L) + 1L
     }
 
-    private fun appliquerNoteEnMemoire(songId: Long, rating: Float) {
-        _songs.value = _songs.value.map {
-            if (it.id == songId) it.copy(rating = rating) else it
-        }
-        _queue.value = _queue.value.map {
-            if (it.id == songId) it.copy(rating = rating) else it
-        }
-        _songsPlaylistSelectionnee.value = _songsPlaylistSelectionnee.value.map {
-            if (it.id == songId) it.copy(rating = rating) else it
-        }
+    private fun appliquerNoteEnMemoire(songId: Long, rating: Float, ratingTimestampMs: Long? = null) {
+        fun applyRating(song: Song): Song = if (song.id != songId) song else song.copy(
+            rating = rating,
+            ratingUpdatedAtMs = when {
+                rating <= 0f -> 0L
+                ratingTimestampMs != null -> ratingTimestampMs
+                else -> song.ratingUpdatedAtMs
+            },
+        )
+
+        _songs.value = _songs.value.map(::applyRating)
+        _queue.value = _queue.value.map(::applyRating)
+        _songsPlaylistSelectionnee.value = _songsPlaylistSelectionnee.value.map(::applyRating)
         if (_currentSong.value?.id == songId) {
-            _currentSong.value = _currentSong.value?.copy(rating = rating)
+            _currentSong.value = _currentSong.value?.let(::applyRating)
         }
         verifierExamenMensuel(_songs.value)
     }
@@ -1339,7 +1343,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun verifierExamenMensuel(allSongs: List<Song>) {
-        _examenMensuelActif.value = allSongs.any { it.rating == 0.5f }
+        _examenMensuelActif.value = allSongs.any { it.isHalfStarReviewDue(System.currentTimeMillis()) }
     }
 
     /* =========================================================================
@@ -1732,9 +1736,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setRating(songId: Long, rating: Float) {
         invaliderLectureNoteEnCours(songId)
+        val timestampMs = if (rating > 0f) System.currentTimeMillis() else 0L
         viewModelScope.launch(Dispatchers.IO) {
-            db.setRating(songId, rating)
-            withContext(Dispatchers.Main) { appliquerNoteEnMemoire(songId, rating) }
+            db.setRating(songId, rating, timestampMs)
+            withContext(Dispatchers.Main) { appliquerNoteEnMemoire(songId, rating, timestampMs) }
+        }
+    }
+
+    fun onAudioSongDeletionConfirmed(songId: Long) {
+        invaliderLectureNoteEnCours(songId)
+        viewModelScope.launch(Dispatchers.IO) {
+            db.setRating(songId, 0f)
+            withContext(Dispatchers.Main) {
+                retirerDeLaFile(songId)
+                appliquerNoteEnMemoire(songId, 0f, 0L)
+            }
+            rechargerBibliotheque()
         }
     }
 

@@ -3,6 +3,7 @@ package com.omik.myapplication
 import android.Manifest
 import android.app.Activity
 import android.app.PictureInPictureParams
+import android.content.ActivityNotFoundException
 import android.util.Rational
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -554,8 +555,21 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
     }
     var pendingMetadataEdit by remember { mutableStateOf<PendingMetadataEdit?>(null) }
     var pendingIdentifiedTagWrite by remember { mutableStateOf<IdentifiedMetadataTagWrite?>(null) }
+    var pendingAudioDelete by remember { mutableStateOf<Song?>(null) }
     val deleteVideoLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) viewModel.rechargerBibliotheque()
+    }
+    val deleteAudioLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        val deletedSong = pendingAudioDelete
+        pendingAudioDelete = null
+        if (result.resultCode == Activity.RESULT_OK && deletedSong != null) {
+            viewModel.onAudioSongDeletionConfirmed(deletedSong.id)
+            uiScope.launch { snackbarHostState.showSnackbar("Chanson supprimée de l’appareil.") }
+        } else if (deletedSong != null) {
+            uiScope.launch { snackbarHostState.showSnackbar("Suppression annulée ; la chanson est conservée.") }
+        }
     }
     val mediaStoreWriteLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult()
@@ -828,6 +842,71 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
                         songs = songs,
                         onSongClick = { viewModel.playSong(it) },
                         onRatingChange = { songId, rating -> viewModel.setRating(songId, rating) },
+                        onDeleteSong = { song ->
+                            when {
+                                viewModel.currentSong.value?.id == song.id -> {
+                                    uiScope.launch {
+                                        snackbarHostState.showSnackbar("Arrêtez d’abord la lecture de cette chanson.")
+                                    }
+                                }
+                                Build.VERSION.SDK_INT < Build.VERSION_CODES.R -> {
+                                    uiScope.launch {
+                                        snackbarHostState.showSnackbar(
+                                            "La suppression sécurisée des chansons nécessite Android 11 ou plus récent."
+                                        )
+                                    }
+                                }
+                                song.contentUri == null ||
+                                    song.contentUri.scheme != "content" ||
+                                    song.contentUri.authority != "media" -> {
+                                    uiScope.launch {
+                                        snackbarHostState.showSnackbar(
+                                            "Le fichier audio ne peut pas être supprimé depuis cet écran."
+                                        )
+                                    }
+                                }
+                                else -> {
+                                    try {
+                                        val request = MediaStore.createDeleteRequest(
+                                            activity?.contentResolver ?: error("Activité indisponible"),
+                                            listOf(song.contentUri),
+                                        )
+                                        pendingAudioDelete = song
+                                        deleteAudioLauncher.launch(
+                                            IntentSenderRequest.Builder(request.intentSender).build()
+                                        )
+                                    } catch (error: SecurityException) {
+                                        pendingAudioDelete = null
+                                        uiScope.launch {
+                                            snackbarHostState.showSnackbar(
+                                                "Android n’a pas autorisé la demande de suppression."
+                                            )
+                                        }
+                                    } catch (error: IllegalArgumentException) {
+                                        pendingAudioDelete = null
+                                        uiScope.launch {
+                                            snackbarHostState.showSnackbar(
+                                                "Android n’a pas reconnu ce fichier audio."
+                                            )
+                                        }
+                                    } catch (error: ActivityNotFoundException) {
+                                        pendingAudioDelete = null
+                                        uiScope.launch {
+                                            snackbarHostState.showSnackbar(
+                                                "Android n’a pas pu ouvrir la confirmation de suppression."
+                                            )
+                                        }
+                                    } catch (error: IllegalStateException) {
+                                        pendingAudioDelete = null
+                                        uiScope.launch {
+                                            snackbarHostState.showSnackbar(
+                                                error.message ?: "KINTANA n’a pas pu ouvrir la confirmation Android."
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        },
                         onOpenSettings = ouvrirTiroirProfil,
                         profilePhotoUri = profilePhotoUri
                     )

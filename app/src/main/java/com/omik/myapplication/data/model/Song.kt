@@ -36,7 +36,8 @@ data class Song(
     val contentClassification: ContentClassification? = null,
     val dateAddedMs: Long = 0L,
     val titleManuallyEdited: Boolean = false,
-    val artistManuallyEdited: Boolean = false
+    val artistManuallyEdited: Boolean = false,
+    val ratingUpdatedAtMs: Long = 0L
 ) {
     /** Demi-étoiles : 0 = non noté, 1 à 10 pour 0.5 à 5.0 */
     val demiEtoiles: Int
@@ -54,3 +55,11 @@ data class Song(
             return "%d:%02d".format(total / 60, total % 60)
         }
 }
+
+const val HALF_STAR_REVIEW_DELAY_MS = 31L * 24L * 60L * 60L * 1_000L
+
+fun Song.isHalfStarReviewDue(nowMs: Long): Boolean =
+    rating == 0.5f &&
+        ratingUpdatedAtMs > 0L &&
+        nowMs >= ratingUpdatedAtMs &&
+        nowMs - ratingUpdatedAtMs >= HALF_STAR_REVIEW_DELAY_MS

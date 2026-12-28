@@ -40,7 +40,9 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -53,7 +55,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.omik.myapplication.data.model.HALF_STAR_REVIEW_DELAY_MS
 import com.omik.myapplication.data.model.Song
+import com.omik.myapplication.data.model.isHalfStarReviewDue
 import com.omik.myapplication.ui.displayArtist
 import com.omik.myapplication.ui.displayTitle
 import com.omik.myapplication.ui.components.FastScrollLazyColumn as LazyColumn
@@ -70,6 +74,7 @@ import com.omik.myapplication.ui.theme.KintanaNoirSurfaceElevee
 import com.omik.myapplication.ui.theme.KintanaOr
 import com.omik.myapplication.ui.theme.KintanaRougeSuppression
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
@@ -77,11 +82,27 @@ fun EcranNotes(
     songs: List<Song>,
     onSongClick: (Song) -> Unit,
     onRatingChange: (Long, Float) -> Unit,
+    onDeleteSong: (Song) -> Unit,
     onOpenSettings: () -> Unit,
     profilePhotoUri: String? = null,
     modifier: Modifier = Modifier
 ) {
-    val note05Songs = remember(songs) { songs.filter { it.rating == 0.5f } }
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(songs) {
+        while (true) {
+            val now = System.currentTimeMillis()
+            val nextReviewAt = songs.asSequence()
+                .filter { it.rating == 0.5f && it.ratingUpdatedAtMs > 0L }
+                .map { it.ratingUpdatedAtMs + HALF_STAR_REVIEW_DELAY_MS }
+                .filter { it > now }
+                .minOrNull() ?: return@LaunchedEffect
+            delay(nextReviewAt - now)
+            nowMs = System.currentTimeMillis()
+        }
+    }
+    val note05Songs = remember(songs, nowMs) {
+        songs.filter { it.isHalfStarReviewDue(nowMs) }
+    }
     var afficherDialogueExamen by remember { mutableStateOf(false) }
     var afficherNonNotees by rememberSaveable { mutableStateOf(false) }
     var filtreDemiEtoiles by rememberSaveable { mutableStateOf<Int?>(null) }
@@ -361,7 +382,10 @@ fun EcranNotes(
             onDismiss = { afficherDialogueExamen = false },
             snackbarHostState = snackbarHostState,
             onReevaluer = { song, newRating -> changerNoteAvecAnnulation(song, newRating) },
-            onSupprimer = { song -> changerNoteAvecAnnulation(song, 0.0f) }
+            onSupprimer = { song ->
+                afficherDialogueExamen = false
+                onDeleteSong(song)
+            }
         )
     }
 }
@@ -432,7 +456,7 @@ fun DialogueExamenMensuel(
             Box(modifier = Modifier.fillMaxWidth().height(340.dp)) {
                 Column(modifier = Modifier.fillMaxSize()) {
                     Text(
-                        text = "Examen mensuel : validez ou refusez la suppression définitive. Ces chansons sont notées à 0,5 étoile. Choisissez de les réévaluer, de les garder ou de les supprimer définitivement :",
+                        text = "Ces chansons sont notées à 0,5 étoile depuis au moins 31 jours. « Supprimer » demandera à Android de supprimer le fichier audio ; il ne sera effacé qu’après confirmation.",
                         color = KintanaBlanc,
                         fontSize = 13.sp
                     )

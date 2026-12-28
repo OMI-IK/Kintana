@@ -1,7 +1,7 @@
 {
   "version": "1.4.17",
   "title": "Nouveautés KINTANA 1.4.17",
-  "subtitle": "Accueil entièrement localisé en français, anglais et malgache.",
+  "subtitle": "Accueil localisé et examen des titres à 0,5★ après 31 jours.",
   "items": [
     {
       "emoji": "🌍",
@@ -12,6 +12,11 @@
       "emoji": "📱",
       "title": "Navigation plus compacte en malgache",
       "text": "Le libellé de l’onglet Mes notes est raccourci pour rester lisible sur les petits écrans."
+    },
+    {
+      "emoji": "🧹",
+      "title": "Examen des titres à 0,5★",
+      "text": "Les titres gardés à 0,5 étoile pendant 31 jours apparaissent dans Mes notes. La suppression du fichier audio exige votre action puis la confirmation d’Android."
     }
   ]
 }

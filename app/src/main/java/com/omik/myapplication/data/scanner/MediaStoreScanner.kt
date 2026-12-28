@@ -16,7 +16,7 @@ class MediaStoreScanner(private val context: Context) {
     private val db = KintanaDb.getInstance(context)
 
     suspend fun scanSongs(): List<Song> = withContext(Dispatchers.IO) {
-        val ratings = db.getAllRatings()
+        val ratings = db.getAllRatingRecords().associateBy { it.songId }
         val stats = db.getAllStats()
         val overrides = db.getAllMetadataOverrides()
         val classifications = db.getAllContentClassifications()
@@ -93,7 +93,7 @@ class MediaStoreScanner(private val context: Context) {
                         }
                     }
 
-                    val rating = ratings[id] ?: 0.0f
+                    val rating = ratings[id]
                     val stat = stats[id]
                     val playCount = stat?.first ?: 0
                     val lastPlayed = stat?.second ?: 0L
@@ -110,13 +110,14 @@ class MediaStoreScanner(private val context: Context) {
                             albumArtUri = albumArtUri,
                             coverPath = coverPath,
                             path = chemin,
-                            rating = rating,
+                            rating = rating?.rating ?: 0.0f,
                             playCount = playCount,
                             lastPlayed = lastPlayed,
                             contentClassification = classifications[id],
                             dateAddedMs = cursor.getLong(dateAddedCol) * 1_000L,
                             titleManuallyEdited = !override?.title.isNullOrBlank(),
-                            artistManuallyEdited = !override?.artist.isNullOrBlank()
+                            artistManuallyEdited = !override?.artist.isNullOrBlank(),
+                            ratingUpdatedAtMs = rating?.timestamp ?: 0L
                         )
                     )
                 }
