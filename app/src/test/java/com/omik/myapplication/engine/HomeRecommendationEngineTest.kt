@@ -77,4 +77,40 @@ class HomeRecommendationEngineTest {
         assertTrue(feed.quickPicks.isNotEmpty())
         assertTrue(feed.quickPicks.all { it.songs.isNotEmpty() })
     }
+
+    @Test
+    fun favoritesExposeOnlySongsRatedFourStarsOrMore() {
+        val items = listOf(
+            song(1, rating = 5f),
+            song(2, rating = 4.5f),
+            song(3, rating = 4f),
+            song(4, rating = 3.5f),
+            song(5, rating = 0.5f),
+            song(6, rating = 0f),
+            song(7, rating = 5f, classification = ContentClassification(type = ContentType.PODCAST)),
+        )
+
+        val feed = HomeRecommendationEngine.build(items, hourOfDay = 12)
+
+        assertEquals(listOf(1L, 2L, 3L), feed.favorites.map { it.id })
+        assertEquals(listOf(1L, 2L, 3L), feed.quickPicks.first { it.id == "quick-favorites" }.songs.map { it.id })
+    }
+
+    @Test
+    fun mixDisplaySubjectComesFromTheMixNotFromTheFirstSortedSong() {
+        val items = listOf(
+            song(1, artist = "alpha", genre = "rock", rating = 2f),
+            song(2, artist = "Alpha", genre = "Rock", rating = 5f),
+            song(3, artist = "ALPHA", genre = "ROCK", rating = 4f),
+        )
+
+        val feed = HomeRecommendationEngine.build(items, hourOfDay = 12)
+
+        val artistMix = feed.mixes.first { it.id == "mix-artist-alpha" }
+        val genreMix = feed.mixes.first { it.id == "mix-genre-rock" }
+        assertEquals("alpha", artistMix.displaySubject)
+        assertEquals("Alpha", artistMix.songs.first().artist)
+        assertEquals("rock", genreMix.displaySubject)
+        assertEquals("Rock", genreMix.songs.first().genre)
+    }
 }

@@ -94,6 +94,11 @@ class PreferencesKintana(context: Context) {
     private val _geminiAudioActif = MutableStateFlow(prefs.getBoolean(CLE_GEMINI_AUDIO_ACTIF, false))
     val geminiAudioActif: StateFlow<Boolean> = _geminiAudioActif.asStateFlow()
 
+    // Consentement distinct pour la découverte en ligne et Groq web : envoie seulement
+    // quelques noms d'artistes/genres préférés (jamais d'audio), jamais synchronisé.
+    private val _decouverteEnLigneActif = MutableStateFlow(prefs.getBoolean(CLE_DECOUVERTE_EN_LIGNE, false))
+    val decouverteEnLigneActif: StateFlow<Boolean> = _decouverteEnLigneActif.asStateFlow()
+
     // L'utilisation des données mobiles est un choix explicite, local à cet appareil et exclu des sauvegardes.
     private val _donneesMobilesAutorisees = MutableStateFlow(networkPrefs.getBoolean(CLE_DONNEES_MOBILES_AUTORISEES, false))
     val donneesMobilesAutorisees: StateFlow<Boolean> = _donneesMobilesAutorisees.asStateFlow()
@@ -230,6 +235,11 @@ class PreferencesKintana(context: Context) {
     fun setGeminiAudioActif(actif: Boolean) {
         prefs.edit().putBoolean(CLE_GEMINI_AUDIO_ACTIF, actif).apply()
         _geminiAudioActif.value = actif
+    }
+
+    fun setDecouverteEnLigneActif(actif: Boolean) {
+        prefs.edit().putBoolean(CLE_DECOUVERTE_EN_LIGNE, actif).apply()
+        _decouverteEnLigneActif.value = actif
     }
 
     fun setDonneesMobilesAutorisees(autorisees: Boolean) {
@@ -404,6 +414,7 @@ class PreferencesKintana(context: Context) {
         private const val CLE_GROQ_AUDIO_ACTIF = "groq_audio_actif"
         private const val CLE_GEMINI_AUDIO_ACTIF = "gemini_audio_actif"
         private const val CLE_DONNEES_MOBILES_AUTORISEES = "donnees_mobiles_autorisees"
+        private const val CLE_DECOUVERTE_EN_LIGNE = "decouverte_en_ligne_actif"
         private const val CLE_FILE_IDS = "playback_queue_song_ids"
         private const val CLE_FILE_INDEX = "playback_queue_current_index"
         private const val CLE_FILE_LABEL = "playback_queue_label"

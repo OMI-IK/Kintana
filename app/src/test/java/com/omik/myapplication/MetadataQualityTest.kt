@@ -25,6 +25,19 @@ class MetadataQualityTest {
         assertTrue(missing.album)
     }
 
+    @Test fun detectsUnknownGenreAlone() {
+        val missing = MetadataQuality.inspect("Hello", "Adele", "25", "/music/Hello.mp3", "Genre inconnu")
+        assertTrue(missing.genre)
+        assertFalse(missing.anyCore)
+        assertTrue(missing.any)
+    }
+
+    @Test fun knownGenreIsNotMissing() {
+        val missing = MetadataQuality.inspect("Hello", "Adele", "25", "/music/Hello.mp3", "Soul")
+        assertFalse(missing.genre)
+        assertFalse(missing.any)
+    }
+
     @Test fun detectsLocalizedGenericValuesWithoutAPath() {
         val missing = MetadataQuality.inspect("Titre inconnu", "Unknown Artist", "UNKNOWN ALBUM", null)
         assertTrue(missing.title && missing.artist && missing.album)

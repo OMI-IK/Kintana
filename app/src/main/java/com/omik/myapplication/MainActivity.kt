@@ -103,6 +103,7 @@ import com.omik.myapplication.ui.AccountViewModel
 import com.omik.myapplication.player.PlaybackService
 import com.omik.myapplication.ui.components.AddToPlaylistDialog
 import com.omik.myapplication.ui.components.KintanaBottomNavBar
+import com.omik.myapplication.ui.components.KintanaPullRefresh
 import com.omik.myapplication.ui.components.LyricsEditDialog
 import com.omik.myapplication.ui.components.MetadataEditDialog
 import com.omik.myapplication.ui.components.MiniPlayerBar
@@ -478,6 +479,12 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
     val groqAudioActif by viewModel.groqAudioActif.collectAsState()
     val geminiAudioActif by viewModel.geminiAudioActif.collectAsState()
     val donneesMobilesAutorisees by viewModel.donneesMobilesAutorisees.collectAsState()
+    val decouverteEnLigneActif by viewModel.decouverteEnLigneActif.collectAsState()
+    val bibliothequeEnActualisation by viewModel.bibliothequeEnActualisation.collectAsState()
+    val suggestionsEnLigne by viewModel.suggestionsEnLigne.collectAsState()
+    val extraitEnCoursKey by viewModel.extraitEnCoursKey.collectAsState()
+    val extraitEnLecture by viewModel.extraitEnLecture.collectAsState()
+    val nouveauxIds by viewModel.nouveauxIds.collectAsState()
     val groqKeyConfigured by viewModel.groqKeyConfigured.collectAsState()
     val geminiKeyConfigured by viewModel.geminiKeyConfigured.collectAsState()
     LaunchedEffect(accountState.account?.uid) {
@@ -755,17 +762,39 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
                         onBackClick = { afficherPageLangue = false }
                     )
                 } else when (currentTab) {
-                    0 -> EcranAccueil(
-                        feed = homeFeed,
-                        profilePhotoUri = profilePhotoUri,
-                        onOpenSettings = ouvrirTiroirProfil,
-                        onPlaySongs = { liste, index, libelle ->
-                            viewModel.playSongs(liste, index, libelle)
-                        },
-                        onOpenMusicLibrary = { viewModel.selectTab(1) }
-                    )
+                    0 -> KintanaPullRefresh(
+                        isRefreshing = bibliothequeEnActualisation,
+                        onRefresh = { viewModel.actualiserBibliothequeManuellement() },
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        EcranAccueil(
+                            feed = homeFeed,
+                            profilePhotoUri = profilePhotoUri,
+                            onOpenSettings = ouvrirTiroirProfil,
+                            onPlaySongs = { liste, index, libelle ->
+                                viewModel.playSongs(liste, index, libelle)
+                            },
+                            onOpenMusicLibrary = { viewModel.selectTab(1) },
+                            onlineSuggestions = suggestionsEnLigne,
+                            extraitEnCoursKey = extraitEnCoursKey,
+                            extraitEnLecture = extraitEnLecture,
+                            onToggleExtrait = { viewModel.toggleExtrait(it) },
+                            onOpenSuggestion = { suggestion ->
+                                suggestion.pageUrl?.let { url ->
+                                    runCatching {
+                                        activity?.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                                    }
+                                }
+                            }
+                        )
+                    }
 
-                    1 -> EcranMusique(
+                    1 -> KintanaPullRefresh(
+                        isRefreshing = bibliothequeEnActualisation,
+                        onRefresh = { viewModel.actualiserBibliothequeManuellement() },
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        EcranMusique(
                         songs = songs,
                         selectedSubTab = selectedSubTab,
                         searchQuery = searchQuery,
@@ -793,7 +822,7 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
                         onRetirerDePlaylist = { playlistId, songId ->
                             viewModel.retirerSongPlaylist(playlistId, songId)
                         },
-                        onRefresh = { viewModel.rechargerBibliotheque() },
+                        onRefresh = { viewModel.actualiserBibliothequeManuellement() },
                         onOpenSettings = ouvrirTiroirProfil,
                         onClassifyManually = { ids, classification ->
                             viewModel.classerManuellement(ids, classification)
@@ -803,10 +832,17 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
                         onSortOrderChange = { viewModel.setMusicSortOrder(it) },
                         onViewModeChange = { viewModel.setMusicViewMode(it) },
                         onSetRingtone = { songPourSonnerie = it },
-                        profilePhotoUri = profilePhotoUri
-                    )
+                        profilePhotoUri = profilePhotoUri,
+                        nouveauxIds = nouveauxIds
+                        )
+                    }
 
-                    2 -> EcranVideo(
+                    2 -> KintanaPullRefresh(
+                        isRefreshing = bibliothequeEnActualisation,
+                        onRefresh = { viewModel.actualiserBibliothequeManuellement() },
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        EcranVideo(
                         videos = videos,
                         resumePositions = videoResumes,
                         onVideoClick = { video, saveHistory -> onOpenVideo(video, VideoOpenMode.PLAY, saveHistory) },
@@ -834,14 +870,17 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
                         videoQueueSize = videoQueue.size,
                         onSortOrderChange = { viewModel.setVideoSortOrder(it) },
                         onViewModeChange = { viewModel.setVideoViewMode(it) },
-                        onRefresh = { viewModel.rechargerBibliotheque() },
+                        onRefresh = { viewModel.actualiserBibliothequeManuellement() },
                         onPlayFromStart = { video, saveHistory -> onOpenVideo(video, VideoOpenMode.RESTART, saveHistory) }
-                    )
+                        )
+                    }
 
                     3 -> EcranNotes(
                         songs = songs,
                         onSongClick = { viewModel.playSong(it) },
-                        onRatingChange = { songId, rating -> viewModel.setRating(songId, rating) },
+                        onRatingChange = { songId, rating, ratingTimestampMs ->
+                            viewModel.setRating(songId, rating, ratingTimestampMs)
+                        },
                         onDeleteSong = { song ->
                             when {
                                 viewModel.currentSong.value?.id == song.id -> {
@@ -943,6 +982,8 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
                         onGroqAudioChange = { viewModel.setGroqAudioActif(it) },
                         onGeminiAudioChange = { viewModel.setGeminiAudioActif(it) },
                         onDonneesMobilesChange = { viewModel.setDonneesMobilesAutorisees(it) },
+                        decouverteEnLigneActif = decouverteEnLigneActif,
+                        onDecouverteEnLigneChange = { viewModel.setDecouverteEnLigneActif(it) },
                         onVideoModuleEnabledChange = { viewModel.setVideoModuleEnabled(it) },
                         onSaveGroqKey = { viewModel.enregistrerCleGroq(it) },
                         onDeleteGroqKey = { viewModel.supprimerCleGroq() },
@@ -1293,7 +1334,13 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
                                 }
                             }
                         ) {
-                            Text("${suggestion.title} — ${suggestion.artist}\n$type : ${suggestion.releaseGroup}\n$evidence")
+                            Text(
+                                buildString {
+                                    append("${suggestion.title} — ${suggestion.artist}\n$type : ${suggestion.releaseGroup}")
+                                    suggestion.genre?.takeIf { it.isNotBlank() }?.let { append("\nGenre : $it") }
+                                    append("\n$evidence")
+                                }
+                            )
                         }
                         suggestion.sourceUrl?.let { url ->
                             TextButton(

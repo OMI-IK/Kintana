@@ -117,6 +117,8 @@ fun EcranParametres(
     onSauvegarderDrive: () -> Unit,
     onRestaurerDrive: () -> Unit,
     onCheckUpdate: () -> Unit = {},
+    decouverteEnLigneActif: Boolean = false,
+    onDecouverteEnLigneChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -128,6 +130,7 @@ fun EcranParametres(
     var confirmerGroq by remember { mutableStateOf(false) }
     var confirmerGemini by remember { mutableStateOf(false) }
     var confirmerDonneesMobiles by remember { mutableStateOf(false) }
+    var confirmerDecouverte by remember { mutableStateOf(false) }
     var confirmerSuppressionCleGroq by remember { mutableStateOf(false) }
     var dialogCleGroq by remember { mutableStateOf(false) }
     var cleGroqSaisie by remember { mutableStateOf("") }
@@ -222,6 +225,24 @@ fun EcranParametres(
             },
             dismissButton = {
                 TextButton(onClick = { confirmerDonneesMobiles = false }) { Text("Annuler") }
+            }
+        )
+    }
+    if (confirmerDecouverte) {
+        AlertDialog(
+            onDismissRequest = { confirmerDecouverte = false },
+            title = { Text("Activer la découverte en ligne ?") },
+            text = {
+                Text("KINTANA enverra quelques noms d’artistes et de genres préférés (jamais d’audio ni de chemin de fichier) à Groq avec recherche web si Groq est prêt, et aux catalogues iTunes/Deezer sur Wi-Fi, ou sur données mobiles si vous les avez autorisées. L’Accueil proposera alors des chansons absentes de votre téléphone, avec un extrait officiel d’environ 30 secondes quand le catalogue en fournit; aucun morceau complet n’est téléchargé. Sans internet, seules vos suggestions déjà reçues restent affichées. Ce consentement reste propre à cet appareil.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmerDecouverte = false
+                    onDecouverteEnLigneChange(true)
+                }) { Text("J’accepte et j’active") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmerDecouverte = false }) { Text("Annuler") }
             }
         )
     }
@@ -579,6 +600,22 @@ fun EcranParametres(
                     else if (!groqReady) {
                         if (groqProxyConfigured) onGroqAudioChange(true) else dialogCleGroq = true
                     } else confirmerGroq = true
+                }
+            )
+            Spacer(modifier = Modifier.height(14.dp))
+            Text("Découverte en ligne (Accueil)", color = KintanaBlanc, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Suggestions de chansons absentes de votre téléphone, vérifiées dans iTunes/Deezer avec extrait de 30 s si disponible. Groq peut chercher sur le web avec vos artistes/genres préférés si son accès est prêt.",
+                color = KintanaGrisTexte,
+                fontSize = 11.sp
+            )
+            LigneReglageAvecSwitch(
+                titre = "Découvrir en ligne",
+                sousTitre = "Consentement distinct; aucun audio envoyé, aucun morceau complet téléchargé.",
+                actif = decouverteEnLigneActif,
+                onChange = { actif ->
+                    if (actif) confirmerDecouverte = true else onDecouverteEnLigneChange(false)
                 }
             )
             Spacer(modifier = Modifier.height(14.dp))

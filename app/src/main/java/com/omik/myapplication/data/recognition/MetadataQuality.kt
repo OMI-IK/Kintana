@@ -6,11 +6,24 @@ import java.util.Locale
 
 /** Détection heuristique; un résultat en ligne doit toujours être confirmé par l'utilisateur. */
 object MetadataQuality {
-    data class Missing(val title: Boolean, val artist: Boolean, val album: Boolean) {
-        val any: Boolean get() = title || artist || album
+    data class Missing(
+        val title: Boolean,
+        val artist: Boolean,
+        val album: Boolean,
+        val genre: Boolean = false
+    ) {
+        val any: Boolean get() = title || artist || album || genre
+        /** Champs qui déclenchent une identification complète (le genre seul est complété en ligne). */
+        val anyCore: Boolean get() = title || artist || album
     }
 
-    fun inspect(title: String, artist: String, album: String, path: String?): Missing {
+    fun inspect(
+        title: String,
+        artist: String,
+        album: String,
+        path: String?,
+        genre: String? = null
+    ): Missing {
         val fileStem = path?.takeIf { it.isNotBlank() }?.let { File(it).nameWithoutExtension }
         val artistMissing = generic(artist) || sameAsFilename(artist, fileStem)
         val albumMissing = generic(album) || sameAsFilename(album, fileStem)
@@ -18,7 +31,8 @@ object MetadataQuality {
         // que si au moins un autre champ est déjà générique.
         val titleMissing = generic(title) ||
             ((artistMissing || albumMissing) && sameAsFilename(title, fileStem))
-        return Missing(titleMissing, artistMissing, albumMissing)
+        val genreMissing = genre != null && (generic(genre) || normaliser(genre) == "genreinconnu")
+        return Missing(titleMissing, artistMissing, albumMissing, genreMissing)
     }
 
     private fun generic(value: String): Boolean = normaliser(value) in GENERIC

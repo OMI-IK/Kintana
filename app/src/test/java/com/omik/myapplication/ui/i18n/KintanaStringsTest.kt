@@ -68,5 +68,9 @@ class KintanaStringsTest {
         assertEquals("Good evening", en.homeGreeting(HomeGreeting.EVENING))
         assertEquals("Discover", en.homeFilterDiscover)
         assertEquals("Recently added", en.homeSectionRecentlyAdded)
+        assertEquals("Favorites", en.homeFilterFavorites)
+        assertTrue(en.homeFilterEmpty.isNotBlank())
+        assertTrue(fr.homeFilterEmpty.isNotBlank())
+        assertTrue(mg.homeFilterEmpty.isNotBlank())
     }
 }

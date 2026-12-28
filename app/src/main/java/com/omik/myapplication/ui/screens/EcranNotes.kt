@@ -81,7 +81,8 @@ import kotlinx.coroutines.launch
 fun EcranNotes(
     songs: List<Song>,
     onSongClick: (Song) -> Unit,
-    onRatingChange: (Long, Float) -> Unit,
+    /** Le troisième paramètre est l'horodatage explicite à restaurer, ou null pour dater la modification à maintenant. */
+    onRatingChange: (Long, Float, Long?) -> Unit,
     onDeleteSong: (Song) -> Unit,
     onOpenSettings: () -> Unit,
     profilePhotoUri: String? = null,
@@ -114,9 +115,9 @@ fun EcranNotes(
 
     fun changerNoteAvecAnnulation(song: Song, newRating: Float) {
         if (song.rating == newRating) return
-        val ticket = undoTracker.record(song.id, song.rating, newRating)
+        val ticket = undoTracker.record(song.id, song.rating, newRating, song.ratingUpdatedAtMs)
         undoSnackbarJob?.cancel()
-        ratingChangeCallback(song.id, newRating)
+        ratingChangeCallback(song.id, newRating, null)
         undoSnackbarJob = coroutineScope.launch {
             val result = snackbarHostState.showSnackbar(
                 message = "Note mise à jour",
@@ -125,8 +126,12 @@ fun EcranNotes(
                 duration = SnackbarDuration.Short
             )
             if (result == SnackbarResult.ActionPerformed) {
-                undoTracker.consume(ticket)?.let { previousRating ->
-                    ratingChangeCallback(ticket.songId, previousRating)
+                undoTracker.consume(ticket)?.let { previous ->
+                    ratingChangeCallback(
+                        previous.songId,
+                        previous.previousRating,
+                        previous.previousRatingUpdatedAtMs
+                    )
                 }
             } else {
                 undoTracker.discard(ticket)

@@ -25,6 +25,16 @@ const ALLOWED_PATHS = new Set(["/chat/completions", "/audio/transcriptions"]);
 const DEFAULT_RATE_LIMIT = 30;
 const RATE_WINDOW_MS = 60_000;
 const MAX_BODY_BYTES = 18 * 1024 * 1024;
+// Modèles chat autorisés via le proxy : identification audio (sans outil web)
+// et recherche web intégrée Groq (Browser Search, modèles GPT-OSS uniquement).
+const ALLOWED_CHAT_MODELS = new Set([
+  "llama-3.3-70b-versatile",
+  "openai/gpt-oss-120b",
+  "openai/gpt-oss-20b",
+]);
+const WEB_SEARCH_MODELS = new Set(["openai/gpt-oss-120b", "openai/gpt-oss-20b"]);
+const ALLOWED_WHISPER_MODEL = "whisper-large-v3-turbo";
+const MAX_CHAT_COMPLETION_TOKENS = 4096;
 const DEFAULT_MIN_VERSION = 10415;
 const DEFAULT_PROJECT_ID = "kintana-c2d21";
 
@@ -185,9 +195,44 @@ export default {
     if (contentType) headers.set("Content-Type", contentType);
 
     try {
-      const bodyBuffer = await request.arrayBuffer();
+      let bodyBuffer = await request.arrayBuffer();
       if (bodyBuffer.byteLength > MAX_BODY_BYTES) {
         return json({ error: "Fichier trop volumineux" }, 413);
+      }
+
+      // Validation stricte du corps : modèles et outils autorisés, plafond de tokens.
+      if (url.pathname === "/chat/completions") {
+        let parsed;
+        try {
+          parsed = JSON.parse(new TextDecoder().decode(bodyBuffer));
+        } catch {
+          return json({ error: "Requête JSON invalide" }, 400);
+        }
+        if (!ALLOWED_CHAT_MODELS.has(parsed.model)) {
+          return json({ error: "Modèle Groq non autorisé via le proxy KINTANA" }, 403);
+        }
+        const tools = Array.isArray(parsed.tools) ? parsed.tools : [];
+        const badTool = tools.some((tool) => tool?.type !== "browser_search");
+        if (badTool) {
+          return json({ error: "Outil Groq non autorisé via le proxy KINTANA" }, 403);
+        }
+        if (tools.length > 0 && !WEB_SEARCH_MODELS.has(parsed.model)) {
+          return json({ error: "La recherche web Groq exige un modèle GPT-OSS" }, 403);
+        }
+        if (parsed.response_format && tools.length > 0) {
+          return json({ error: "Le mode structuré est incompatible avec la recherche web Groq" }, 400);
+        }
+        const requestedTokens = Number(parsed.max_completion_tokens || 0);
+        if (!Number.isFinite(requestedTokens) || requestedTokens > MAX_CHAT_COMPLETION_TOKENS) {
+          parsed.max_completion_tokens = MAX_CHAT_COMPLETION_TOKENS;
+          bodyBuffer = new TextEncoder().encode(JSON.stringify(parsed)).buffer;
+        }
+      } else if (url.pathname === "/audio/transcriptions") {
+        const head = new TextDecoder("latin1").decode(bodyBuffer.subarray(0, 4096));
+        const modelMatch = head.match(/name="model"\r\n\r\n([^\r\n]+)/);
+        if (!modelMatch || modelMatch[1].trim() !== ALLOWED_WHISPER_MODEL) {
+          return json({ error: "Modèle de transcription non autorisé via le proxy KINTANA" }, 403);
+        }
       }
       const groqResponse = await fetch(`${GROQ_BASE}${url.pathname}`, {
         method: "POST",

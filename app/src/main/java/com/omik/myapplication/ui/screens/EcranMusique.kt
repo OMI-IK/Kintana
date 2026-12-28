@@ -168,6 +168,7 @@ fun EcranMusique(
     onViewModeChange: (MediaViewMode) -> Unit,
     onSetRingtone: (Song) -> Unit,
     profilePhotoUri: String? = null,
+    nouveauxIds: Set<Long> = emptySet(),
     modifier: Modifier = Modifier
 ) {
     var groupe by remember { mutableStateOf<GroupeVue?>(null) }
@@ -739,6 +740,7 @@ fun EcranMusique(
                 selectedSubTab == 0 -> {
                     ListeTitres(
                         chansons = chansonsSection,
+                        nouveauxIds = nouveauxIds,
                         viewMode = viewMode,
                         actions = actions,
                         selectionActive = modeSelection,
@@ -822,6 +824,7 @@ fun EcranMusique(
                 selectedSubTab == 5 -> {
                     ListeTitres(
                         chansons = chansonsSection,
+                        nouveauxIds = nouveauxIds,
                         viewMode = viewMode,
                         actions = actions,
                         selectionActive = modeSelection,
@@ -841,6 +844,7 @@ fun EcranMusique(
                 selectedSubTab == 6 -> {
                     ListeTitres(
                         chansons = chansonsSection,
+                        nouveauxIds = nouveauxIds,
                         viewMode = viewMode,
                         actions = actions,
                         selectionActive = modeSelection,
@@ -860,6 +864,7 @@ fun EcranMusique(
                 selectedSubTab == 7 -> {
                     ListeTitres(
                         chansons = chansonsSection,
+                        nouveauxIds = nouveauxIds,
                         viewMode = viewMode,
                         actions = actions,
                         selectionActive = modeSelection,
@@ -879,6 +884,7 @@ fun EcranMusique(
                 selectedSubTab >= 8 -> {
                     ListeTitres(
                         chansons = chansonsSection,
+                        nouveauxIds = nouveauxIds,
                         viewMode = viewMode,
                         actions = actions,
                         selectionActive = modeSelection,
@@ -1032,6 +1038,7 @@ fun EcranMusique(
 @Composable
 private fun ListeTitres(
     chansons: List<Song>,
+    nouveauxIds: Set<Long> = emptySet(),
     viewMode: MediaViewMode,
     actions: ActionsMorceau,
     selectionActive: Boolean,
@@ -1063,6 +1070,7 @@ private fun ListeTitres(
             gridItemsIndexed(chansons, key = { _, song -> song.id }) { index, song ->
                 CarteMorceau(
                     song = song,
+                    estNouveau = song.id in nouveauxIds,
                     actions = actions,
                     selectionActive = selectionActive,
                     selected = song.id in selectedIds,
@@ -1077,6 +1085,7 @@ private fun ListeTitres(
             itemsIndexed(chansons, key = { _, song -> song.id }) { index, song ->
                 LigneMorceau(
                     song = song,
+                    estNouveau = song.id in nouveauxIds,
                     actions = actions,
                     selectionActive = selectionActive,
                     selected = song.id in selectedIds,
@@ -1096,6 +1105,7 @@ private fun ListeTitres(
 @Composable
 private fun CarteMorceau(
     song: Song,
+    estNouveau: Boolean = false,
     actions: ActionsMorceau,
     selectionActive: Boolean,
     selected: Boolean,
@@ -1117,6 +1127,13 @@ private fun CarteMorceau(
             contentAlignment = Alignment.Center
         ) {
             SongArtwork(uri = song.albumArtUri, modifier = Modifier.fillMaxSize())
+            if (estNouveau) {
+                Box(
+                    modifier = Modifier.align(Alignment.TopStart).clip(RoundedCornerShape(6.dp)).background(KintanaOr).padding(horizontal = 6.dp, vertical = 2.dp)
+                ) {
+                    Text("NOUVEAU", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = KintanaNoirFond)
+                }
+            }
             if (selectionActive) Checkbox(checked = selected, onCheckedChange = { onSelectionToggle() }, modifier = Modifier.align(Alignment.TopEnd))
         }
         Spacer(modifier = Modifier.height(8.dp))
@@ -1558,6 +1575,7 @@ private fun DetailPlaylist(
 @Composable
 private fun LigneMorceau(
     song: Song,
+    estNouveau: Boolean = false,
     actions: ActionsMorceau,
     onClick: () -> Unit,
     selectionActive: Boolean = false,
@@ -1609,6 +1627,9 @@ private fun LigneMorceau(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            if (estNouveau) {
+                Text("NOUVEAU", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = KintanaOr)
+            }
             Text(
                 text = sousTitre,
                 fontSize = 11.sp,

@@ -23,6 +23,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -37,11 +39,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.Locale
+import coil.compose.AsyncImage
 import com.omik.myapplication.data.model.Song
+import com.omik.myapplication.data.online.OnlineSuggestion
 import com.omik.myapplication.engine.HomeFeed
 import com.omik.myapplication.engine.HomeMix
 import com.omik.myapplication.engine.HomeMixAccent
@@ -73,6 +78,11 @@ fun EcranAccueil(
     onPlaySongs: (List<Song>, Int, String) -> Unit,
     onOpenMusicLibrary: () -> Unit,
     modifier: Modifier = Modifier,
+    onlineSuggestions: List<OnlineSuggestion> = emptyList(),
+    extraitEnCoursKey: String? = null,
+    extraitEnLecture: Boolean = false,
+    onToggleExtrait: (OnlineSuggestion) -> Unit = {},
+    onOpenSuggestion: (OnlineSuggestion) -> Unit = {},
 ) {
     val strings = LocalKintanaStrings.current
     var filtre by remember { mutableIntStateOf(0) }
@@ -236,7 +246,7 @@ fun EcranAccueil(
             }
         }
 
-        if ((filtre == 0 || filtre == 1) && feed.forYou.isNotEmpty()) {
+        if (filtre == 0 && feed.forYou.isNotEmpty()) {
             item(key = "home-for-you") {
                 Spacer(Modifier.height(20.dp))
                 SongCarouselSection(
@@ -245,6 +255,21 @@ fun EcranAccueil(
                     songs = feed.forYou,
                     queueLabel = strings.homeSectionForYou,
                     onPlayAt = { index -> onPlaySongs(feed.forYou, index, strings.homeSectionForYou) },
+                )
+            }
+        }
+
+        if (filtre == 1 && feed.favorites.isNotEmpty()) {
+            item(key = "home-favorites") {
+                Spacer(Modifier.height(20.dp))
+                SongCarouselSection(
+                    title = strings.homeFilterFavorites,
+                    accent = KintanaOr,
+                    songs = feed.favorites,
+                    queueLabel = strings.homeFilterFavorites,
+                    onPlayAt = { index ->
+                        onPlaySongs(feed.favorites, index, strings.homeFilterFavorites)
+                    },
                 )
             }
         }
@@ -276,6 +301,19 @@ fun EcranAccueil(
             }
         }
 
+        if ((filtre == 0 || filtre == 3) && onlineSuggestions.isNotEmpty()) {
+            item(key = "home-online-discover") {
+                Spacer(Modifier.height(20.dp))
+                OnlineDiscoverSection(
+                    suggestions = onlineSuggestions,
+                    extraitEnCoursKey = extraitEnCoursKey,
+                    extraitEnLecture = extraitEnLecture,
+                    onToggleExtrait = onToggleExtrait,
+                    onOpenSuggestion = onOpenSuggestion,
+                )
+            }
+        }
+
         if (filtre == 0 && feed.recentlyAdded.isNotEmpty()) {
             item(key = "home-recent-added") {
                 Spacer(Modifier.height(20.dp))
@@ -288,6 +326,132 @@ fun EcranAccueil(
                         onPlaySongs(feed.recentlyAdded, index, strings.homeSectionRecentlyAdded)
                     },
                 )
+            }
+        }
+
+        val filtreVide = when (filtre) {
+            1 -> feed.favorites.isEmpty()
+            2 -> feed.mixes.isEmpty()
+            3 -> feed.discover.isEmpty()
+            else -> false
+        }
+        if (filtreVide) {
+            item(key = "home-filter-empty") {
+                Text(
+                    text = strings.homeFilterEmpty,
+                    color = KintanaGrisTexte,
+                    fontSize = 13.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp, vertical = 36.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun OnlineDiscoverSection(
+    suggestions: List<OnlineSuggestion>,
+    extraitEnCoursKey: String?,
+    extraitEnLecture: Boolean,
+    onToggleExtrait: (OnlineSuggestion) -> Unit,
+    onOpenSuggestion: (OnlineSuggestion) -> Unit,
+) {
+    Column {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier.width(4.dp).height(18.dp).clip(RoundedCornerShape(2.dp)).background(KintanaTurquoise),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = "Découvrir en ligne",
+                color = KintanaBlanc, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = "Extrait 30 s",
+                color = KintanaTurquoise, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            items(suggestions, key = { it.dedupKey + it.sourceLabel }) { suggestion ->
+                val isCurrent = extraitEnCoursKey == suggestion.dedupKey
+                Column(modifier = Modifier.width(132.dp)) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(12.dp))
+                            .background(KintanaNoirSurfaceElevee)
+                            .border(1.dp, KintanaNoirBordure, RoundedCornerShape(12.dp)),
+                    ) {
+                        if (suggestion.artworkUrl.isNullOrBlank()) {
+                            SongArtwork(uri = null, modifier = Modifier.fillMaxSize(), showVinylFallback = true)
+                        } else {
+                            AsyncImage(
+                                model = suggestion.artworkUrl,
+                                contentDescription = suggestion.title,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                        Box(
+                            modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp).size(32.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(if (isCurrent) KintanaTurquoise else KintanaOr)
+                                .clickable { onToggleExtrait(suggestion) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = if (isCurrent && extraitEnLecture) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                contentDescription = if (suggestion.previewUrl.isNullOrBlank()) "Aucun extrait disponible" else "Écouter l’extrait de ${suggestion.title}",
+                                tint = KintanaNoirFond,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        if (suggestion.pageUrl.isNullOrBlank()) {
+                            // Pas de lien externe : la carte reste informative.
+                        } else {
+                            Box(
+                                modifier = Modifier.align(Alignment.TopEnd).padding(8.dp).size(28.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(KintanaNoirFond.copy(alpha = 0.55f))
+                                    .clickable { onOpenSuggestion(suggestion) },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                    contentDescription = "Ouvrir la fiche ${suggestion.sourceLabel}",
+                                    tint = KintanaBlanc,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = suggestion.title, color = KintanaBlanc, fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = suggestion.artist, color = KintanaGrisTexte, fontSize = 11.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = listOfNotNull(
+                            suggestion.genre,
+                            suggestion.reason,
+                            suggestion.sourceLabel
+                        ).joinToString(" · "),
+                        color = KintanaTurquoise, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }
@@ -547,10 +711,11 @@ internal fun HomeQuickPick.displayQueueLabel(
 }
 
 internal fun HomeMix.displayTitle(strings: KintanaStrings): String {
-    val subject = songs.firstOrNull()?.let { song ->
-        if (id.startsWith("mix-artist-")) song.artist.trim() else song.genre.trim()
+    val isArtistMix = id.startsWith("mix-artist-")
+    val subject = displaySubject?.takeIf { it.isNotBlank() } ?: songs.firstOrNull()?.let { song ->
+        if (isArtistMix) song.artist.trim() else song.genre.trim()
     }.orEmpty()
-    val format = if (id.startsWith("mix-artist-")) {
+    val format = if (isArtistMix) {
         strings.homeMixArtistFormat
     } else {
         strings.homeMixGenreFormat

@@ -77,7 +77,13 @@ import com.omik.myapplication.data.recognition.MetadataQuality
 import com.omik.myapplication.data.recognition.CoverArtArchiveClient
 import com.omik.myapplication.data.recognition.MusicBrainzLookupClient
 import com.omik.myapplication.data.recognition.MusicBrainzResult
+import com.omik.myapplication.data.online.OnlineCatalogClient
+import com.omik.myapplication.data.online.OnlineSuggestion
+import com.omik.myapplication.data.online.OnlineSuggestionFilter
+import com.omik.myapplication.data.recognition.GroqWebSearchClient
+import com.omik.myapplication.data.scanner.LibraryDiff
 import com.omik.myapplication.data.scanner.MediaStoreScanner
+import com.omik.myapplication.data.scanner.SongSignature
 import com.omik.myapplication.data.settings.LanguagePreference
 import com.omik.myapplication.data.settings.PreferencesKintana
 import com.omik.myapplication.data.video.VideoResumeRepository
@@ -163,6 +169,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val geminiAnalyzer = GeminiAudioAnalyzer(application, networkPolicy)
     private val musicBrainz = MusicBrainzLookupClient(application, networkPolicy)
     private val coverArtArchive = CoverArtArchiveClient(application, networkPolicy)
+    private val onlineCatalog = OnlineCatalogClient(application, networkPolicy)
+    private val groqWeb = GroqWebSearchClient(application, networkPolicy)
+    val decouverteEnLigneActif = preferences.decouverteEnLigneActif
     val groqProxyConfigured: Boolean = GroqRouting.isProxyConfigured(BuildConfig.GROQ_PROXY_URL)
     private val _groqAccountSignedIn = MutableStateFlow(false)
     private val _groqKeyConfigured = MutableStateFlow(groqVault.hasKey())
@@ -186,6 +195,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var dernierEnvoiAcoustIdMs = 0L
     private val _propositionIdentification = MutableStateFlow<PropositionIdentification?>(null)
     val propositionIdentification = _propositionIdentification.asStateFlow()
+
+    // Actualisation manuelle (pull-to-refresh) et détection de nouveautés
+    private val _bibliothequeEnActualisation = MutableStateFlow(false)
+    val bibliothequeEnActualisation = _bibliothequeEnActualisation.asStateFlow()
+    private val _nouveauxIds = MutableStateFlow<Set<Long>>(emptySet())
+    val nouveauxIds = _nouveauxIds.asStateFlow()
+    @Volatile private var actualisationEnCours = false
+
+    // Découverte en ligne (suggestions + extraits de 30 s)
+    private val _suggestionsEnLigne = MutableStateFlow<List<OnlineSuggestion>>(emptyList())
+    val suggestionsEnLigne = _suggestionsEnLigne.asStateFlow()
+    private val _suggestionsEnLigneChargement = MutableStateFlow(false)
+    val suggestionsEnLigneChargement = _suggestionsEnLigneChargement.asStateFlow()
+    private val _extraitEnCoursKey = MutableStateFlow<String?>(null)
+    val extraitEnCoursKey = _extraitEnCoursKey.asStateFlow()
+    private val _extraitEnLecture = MutableStateFlow(false)
+    val extraitEnLecture = _extraitEnLecture.asStateFlow()
+    private var previewPlayer: ExoPlayer? = null
+    private var suggestionsEnLigneJob: Job? = null
     val driveAuthorizationManager = DriveAuthorizationManager(application)
 
     val googleAccountEmail = preferences.googleAccountEmail
@@ -678,19 +706,50 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }.collectLatest { trigger ->
                 val id = trigger.songId
-                if ((!trigger.acoustIdActif && !trigger.groqActif && !trigger.geminiActif) || id == null) {
+                if (((!trigger.acoustIdActif && !trigger.groqActif && !trigger.geminiActif && !decouverteEnLigneActif.value) || id == null)) {
                     _propositionIdentification.value = null
                     return@collectLatest
                 }
                 if (_propositionIdentification.value?.songId != id) _propositionIdentification.value = null
                 if (!trigger.reseauAutorise) return@collectLatest
+                val song = _currentSong.value?.takeIf { it.id == id } ?: return@collectLatest
+                val manquants = MetadataQuality.inspect(song.title, song.artist, song.album, song.path, song.genre)
+                if (!manquants.any) return@collectLatest
+                // Le genre seul peut être complété via les catalogues même si AcoustID/Groq/Gemini ont déjà été essayés.
                 val acoustIdDejaFait = !trigger.acoustIdActif || id in recherchesTerminees
                 val groqDejaFait = !trigger.groqActif || !trigger.groqKeyConfigured || id in recherchesGroqTerminees
                 val geminiDejaFait = !trigger.geminiActif || !trigger.geminiKeyConfigured || id in recherchesGeminiTerminees
-                if (acoustIdDejaFait && groqDejaFait && geminiDejaFait) return@collectLatest
-                val song = _currentSong.value?.takeIf { it.id == id } ?: return@collectLatest
-                val manquants = MetadataQuality.inspect(song.title, song.artist, song.album, song.path)
-                if (!manquants.any) return@collectLatest
+                if (acoustIdDejaFait && groqDejaFait && geminiDejaFait && manquants.anyCore) return@collectLatest
+
+                // Genre seul manquant : catalogues d'abord, puis recherche web Groq si disponible.
+                if (!manquants.anyCore && manquants.genre) {
+                    val depuisCatalogue = if (identificationAuto.value) {
+                        onlineCatalog.lookupExact(song.title, song.artist)?.genre
+                    } else null
+                    val genreTrouve = depuisCatalogue ?: run {
+                        val groqPretGenre = groqKeyConfigured.value || (groqProxyConfigured && _groqAccountSignedIn.value)
+                        if (groqPretGenre && decouverteEnLigneActif.value) {
+                            val cle = if (groqKeyConfigured.value) withContext(Dispatchers.IO) { groqVault.read() } else null
+                            runCatching { groqWeb.suggestMetadata(song.title, song.artist, song.album, cle) }
+                                .getOrNull()?.genre
+                        } else null
+                    }
+                    if (!genreTrouve.isNullOrBlank() && _currentSong.value?.id == id) {
+                        _propositionIdentification.value = PropositionIdentification(
+                            songId = id,
+                            titreActuel = song.title,
+                            suggestions = listOf(
+                                AcoustIdSuggestion(
+                                    title = "Inconnu", artist = "Inconnu", releaseGroup = "Inconnu",
+                                    releaseGroupType = "Inconnu", score = 0.0, genre = genreTrouve
+                                )
+                            ),
+                            sourceLabel = "Catalogue musical",
+                            explication = "Genre proposé depuis un catalogue vérifié. Vérifiez avant d’appliquer."
+                        )
+                    }
+                    return@collectLatest
+                }
 
                 try {
                     if (trigger.acoustIdActif && id !in recherchesTerminees) {
@@ -707,15 +766,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             when (val resultat = acoustId.lookup(empreinte.encodedFingerprint, empreinte.durationSeconds, AcoustIdClientConfig.CLIENT_KEY)) {
                                 is AcoustIdLookupResult.Success -> {
                                     recherchesTerminees.add(id)
-                                    val suggestions = resultat.suggestions
+                                    val suggestions = enrichirGenre(resultat.suggestions
                                         .filter { it.score >= 0.6 && (
                                             (manquants.title && it.title != "Inconnu") ||
                                                 (manquants.artist && it.artist != "Inconnu") ||
-                                                (manquants.album && it.releaseGroup != "Inconnu")
+                                                (manquants.album && it.releaseGroup != "Inconnu") ||
+                                                manquants.genre
                                             ) }
                                         .sortedByDescending { it.score }
                                         .distinctBy { Triple(it.title, it.artist, it.releaseGroup) }
-                                        .take(5)
+                                        .take(5), song)
+                                        .filter {
+                                            (manquants.title && it.title != "Inconnu") ||
+                                                (manquants.artist && it.artist != "Inconnu") ||
+                                                (manquants.album && it.releaseGroup != "Inconnu") ||
+                                                (manquants.genre && !it.genre.isNullOrBlank())
+                                        }
                                     if (suggestions.isNotEmpty() && _currentSong.value?.id == id && identificationAuto.value) {
                                         _propositionIdentification.value = PropositionIdentification(id, song.title, suggestions)
                                         return@collectLatest
@@ -752,7 +818,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                     when (val catalogue = musicBrainz.lookup(analyseGroq.guess)) {
                                         is MusicBrainzResult.Failure -> Unit
                                         is MusicBrainzResult.Success -> {
-                                            val candidats = catalogue.matches.mapNotNull { match ->
+                                            val candidats = enrichirGenre(catalogue.matches.mapNotNull { match ->
                                                 val titre = if (manquants.title) match.title else "Inconnu"
                                                 val artiste = if (manquants.artist) match.artist else "Inconnu"
                                                 val album = if (manquants.album) match.album else "Inconnu"
@@ -766,6 +832,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                                     sourceUrl = match.url,
                                                     releaseGroupMbid = match.releaseGroupMbid
                                                 )
+                                            }, song)
+                                            .filter {
+                                                it.title != "Inconnu" || it.artist != "Inconnu" ||
+                                                    it.releaseGroup != "Inconnu" || !it.genre.isNullOrBlank()
                                             }
                                             if (candidats.isNotEmpty() && _currentSong.value?.id == id && groqAudioActif.value) {
                                                 _propositionIdentification.value = PropositionIdentification(
@@ -799,7 +869,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             when (val catalogue = musicBrainz.lookup(analyse.guess)) {
                                 is MusicBrainzResult.Failure -> Unit
                                 is MusicBrainzResult.Success -> {
-                                    val candidats = catalogue.matches.mapNotNull { match ->
+                                    val candidats = enrichirGenre(catalogue.matches.mapNotNull { match ->
                                         val titre = if (manquants.title) match.title else "Inconnu"
                                         val artiste = if (manquants.artist) match.artist else "Inconnu"
                                         val album = if (manquants.album) match.album else "Inconnu"
@@ -813,6 +883,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                             sourceUrl = match.url,
                                             releaseGroupMbid = match.releaseGroupMbid
                                         )
+                                    }, song)
+                                    .filter {
+                                        it.title != "Inconnu" || it.artist != "Inconnu" ||
+                                            it.releaseGroup != "Inconnu" || !it.genre.isNullOrBlank()
                                     }
                                     if (candidats.isNotEmpty() && _currentSong.value?.id == id && geminiAudioActif.value) {
                                         _propositionIdentification.value = PropositionIdentification(
@@ -853,6 +927,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val groqKeyConfigured: Boolean,
         val geminiKeyConfigured: Boolean
     )
+
+    /** Complète le genre via les catalogues publics quand il manque, sans jamais écraser une valeur connue. */
+    private suspend fun enrichirGenre(
+        suggestions: List<AcoustIdSuggestion>,
+        song: Song
+    ): List<AcoustIdSuggestion> {
+        if (suggestions.isEmpty()) return suggestions
+        val genreManquant = MetadataQuality.inspect(song.title, song.artist, song.album, song.path, song.genre).genre
+        if (!genreManquant) return suggestions
+        return suggestions.map { suggestion ->
+            if (!suggestion.genre.isNullOrBlank()) suggestion else {
+                val titre = suggestion.title.takeIf { it != "Inconnu" } ?: song.title
+                val artiste = suggestion.artist.takeIf { it != "Inconnu" } ?: song.artist
+                val genre = runCatching { onlineCatalog.lookupExact(titre, artiste)?.genre }.getOrNull()
+                if (genre.isNullOrBlank()) suggestion else suggestion.copy(genre = genre)
+            }
+        }
+    }
 
     private fun mimeDepuisNom(path: String): String? = when (path.substringAfterLast('.', "").lowercase()) {
         "mp3" -> "audio/mpeg"
@@ -997,7 +1089,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val song = (_songs.value + _queue.value + listOfNotNull(_currentSong.value))
                 .firstOrNull { it.id == proposition.songId } ?: return@launch
-            val manque = MetadataQuality.inspect(song.title, song.artist, song.album, song.path)
+            val manque = MetadataQuality.inspect(song.title, song.artist, song.album, song.path, song.genre)
             val ancien = db.getAllMetadataOverrides()[song.id]
             // Une surcharge non vide est considérée comme un choix local explicite,
             // même si son texte ressemble au nom du fichier.
@@ -1006,11 +1098,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 suggestion = suggestion,
                 hasExplicitTitle = !ancien?.title.isNullOrBlank(),
                 hasExplicitArtist = !ancien?.artist.isNullOrBlank(),
-                hasExplicitAlbum = !ancien?.album.isNullOrBlank()
+                hasExplicitAlbum = !ancien?.album.isNullOrBlank(),
+                hasExplicitGenre = !ancien?.genre.isNullOrBlank()
             )
             val titre = update.title
             val artiste = update.artist
             val album = update.album
+            val genreUpdate = update.genre
 
             val anciennePochetteExiste = ancien?.coverPath?.let { File(it).isFile } == true
             val pochetteManquante = song.albumArtUri == null && !anciennePochetteExiste
@@ -1019,7 +1113,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } else null
             val nouvellePochette = telechargementPochette?.let { enregistrerPochetteIdentifiee(song.id, it) }
 
-            if (titre == null && artiste == null && album == null && nouvellePochette == null) {
+            if (titre == null && artiste == null && album == null && genreUpdate == null && nouvellePochette == null) {
                 _uiMessages.tryEmit("Aucune information manquante n’a pu être complétée; vos données existantes sont conservées.")
                 return@launch
             }
@@ -1030,7 +1124,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 title = titre ?: ancien?.title,
                 artist = artiste ?: ancien?.artist,
                 album = album ?: ancien?.album,
-                genre = ancien?.genre,
+                genre = genreUpdate ?: ancien?.genre,
                 coverPath = cheminPochette
             )
             val transformer: (Song) -> Song = {
@@ -1039,6 +1133,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     titleManuallyEdited = titre != null || it.titleManuallyEdited,
                     artist = artiste ?: it.artist,
                     album = album ?: it.album,
+                    genre = genreUpdate ?: it.genre,
                     coverPath = nouvellePochette ?: it.coverPath,
                     albumArtUri = nouvellePochette?.let { path -> Uri.fromFile(File(path)) } ?: it.albumArtUri
                 ) else it
@@ -1053,7 +1148,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 title = titre ?: song.title,
                 artist = artiste ?: song.artist,
                 album = album ?: song.album,
-                genre = song.genre,
+                genre = genreUpdate ?: song.genre,
                 sourcePath = song.path,
                 contentUri = song.contentUri,
                 artworkPath = cheminPochette,
@@ -1078,6 +1173,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (titre != null) add("titre")
                 if (artiste != null) add("artiste")
                 if (album != null) add("album")
+                if (genreUpdate != null) add("genre")
                 if (nouvellePochette != null) add("pochette")
             }
             val description = changements.joinToString(", ")
@@ -1302,7 +1398,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * ========================================================================= */
 
     fun rechargerBibliotheque() {
-        viewModelScope.launch(Dispatchers.IO) {
+        if (actualisationEnCours) return
+        viewModelScope.launch(Dispatchers.IO) { rechargerBibliothequeInterne() }
+    }
+
+    /**
+     * Actualisation demandée par l'utilisateur (pull-to-refresh) : relit MediaStore,
+     * détecte nouveautés/modifications/retraits, puis actualise les suggestions en
+     * ligne si ce consentement distinct est actif. Une seule à la fois, avec plafond de temps.
+     */
+    fun actualiserBibliothequeManuellement() {
+        if (actualisationEnCours) return
+        viewModelScope.launch(Dispatchers.Main) {
+            val diff = withTimeoutOrNull(60_000L) { rechargerBibliothequeInterne() }
+            if (decouverteEnLigneActif.value && onlineCatalog.hasAllowedNetwork()) {
+                withTimeoutOrNull(90_000L) { actualiserSuggestionsEnLigneInterne() }
+            } else if (decouverteEnLigneActif.value) {
+                _uiMessages.tryEmit("Suggestions en ligne indisponibles : aucun réseau autorisé (bibliothèque locale actualisée).")
+            }
+            _uiMessages.tryEmit(diff?.summaryMessage() ?: "Actualisation interrompue; la bibliothèque actuelle est conservée.")
+        }
+    }
+
+    private suspend fun rechargerBibliothequeInterne(): LibraryDiff = withContext(Dispatchers.IO) {
+        if (actualisationEnCours) return@withContext LibraryDiff()
+        actualisationEnCours = true
+        _bibliothequeEnActualisation.value = true
+        try {
+            val anciennesSigs = _songs.value.associate { it.id to it.signature() }
+            val anciensVideoIds = _videos.value.map { it.id }.toSet()
+            val premiereCharge = anciennesSigs.isEmpty() && anciensVideoIds.isEmpty()
             val nouvellesChansons = scanner.scanSongs()
             val chansonsParId = nouvellesChansons.associateBy { it.id }
             val chansonEnCours = _currentSong.value?.let { chansonsParId[it.id] ?: it }
@@ -1327,7 +1452,170 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             rechargerPlaylistsInterne()
             rafraichirPlaylistSelectionnee()
+            if (premiereCharge) {
+                LibraryDiff()
+            } else {
+                val diff = LibraryDiff.compute(
+                    oldSongs = anciennesSigs,
+                    newSongs = chansonsTriees.associate { it.id to it.signature() },
+                    oldVideos = anciensVideoIds,
+                    newVideos = videosTriees.map { it.id }.toSet()
+                )
+                if (diff.newSongIds.isNotEmpty()) {
+                    _nouveauxIds.value = _nouveauxIds.value + diff.newSongIds
+                }
+                diff
+            }
+        } finally {
+            actualisationEnCours = false
+            _bibliothequeEnActualisation.value = false
         }
+    }
+
+    private fun Song.signature() = SongSignature(title, artist, album, genre, durationMs, path)
+
+    fun marquerNouvellesVues() {
+        _nouveauxIds.value = emptySet()
+    }
+
+    fun setDecouverteEnLigneActif(actif: Boolean) {
+        preferences.setDecouverteEnLigneActif(actif)
+        if (!actif) {
+            suggestionsEnLigneJob?.cancel()
+            _suggestionsEnLigne.value = emptyList()
+            arreterExtrait()
+        } else if (onlineCatalog.hasAllowedNetwork()) {
+            viewModelScope.launch { actualiserSuggestionsEnLigneInterne() }
+        }
+    }
+
+    /** Rafraîchit les suggestions en ligne : Groq web (si prêt) d'abord, catalogues ensuite. */
+    fun actualiserSuggestionsEnLigne() {
+        if (!decouverteEnLigneActif.value) return
+        viewModelScope.launch {
+            withTimeoutOrNull(90_000L) { actualiserSuggestionsEnLigneInterne() }
+        }
+    }
+
+    private suspend fun actualiserSuggestionsEnLigneInterne() = withContext(Dispatchers.IO) {
+        if (!decouverteEnLigneActif.value || !onlineCatalog.hasAllowedNetwork()) return@withContext
+        _suggestionsEnLigneChargement.value = true
+        try {
+            val locales = _songs.value
+            val localKeys = locales.map { "${OnlineSuggestion.normalize(it.title)}|${OnlineSuggestion.normalize(it.artist)}" }.toSet()
+            val profil = profilDecouverte(locales)
+            val trouvees = mutableListOf<OnlineSuggestion>()
+
+            val groqPret = groqKeyConfigured.value || (groqProxyConfigured && _groqAccountSignedIn.value)
+            if (groqPret && profil.isNotBlank()) {
+                val cle = if (groqKeyConfigured.value) withContext(Dispatchers.IO) { groqVault.read() } else null
+                val idees = runCatching { groqWeb.suggestDiscovery(profil, cle) }.getOrDefault(emptyList())
+                for ((titre, artiste) in idees) {
+                    currentCoroutineContext().ensureActive()
+                    onlineCatalog.lookupExact(titre, artiste)?.let {
+                        trouvees += it.copy(reason = "Recherche web Groq")
+                    }
+                }
+            }
+            if (trouvees.isEmpty()) {
+                for (artiste in artistesPreferes(locales)) {
+                    currentCoroutineContext().ensureActive()
+                    trouvees += onlineCatalog.searchByTerm(artiste, limit = 6)
+                        .map { it.copy(reason = "Parce que vous écoutez $artiste") }
+                }
+                for (genre in genresPreferes(locales)) {
+                    currentCoroutineContext().ensureActive()
+                    trouvees += onlineCatalog.searchByTerm(genre, limit = 5)
+                        .map { it.copy(reason = "Dans le genre $genre") }
+                }
+            }
+            // Extrait disponible d'abord, puis déduplication stricte avec le local.
+            val triees = trouvees.sortedByDescending { it.previewUrl != null }
+            _suggestionsEnLigne.value = OnlineSuggestionFilter.filter(triees, localKeys, limit = 12)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Hors ligne / catalogue inaccessible : les suggestions existantes sont conservées.
+        } finally {
+            _suggestionsEnLigneChargement.value = false
+        }
+    }
+
+    private fun artistesPreferes(songs: List<Song>): List<String> = songs
+        .filter { it.rating >= 4.0f }
+        .groupingBy { it.artist.trim() }
+        .eachCount()
+        .entries
+        .filter { it.key.isNotBlank() && !it.key.equals("Artiste inconnu", ignoreCase = true) }
+        .sortedByDescending { it.value }
+        .take(4)
+        .map { it.key }
+
+    private fun genresPreferes(songs: List<Song>): List<String> = songs
+        .filter { it.rating >= 4.0f }
+        .groupingBy { it.genre.trim() }
+        .eachCount()
+        .entries
+        .filter { it.key.isNotBlank() && !it.key.equals("Genre inconnu", ignoreCase = true) }
+        .sortedByDescending { it.value }
+        .take(3)
+        .map { it.key }
+
+    private fun profilDecouverte(songs: List<Song>): String {
+        val artistes = artistesPreferes(songs)
+        val genres = genresPreferes(songs)
+        val recents = songs.filter { it.playCount > 0 }
+            .sortedByDescending { it.lastPlayed }.take(5)
+            .map { "${it.artist} — ${it.title}" }
+        return listOfNotNull(
+            artistes.takeIf { it.isNotEmpty() }?.let { "Artistes préférés : ${it.joinToString(", ")}" },
+            genres.takeIf { it.isNotEmpty() }?.let { "Genres préférés : ${it.joinToString(", ")}" },
+            recents.takeIf { it.isNotEmpty() }?.let { "Écoutés récemment : ${it.joinToString("; ")}" }
+        ).joinToString(". ")
+    }
+
+    /** Lecture/pause d'un extrait en ligne de 30 s, sans toucher à la file ni aux statistiques locales. */
+    fun toggleExtrait(suggestion: OnlineSuggestion) {
+        val url = suggestion.previewUrl
+        if (url.isNullOrBlank()) {
+            _uiMessages.tryEmit("Aucun extrait n’est disponible pour « ${suggestion.title} » dans ce catalogue.")
+            return
+        }
+        val cle = suggestion.dedupKey
+        val joueur = previewPlayer ?: ExoPlayer.Builder(getApplication<Application>()).build().also { player ->
+            previewPlayer = player
+            player.addListener(object : Player.Listener {
+                override fun onPlaybackStateChanged(state: Int) {
+                    if (state == Player.STATE_ENDED) {
+                        _extraitEnLecture.value = false
+                        _extraitEnCoursKey.value = null
+                    }
+                }
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    if (_extraitEnCoursKey.value != null) _extraitEnLecture.value = isPlaying
+                }
+            })
+        }
+        if (_extraitEnCoursKey.value == cle) {
+            if (joueur.isPlaying) joueur.pause() else joueur.play()
+            _extraitEnLecture.value = joueur.isPlaying
+            return
+        }
+        // L'extrait met la lecture locale en pause ; il ne la relance jamais tout seul.
+        controller?.pause()
+        _isPlaying.value = false
+        _videoPlayer.value?.pause()
+        joueur.setMediaItem(MediaItem.fromUri(Uri.parse(url)))
+        joueur.prepare()
+        joueur.play()
+        _extraitEnCoursKey.value = cle
+        _extraitEnLecture.value = true
+    }
+
+    fun arreterExtrait() {
+        previewPlayer?.stop()
+        _extraitEnCoursKey.value = null
+        _extraitEnLecture.value = false
     }
 
     private fun restaurerDernieresLectures(chansons: List<Song>) {
@@ -1734,9 +2022,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun setRating(songId: Long, rating: Float) {
+    /**
+     * [ratingTimestampMs] permet d'annuler une modification en restaurant l'horodatage d'origine
+     * (utile pour l'examen mensuel des 0,5★) ; null date la modification à maintenant.
+     */
+    fun setRating(songId: Long, rating: Float, ratingTimestampMs: Long? = null) {
         invaliderLectureNoteEnCours(songId)
-        val timestampMs = if (rating > 0f) System.currentTimeMillis() else 0L
+        val timestampMs = when {
+            rating <= 0f -> 0L
+            ratingTimestampMs != null -> ratingTimestampMs
+            else -> System.currentTimeMillis()
+        }
         viewModelScope.launch(Dispatchers.IO) {
             db.setRating(songId, rating, timestampMs)
             withContext(Dispatchers.Main) { appliquerNoteEnMemoire(songId, rating, timestampMs) }
@@ -3038,6 +3334,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
+        runCatching { previewPlayer?.release() }
+        previewPlayer = null
         if (playbackService?.detachedQueueActive != true) savePlaybackProgress()
         fermerLecteurVideo()
         if (wifiCallbackInscrit) runCatching { connectivity?.unregisterNetworkCallback(wifiCallback) }

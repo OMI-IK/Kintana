@@ -43,6 +43,21 @@ class HomeLocalizationTest {
     }
 
     @Test
+    fun mixTitleUsesTheStoredDisplaySubjectEvenWhenTheFirstSongDiffers() {
+        val song = song(artist = "alpha")
+        val mix = HomeMix(
+            id = "mix-artist-alpha",
+            title = "Mix de Alpha",
+            subtitle = "2 titres",
+            songs = listOf(song),
+            displaySubject = "Alpha",
+        )
+        val strings = stringsFor(LanguagePreference.ENGLISH)
+
+        assertEquals("Artist mix: Alpha", mix.displayTitle(strings))
+    }
+
+    @Test
     fun preservesSongMetadataAndLocalizesGeneralQuickPickLabels() {
         val song = song()
         val pick = HomeQuickPick(

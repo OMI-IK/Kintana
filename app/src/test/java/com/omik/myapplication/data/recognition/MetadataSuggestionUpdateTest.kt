@@ -45,6 +45,32 @@ class MetadataSuggestionUpdateTest {
     }
 
     @Test
+    fun fillsGenreOnlyWhenMissingAndNotExplicit() {
+        val withGenre = suggestion.copy(genre = "Afrobeat")
+        val update = MetadataSuggestionUpdate.resolve(
+            missing = MetadataQuality.Missing(title = false, artist = false, album = false, genre = true),
+            suggestion = withGenre,
+            hasExplicitTitle = false,
+            hasExplicitArtist = false,
+            hasExplicitAlbum = false,
+            hasExplicitGenre = false
+        )
+        assertEquals("Afrobeat", update.genre)
+        assertEquals(null, update.title)
+
+        val blocked = MetadataSuggestionUpdate.resolve(
+            missing = MetadataQuality.Missing(title = false, artist = false, album = false, genre = true),
+            suggestion = withGenre,
+            hasExplicitTitle = false,
+            hasExplicitArtist = false,
+            hasExplicitAlbum = false,
+            hasExplicitGenre = true
+        )
+        assertEquals(null, blocked.genre)
+        assertFalse(blocked.hasChanges)
+    }
+
+    @Test
     fun ignoresUnknownOnlyCandidates() {
         val update = MetadataSuggestionUpdate.resolve(
             missing = MetadataQuality.Missing(title = true, artist = true, album = true),

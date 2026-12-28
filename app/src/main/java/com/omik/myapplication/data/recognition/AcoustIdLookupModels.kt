@@ -9,7 +9,9 @@ data class AcoustIdSuggestion(
     val releaseGroupType: String,
     val score: Double,
     val sourceUrl: String? = null,
-    val releaseGroupMbid: String? = null
+    val releaseGroupMbid: String? = null,
+    /** Genre trouvé dans un catalogue après vérification, ou null si inconnu. */
+    val genre: String? = null
 )
 
 /** Typed outcome: transport/service errors are values; coroutine cancellation still propagates. */

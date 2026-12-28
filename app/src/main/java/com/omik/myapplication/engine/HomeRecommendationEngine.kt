@@ -14,6 +14,8 @@ data class HomeMix(
     val subtitle: String,
     val songs: List<Song>,
     val accentKind: HomeMixAccent = HomeMixAccent.GOLD,
+    /** Artiste ou genre qui identifie le mix, indépendamment de l'ordre des morceaux. */
+    val displaySubject: String? = null,
 )
 
 enum class HomeMixAccent { GOLD, TURQUOISE }
@@ -35,12 +37,14 @@ data class HomeFeed(
     val greeting: HomeGreeting,
     val quickPicks: List<HomeQuickPick> = emptyList(),
     val forYou: List<Song> = emptyList(),
+    /** Titres notés 4★ et plus, affichés par le filtre « Favoris ». */
+    val favorites: List<Song> = emptyList(),
     val mixes: List<HomeMix> = emptyList(),
     val discover: List<Song> = emptyList(),
     val recentlyAdded: List<Song> = emptyList(),
 ) {
     val isEmpty: Boolean
-        get() = quickPicks.isEmpty() && forYou.isEmpty() && mixes.isEmpty() &&
+        get() = quickPicks.isEmpty() && forYou.isEmpty() && favorites.isEmpty() && mixes.isEmpty() &&
             discover.isEmpty() && recentlyAdded.isEmpty()
 }
 
@@ -142,20 +146,29 @@ object HomeRecommendationEngine {
         // 4. Mixes intelligents par artiste et par genre
         val mixes = buildMixes(eligible, artistAffinity, genreAffinity)
 
-        // 5. Grille rapide 2×3 : reprise récente, coups de cœur, playlists et 1er mix
+        // 5. Coups de cœur (4★ et plus), partagés par la grille rapide et le filtre « Favoris »
+        val favorites = eligible
+            .filter { it.rating >= 4.0f }
+            .sortedWith(
+                compareByDescending<Song> { it.rating }
+                    .thenByDescending { it.playCount }
+                    .thenBy { it.id }
+            )
+
+        // 6. Grille rapide 2×3 : reprise récente, coups de cœur, mixes et découverte
         val quickPicks = buildQuickPicks(
+            favorites = favorites,
             forYou = forYou,
             discover = discover,
             recentlyPlayed = recentlyPlayed,
             mixes = mixes,
-            playlists = playlists,
-            eligible = eligible,
         )
 
         return HomeFeed(
             greeting = greetingForHour(hourOfDay),
             quickPicks = quickPicks,
             forYou = forYou,
+            favorites = favorites.take(MAX_CAROUSEL),
             mixes = mixes,
             discover = discover,
             recentlyAdded = recentlyAdded,
@@ -207,6 +220,7 @@ object HomeRecommendationEngine {
                 subtitle = "${ordered.size} titres",
                 songs = ordered,
                 accentKind = if (index % 2 == 0) HomeMixAccent.GOLD else HomeMixAccent.TURQUOISE,
+                displaySubject = displayArtist,
             )
         }
 
@@ -232,6 +246,7 @@ object HomeRecommendationEngine {
                 subtitle = "${groupSongs.size} titres",
                 songs = ordered,
                 accentKind = if (index % 2 == 0) HomeMixAccent.TURQUOISE else HomeMixAccent.GOLD,
+                displaySubject = displayGenre,
             )
         }
 
@@ -239,12 +254,11 @@ object HomeRecommendationEngine {
     }
 
     private fun buildQuickPicks(
+        favorites: List<Song>,
         forYou: List<Song>,
         discover: List<Song>,
         recentlyPlayed: List<Song>,
         mixes: List<HomeMix>,
-        playlists: List<Playlist>,
-        eligible: List<Song>,
     ): List<HomeQuickPick> {
         val picks = mutableListOf<HomeQuickPick>()
         val usedIds = mutableSetOf<String>()
@@ -254,8 +268,6 @@ object HomeRecommendationEngine {
             picks += pick
         }
 
-        val favorites = eligible.filter { it.rating >= 4.0f }
-            .sortedWith(compareByDescending<Song> { it.rating }.thenByDescending { it.playCount })
         if (favorites.isNotEmpty()) {
             addPick(
                 HomeQuickPick(
