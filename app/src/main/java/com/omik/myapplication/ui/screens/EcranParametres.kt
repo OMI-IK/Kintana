@@ -602,7 +602,7 @@ fun EcranParametres(
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "Créateur : LAHINIRIKO Odilon Michel",
+                text = "Créé par LAHINIRIKO Odilon Michel — créateur des applications KINTANA et Bazary.",
                 color = KintanaBlanc,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium

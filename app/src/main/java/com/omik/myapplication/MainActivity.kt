@@ -1120,7 +1120,7 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
                     )
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        "Créateur : LAHINIRIKO Odilon Michel",
+                        "Créé par LAHINIRIKO Odilon Michel — créateur des applications KINTANA et Bazary.",
                         color = KintanaBlanc,
                         fontWeight = FontWeight.SemiBold
                     )
