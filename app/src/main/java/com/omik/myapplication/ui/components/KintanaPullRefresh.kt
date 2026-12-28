@@ -8,6 +8,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -58,9 +59,13 @@ fun KintanaPullRefresh(
         state = state,
         indicator = {
             // Logo d'actualisation qui se cale au seuil, puis tourne pendant le rafraîchissement.
+            // Au repos (fraction 0), il est hors écran au-dessus ; il n'apparaît qu'en tirant.
+            val fraction = if (isRefreshing) 1f else state.distanceFraction.coerceIn(0f, 1f)
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
+                    .offset(y = (-44).dp * (1f - fraction))
+                    .graphicsLayer { alpha = fraction }
                     .size(36.dp)
                     .clip(CircleShape)
                     .background(KintanaNoirFond.copy(alpha = 0.85f)),
