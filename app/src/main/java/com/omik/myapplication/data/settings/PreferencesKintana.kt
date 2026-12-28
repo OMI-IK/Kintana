@@ -86,6 +86,10 @@ class PreferencesKintana(context: Context) {
     private val _identificationAuto = MutableStateFlow(prefs.getBoolean(CLE_IDENTIFICATION_AUTO, false))
     val identificationAuto: StateFlow<Boolean> = _identificationAuto.asStateFlow()
 
+    // Ce consentement séparé autorise l'envoi explicite d'audio à Groq (Whisper + LLM); il n'est pas synchronisé.
+    private val _groqAudioActif = MutableStateFlow(prefs.getBoolean(CLE_GROQ_AUDIO_ACTIF, false))
+    val groqAudioActif: StateFlow<Boolean> = _groqAudioActif.asStateFlow()
+
     // Ce consentement séparé autorise l'envoi explicite d'audio à Gemini; il n'est pas synchronisé.
     private val _geminiAudioActif = MutableStateFlow(prefs.getBoolean(CLE_GEMINI_AUDIO_ACTIF, false))
     val geminiAudioActif: StateFlow<Boolean> = _geminiAudioActif.asStateFlow()
@@ -216,6 +220,11 @@ class PreferencesKintana(context: Context) {
     fun setIdentificationAuto(actif: Boolean) {
         prefs.edit().putBoolean(CLE_IDENTIFICATION_AUTO, actif).apply()
         _identificationAuto.value = actif
+    }
+
+    fun setGroqAudioActif(actif: Boolean) {
+        prefs.edit().putBoolean(CLE_GROQ_AUDIO_ACTIF, actif).apply()
+        _groqAudioActif.value = actif
     }
 
     fun setGeminiAudioActif(actif: Boolean) {
@@ -392,6 +401,7 @@ class PreferencesKintana(context: Context) {
         private const val CLE_PROFILE_DISPLAY_NAME = "profile_display_name"
         private const val CLE_PROFILE_PHOTO_URI = "profile_photo_uri"
         private const val CLE_IDENTIFICATION_AUTO = "identification_auto_wifi"
+        private const val CLE_GROQ_AUDIO_ACTIF = "groq_audio_actif"
         private const val CLE_GEMINI_AUDIO_ACTIF = "gemini_audio_actif"
         private const val CLE_DONNEES_MOBILES_AUTORISEES = "donnees_mobiles_autorisees"
         private const val CLE_FILE_IDS = "playback_queue_song_ids"

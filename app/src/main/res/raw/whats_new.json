@@ -1,27 +1,22 @@
 {
-  "version": "1.4.14",
-  "title": "Nouveautés KINTANA 1.4.14",
-  "subtitle": "Corrections d'affichage et de lecture, et localisation FR / EN / MG hors ligne.",
+  "version": "1.4.15",
+  "title": "Nouveautés KINTANA 1.4.15",
+  "subtitle": "Identification audio Groq en priorité, Gemini conservé en secours.",
   "items": [
     {
-      "emoji": "🎵",
-      "title": "Synchronisation de la lecture",
-      "text": "L'écran reste aligné avec le morceau en cours et la notification lors des transitions en fondu enchaîné en arrière-plan."
+      "emoji": "⚡",
+      "title": "Groq prioritaire (rapide)",
+      "text": "Après AcoustID, KINTANA peut utiliser votre clé GroqCloud personnelle (Whisper whisper-large-v3-turbo + LLM llama-3.3-70b-versatile) pour transcrire un extrait de paroles et identifier les morceaux plus vite, avec moins de limites de requêtes."
     },
     {
-      "emoji": "📱",
-      "title": "Écrans compacts et mode paysage",
-      "text": "Disposition affinée sous 380 dp (en-tête Vidéos, onglets Musique et écran En cours) et correction du tiroir de profil en mode paysage."
+      "emoji": "🛡️",
+      "title": "Gemini conservé en secours",
+      "text": "Si Groq n'est pas configuré, ne trouve pas assez de paroles exploitables (ex. instrumental) ou échoue, Gemini peut prendre le relais si son autorisation distincte est activée."
     },
     {
-      "emoji": "🌍",
-      "title": "Langues hors ligne",
-      "text": "Localisation française, anglaise et malgache intégrée directement dans l'application, sans connexion Internet."
-    },
-    {
-      "emoji": "ℹ️",
-      "title": "À propos et libellés",
-      "text": "Version affichée dynamiquement, pluriel corrigé dans le filtre par étoiles, libellé des données mobiles clarifié et mention du créateur mise à jour (Bazary et KINTANA)."
+      "emoji": "🔒",
+      "title": "Clé protégée sur l'appareil",
+      "text": "La clé Groq est chiffrée dans le Keystore Android, exclue des sauvegardes et jamais incluse dans le code. Les propositions restent vérifiées dans MusicBrainz avant confirmation."
     }
   ]
 }

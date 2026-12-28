@@ -7,5 +7,6 @@
 -->
 <full-backup-content>
     <exclude domain="sharedpref" path="kintana_gemini_secret.xml" />
+    <exclude domain="sharedpref" path="kintana_groq_secret.xml" />
     <exclude domain="sharedpref" path="kintana_network_settings.xml" />
 </full-backup-content>

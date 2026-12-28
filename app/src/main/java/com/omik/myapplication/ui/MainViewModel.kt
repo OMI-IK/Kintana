@@ -65,6 +65,9 @@ import com.omik.myapplication.data.recognition.MetadataSuggestionUpdate
 import com.omik.myapplication.data.recognition.GeminiAudioAnalyzer
 import com.omik.myapplication.data.recognition.GeminiAudioResult
 import com.omik.myapplication.data.recognition.GeminiKeyVault
+import com.omik.myapplication.data.recognition.GroqAudioAnalyzer
+import com.omik.myapplication.data.recognition.GroqAudioResult
+import com.omik.myapplication.data.recognition.GroqKeyVault
 import com.omik.myapplication.data.recognition.LocalChromaprintFingerprinter
 import com.omik.myapplication.data.recognition.MetadataQuality
 import com.omik.myapplication.data.recognition.CoverArtArchiveClient
@@ -143,10 +146,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val videoResumeRepository = VideoResumeRepository.getInstance(application)
     private val localBackup = KintanaLocalBackup(db, preferences)
     private val acoustId = AcoustIdLookupClient(application, networkPolicy)
+    private val groqVault = GroqKeyVault(application)
+    private val groqAnalyzer = GroqAudioAnalyzer(application, networkPolicy)
     private val geminiVault = GeminiKeyVault(application)
     private val geminiAnalyzer = GeminiAudioAnalyzer(application, networkPolicy)
     private val musicBrainz = MusicBrainzLookupClient(application, networkPolicy)
     private val coverArtArchive = CoverArtArchiveClient(application, networkPolicy)
+    private val _groqKeyConfigured = MutableStateFlow(groqVault.hasKey())
+    val groqKeyConfigured = _groqKeyConfigured.asStateFlow()
     private val _geminiKeyConfigured = MutableStateFlow(geminiVault.hasKey())
     val geminiKeyConfigured = _geminiKeyConfigured.asStateFlow()
     private val connectivity = application.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
@@ -161,6 +168,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         override fun onLost(network: Network) { actualiserReseauAutorise() }
     }
     private val recherchesTerminees = mutableSetOf<Long>()
+    private val recherchesGroqTerminees = mutableSetOf<Long>()
     private val recherchesGeminiTerminees = mutableSetOf<Long>()
     private var dernierEnvoiAcoustIdMs = 0L
     private val _propositionIdentification = MutableStateFlow<PropositionIdentification?>(null)
@@ -190,6 +198,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val antiRepetition = preferences.antiRepetition
     val decouvertePrioritaire = preferences.decouvertePrioritaire
     val identificationAuto = preferences.identificationAuto
+    val groqAudioActif = preferences.groqAudioActif
     val geminiAudioActif = preferences.geminiAudioActif
     val donneesMobilesAutorisees = preferences.donneesMobilesAutorisees
     val musicSortOrder = preferences.musicSortOrder
@@ -599,28 +608,44 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         verifierExamenMensuel(_songs.value)
     }
 
-    /** Empreinte locale d'abord; l'audio n'est envoyé à Gemini qu'avec un second consentement. */
+    /** Empreinte locale d'abord; puis Groq (rapide) si activé, avec secours Gemini si nécessaire. */
     private fun observerIdentification() {
         viewModelScope.launch {
+            val flagsFlow = combine(
+                identificationAuto,
+                groqAudioActif,
+                geminiAudioActif,
+                groqKeyConfigured,
+                geminiKeyConfigured
+            ) { acoustIdActif, groqActif, geminiActif, groqCle, geminiCle ->
+                IdentificationFlags(acoustIdActif, groqActif, geminiActif, groqCle, geminiCle)
+            }
             combine(
                 _currentSong.map { it?.id }.distinctUntilChanged(),
-                identificationAuto,
-                geminiAudioActif,
                 reseauAutorise,
-                geminiKeyConfigured
-            ) { id, acoustIdActif, geminiActif, reseau, cleConfiguree ->
-                IdentificationTrigger(id, acoustIdActif, geminiActif, reseau, cleConfiguree)
+                flagsFlow
+            ) { id, reseau, flags ->
+                IdentificationTrigger(
+                    songId = id,
+                    acoustIdActif = flags.acoustIdActif,
+                    groqActif = flags.groqActif,
+                    geminiActif = flags.geminiActif,
+                    reseauAutorise = reseau,
+                    groqKeyConfigured = flags.groqKeyConfigured,
+                    geminiKeyConfigured = flags.geminiKeyConfigured
+                )
             }.collectLatest { trigger ->
                 val id = trigger.songId
-                if ((!trigger.acoustIdActif && !trigger.geminiActif) || id == null) {
+                if ((!trigger.acoustIdActif && !trigger.groqActif && !trigger.geminiActif) || id == null) {
                     _propositionIdentification.value = null
                     return@collectLatest
                 }
                 if (_propositionIdentification.value?.songId != id) _propositionIdentification.value = null
                 if (!trigger.reseauAutorise) return@collectLatest
                 val acoustIdDejaFait = !trigger.acoustIdActif || id in recherchesTerminees
-                val geminiDejaFait = !trigger.geminiActif || !trigger.cleConfiguree || id in recherchesGeminiTerminees
-                if (acoustIdDejaFait && geminiDejaFait) return@collectLatest
+                val groqDejaFait = !trigger.groqActif || !trigger.groqKeyConfigured || id in recherchesGroqTerminees
+                val geminiDejaFait = !trigger.geminiActif || !trigger.geminiKeyConfigured || id in recherchesGeminiTerminees
+                if (acoustIdDejaFait && groqDejaFait && geminiDejaFait) return@collectLatest
                 val song = _currentSong.value?.takeIf { it.id == id } ?: return@collectLatest
                 val manquants = MetadataQuality.inspect(song.title, song.artist, song.album, song.path)
                 if (!manquants.any) return@collectLatest
@@ -659,9 +684,60 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (_: Exception) {
-                            // Si l'empreinte ou le décodeur échoue, l'option Gemini reste indépendante.
+                            // Si l'empreinte ou le décodeur échoue, Groq / Gemini restent indépendants.
                         } catch (_: LinkageError) {
                             _uiMessages.tryEmit("L’empreinte musicale n’est pas disponible sur cet appareil.")
+                        }
+                    }
+
+                    // Groq en priorité : rapide et moins limité sur les morceaux chantés.
+                    if (groqAudioActif.value && groqKeyConfigured.value && id !in recherchesGroqTerminees) {
+                        if (!groqAnalyzer.hasAllowedNetwork() || _currentSong.value?.id != id) return@collectLatest
+                        val groqKey = withContext(Dispatchers.IO) { groqVault.read() }
+                        val uri = song.contentUri
+                        if (groqKey != null && uri != null) {
+                            val mime = getApplication<Application>().contentResolver.getType(uri)
+                                ?: song.path?.let(::mimeDepuisNom)
+                            when (val analyseGroq = groqAnalyzer.analyze(uri, mime, groqKey)) {
+                                is GroqAudioResult.Failure -> {
+                                    recherchesGroqTerminees.add(id)
+                                }
+                                is GroqAudioResult.Success -> {
+                                    recherchesGroqTerminees.add(id)
+                                    currentCoroutineContext().ensureActive()
+                                    if (!groqAudioActif.value || _currentSong.value?.id != id || !groqAnalyzer.hasAllowedNetwork()) return@collectLatest
+                                    when (val catalogue = musicBrainz.lookup(analyseGroq.guess)) {
+                                        is MusicBrainzResult.Failure -> Unit
+                                        is MusicBrainzResult.Success -> {
+                                            val candidats = catalogue.matches.mapNotNull { match ->
+                                                val titre = if (manquants.title) match.title else "Inconnu"
+                                                val artiste = if (manquants.artist) match.artist else "Inconnu"
+                                                val album = if (manquants.album) match.album else "Inconnu"
+                                                if (titre == "Inconnu" && artiste == "Inconnu" && album == "Inconnu") null
+                                                else AcoustIdSuggestion(
+                                                    title = titre,
+                                                    artist = artiste,
+                                                    releaseGroup = album,
+                                                    releaseGroupType = match.releaseType,
+                                                    score = 0.0,
+                                                    sourceUrl = match.url,
+                                                    releaseGroupMbid = match.releaseGroupMbid
+                                                )
+                                            }
+                                            if (candidats.isNotEmpty() && _currentSong.value?.id == id && groqAudioActif.value) {
+                                                _propositionIdentification.value = PropositionIdentification(
+                                                    id,
+                                                    song.title,
+                                                    candidats,
+                                                    sourceLabel = "Groq + MusicBrainz",
+                                                    explication = "Groq a transcrit un extrait et proposé une identification; MusicBrainz a fourni ces fiches de catalogue. Vérifiez avant d’appliquer."
+                                                )
+                                                return@collectLatest
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -717,12 +793,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private data class IdentificationFlags(
+        val acoustIdActif: Boolean,
+        val groqActif: Boolean,
+        val geminiActif: Boolean,
+        val groqKeyConfigured: Boolean,
+        val geminiKeyConfigured: Boolean
+    )
+
     private data class IdentificationTrigger(
         val songId: Long?,
         val acoustIdActif: Boolean,
+        val groqActif: Boolean,
         val geminiActif: Boolean,
         val reseauAutorise: Boolean,
-        val cleConfiguree: Boolean
+        val groqKeyConfigured: Boolean,
+        val geminiKeyConfigured: Boolean
     )
 
     private fun mimeDepuisNom(path: String): String? = when (path.substringAfterLast('.', "").lowercase()) {
@@ -735,6 +821,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         "aiff", "aif" -> "audio/aiff"
         "opus" -> "audio/opus"
         else -> null
+    }
+
+    fun setGroqAudioActif(actif: Boolean) {
+        if (actif && !_groqKeyConfigured.value) {
+            _uiMessages.tryEmit("Ajoutez d’abord votre clé Groq dans les réglages.")
+            return
+        }
+        preferences.setGroqAudioActif(actif)
     }
 
     fun setGeminiAudioActif(actif: Boolean) {
@@ -780,6 +874,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     if (song.id in songIds) song.copy(contentClassification = classification) else song
                 }
                 _uiMessages.tryEmit("Classement enregistré sur cet appareil; aucun audio n’a été envoyé.")
+            }
+        }
+    }
+
+    fun enregistrerCleGroq(cle: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val saved = groqVault.save(cle)
+            withContext(Dispatchers.Main) {
+                _groqKeyConfigured.value = saved && groqVault.hasKey()
+                if (_groqKeyConfigured.value) recherchesGroqTerminees.clear()
+                _uiMessages.tryEmit(
+                    if (_groqKeyConfigured.value) "Clé Groq chiffrée et enregistrée uniquement sur cet appareil."
+                    else "Impossible de protéger la clé avec le Keystore Android."
+                )
+            }
+        }
+    }
+
+    fun supprimerCleGroq() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val deleted = groqVault.delete()
+            withContext(Dispatchers.Main) {
+                _groqKeyConfigured.value = false
+                preferences.setGroqAudioActif(false)
+                recherchesGroqTerminees.clear()
+                _uiMessages.tryEmit(
+                    if (deleted) "Clé Groq supprimée de cet appareil; l’analyse audio Groq est désactivée."
+                    else "La clé Groq a été désactivée, mais le nettoyage sécurisé n’a pas pu être confirmé."
+                )
             }
         }
     }

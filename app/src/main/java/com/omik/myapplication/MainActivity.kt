@@ -471,8 +471,10 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
     val equalizerEnabled by viewModel.equalizerEnabled.collectAsState()
     val equalizerBandsDb by viewModel.equalizerBandsDb.collectAsState()
     val identificationAuto by viewModel.identificationAuto.collectAsState()
+    val groqAudioActif by viewModel.groqAudioActif.collectAsState()
     val geminiAudioActif by viewModel.geminiAudioActif.collectAsState()
     val donneesMobilesAutorisees by viewModel.donneesMobilesAutorisees.collectAsState()
+    val groqKeyConfigured by viewModel.groqKeyConfigured.collectAsState()
     val geminiKeyConfigured by viewModel.geminiKeyConfigured.collectAsState()
     val propositionIdentification by viewModel.propositionIdentification.collectAsState()
     val compteGoogle by viewModel.googleAccountEmail.collectAsState()
@@ -821,8 +823,10 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
                         equalizerEnabled = equalizerEnabled,
                         equalizerBandsDb = equalizerBandsDb,
                         identificationAuto = identificationAuto,
+                        groqAudioActif = groqAudioActif,
                         geminiAudioActif = geminiAudioActif,
                         donneesMobilesAutorisees = donneesMobilesAutorisees,
+                        groqKeyConfigured = groqKeyConfigured,
                         geminiKeyConfigured = geminiKeyConfigured,
                         videoModuleEnabled = videoModuleEnabled,
                         totalSongs = statistiquesBibliotheque.totalSongs,
@@ -839,9 +843,12 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
                         onEqualizerEnabledChange = { viewModel.setEqualizerEnabled(it) },
                         onEqualizerBandChange = { index, db -> viewModel.setEqualizerBandDb(index, db) },
                         onIdentificationAutoChange = { viewModel.setIdentificationAuto(it) },
+                        onGroqAudioChange = { viewModel.setGroqAudioActif(it) },
                         onGeminiAudioChange = { viewModel.setGeminiAudioActif(it) },
                         onDonneesMobilesChange = { viewModel.setDonneesMobilesAutorisees(it) },
                         onVideoModuleEnabledChange = { viewModel.setVideoModuleEnabled(it) },
+                        onSaveGroqKey = { viewModel.enregistrerCleGroq(it) },
+                        onDeleteGroqKey = { viewModel.supprimerCleGroq() },
                         onSaveGeminiKey = { viewModel.enregistrerCleGemini(it) },
                         onDeleteGeminiKey = { viewModel.supprimerCleGemini() },
                         onRefresh = { viewModel.rechargerBibliotheque() },
@@ -1084,7 +1091,7 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
                     Text("KINTANA lit ta bibliothèque locale et fonctionne hors ligne. Les fichiers audio et les métadonnées privées restent sur l’appareil.", color = KintanaBlanc)
                     Text("Google Drive est facultatif et ne sert qu’aux sauvegardes manuelles des notes et préférences. La connexion ne synchronise pas le profil local.", color = KintanaBlanc)
                     Text("Le compte KINTANA e-mail/Google est facultatif et utilise Firebase Authentication uniquement pour l’identité. Il ne synchronise ni notes ni préférences et n’envoie ni audio ni empreintes. Il est séparé du compte de sauvegarde Drive.", color = KintanaBlanc)
-                    Text("L’identification AcoustID et l’analyse audio Gemini sont facultatives et séparées; consulte leurs explications et active-les seulement dans Réglages si tu l’acceptes.", color = KintanaBlanc)
+                    Text("L’identification AcoustID, l’analyse Groq (prioritaire) et l’analyse audio Gemini (secours) sont facultatives et séparées; consulte leurs explications et active-les seulement dans Réglages si tu l’acceptes.", color = KintanaBlanc)
                     Text("Le nom et la photo du profil sont conservés localement dans les données privées de l’application.", color = KintanaBlanc)
                 }
             },

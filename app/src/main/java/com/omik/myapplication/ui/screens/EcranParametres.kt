@@ -77,8 +77,10 @@ fun EcranParametres(
     equalizerEnabled: Boolean,
     equalizerBandsDb: List<Float>,
     identificationAuto: Boolean,
+    groqAudioActif: Boolean,
     geminiAudioActif: Boolean,
     donneesMobilesAutorisees: Boolean,
+    groqKeyConfigured: Boolean,
     geminiKeyConfigured: Boolean,
     videoModuleEnabled: Boolean,
     totalSongs: Int,
@@ -95,9 +97,12 @@ fun EcranParametres(
     onEqualizerEnabledChange: (Boolean) -> Unit,
     onEqualizerBandChange: (Int, Float) -> Unit,
     onIdentificationAutoChange: (Boolean) -> Unit,
+    onGroqAudioChange: (Boolean) -> Unit,
     onGeminiAudioChange: (Boolean) -> Unit,
     onDonneesMobilesChange: (Boolean) -> Unit,
     onVideoModuleEnabledChange: (Boolean) -> Unit,
+    onSaveGroqKey: (String) -> Unit,
+    onDeleteGroqKey: () -> Unit,
     onSaveGeminiKey: (String) -> Unit,
     onDeleteGeminiKey: () -> Unit,
     onRefresh: () -> Unit,
@@ -118,8 +123,12 @@ fun EcranParametres(
     var afficherNouveautes by remember { mutableStateOf(false) }
     var confirmerRestauration by remember { mutableStateOf(false) }
     var confirmerIdentification by remember { mutableStateOf(false) }
+    var confirmerGroq by remember { mutableStateOf(false) }
     var confirmerGemini by remember { mutableStateOf(false) }
     var confirmerDonneesMobiles by remember { mutableStateOf(false) }
+    var confirmerSuppressionCleGroq by remember { mutableStateOf(false) }
+    var dialogCleGroq by remember { mutableStateOf(false) }
+    var cleGroqSaisie by remember { mutableStateOf("") }
     var confirmerSuppressionCleGemini by remember { mutableStateOf(false) }
     var dialogCleGemini by remember { mutableStateOf(false) }
     var cleGeminiSaisie by remember { mutableStateOf("") }
@@ -160,12 +169,30 @@ fun EcranParametres(
             }
         )
     }
+    if (confirmerGroq) {
+        AlertDialog(
+            onDismissRequest = { confirmerGroq = false },
+            title = { Text("Autoriser l’analyse audio Groq ?") },
+            text = {
+                Text("Si AcoustID ne trouve rien, KINTANA enverra le fichier audio (jusqu’à 18 Mio) à Groq Whisper pour transcrire un extrait de paroles, puis demandera à un modèle Groq de proposer titre et artiste sur Wi-Fi ou sur données mobiles si vous les avez autorisées. N’activez pas cette option pour des enregistrements privés ou confidentiels. Les résultats sont vérifiés dans MusicBrainz et proposés à confirmer; rien ne modifie le fichier audio. Si Groq ne trouve pas de paroles exploitables (ex. instrumental) ou échoue, Gemini pourra prendre le relais uniquement si son autorisation distincte est active.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmerGroq = false
+                    onGroqAudioChange(true)
+                }) { Text("J’accepte et j’active") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmerGroq = false }) { Text("Annuler") }
+            }
+        )
+    }
     if (confirmerGemini) {
         AlertDialog(
             onDismissRequest = { confirmerGemini = false },
             title = { Text("Autoriser l’analyse audio Gemini ?") },
             text = {
-                Text("Si AcoustID ne trouve rien, KINTANA enverra le fichier audio à Gemini sur Wi-Fi ou sur données mobiles si vous les avez autorisées. L’offre gratuite de Google peut utiliser les requêtes, les fichiers audio et les réponses pour améliorer ses produits; des personnes peuvent les examiner. N’activez pas cette option pour des enregistrements privés ou confidentiels. Gemini peut se tromper : les résultats seront vérifiés dans MusicBrainz et proposés à confirmer; rien ne modifie le fichier audio. Ce réglage reste propre à cet appareil.")
+                Text("Si AcoustID (et Groq s’il est activé) ne trouvent rien, KINTANA enverra le fichier audio à Gemini sur Wi-Fi ou sur données mobiles si vous les avez autorisées. L’offre gratuite de Google peut utiliser les requêtes, les fichiers audio et les réponses pour améliorer ses produits; des personnes peuvent les examiner. N’activez pas cette option pour des enregistrements privés ou confidentiels. Gemini peut se tromper : les résultats seront vérifiés dans MusicBrainz et proposés à confirmer; rien ne modifie le fichier audio. Ce réglage reste propre à cet appareil.")
             },
             confirmButton = {
                 TextButton(onClick = {
@@ -183,7 +210,7 @@ fun EcranParametres(
             onDismissRequest = { confirmerDonneesMobiles = false },
             title = { Text("Autoriser les données mobiles ?") },
             text = {
-                Text("Les fonctions de reconnaissance musicale et le téléchargement de pochettes pourront utiliser une connexion mobile validée. Cela peut consommer votre forfait. Gemini n’enverra de l’audio que si son autorisation distincte est aussi active. KINTANA reste utilisable hors ligne et ne bascule pas une requête en cours vers un autre réseau. Ce choix reste sur cet appareil et n’est pas inclus dans les sauvegardes.")
+                Text("Les fonctions de reconnaissance musicale et le téléchargement de pochettes pourront utiliser une connexion mobile validée. Cela peut consommer votre forfait. Groq et Gemini n’enverront de l’audio que si leurs autorisations distinctes sont actives. KINTANA reste utilisable hors ligne et ne bascule pas une requête en cours vers un autre réseau. Ce choix reste sur cet appareil et n’est pas inclus dans les sauvegardes.")
             },
             confirmButton = {
                 TextButton(onClick = {
@@ -193,6 +220,61 @@ fun EcranParametres(
             },
             dismissButton = {
                 TextButton(onClick = { confirmerDonneesMobiles = false }) { Text("Annuler") }
+            }
+        )
+    }
+    if (dialogCleGroq) {
+        AlertDialog(
+            onDismissRequest = {
+                dialogCleGroq = false
+                cleGroqSaisie = ""
+            },
+            title = { Text("Clé personnelle Groq") },
+            text = {
+                Column {
+                    Text("La clé est chiffrée par le Keystore Android, conservée sur cet appareil et exclue des sauvegardes. Elle n’est jamais ajoutée au code de l’application.")
+                    Spacer(Modifier.height(10.dp))
+                    TextField(
+                        value = cleGroqSaisie,
+                        onValueChange = { cleGroqSaisie = it },
+                        singleLine = true,
+                        label = { Text("Clé API GroqCloud (gsk_…)") },
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = cleGroqSaisie.isNotBlank(),
+                    onClick = {
+                        onSaveGroqKey(cleGroqSaisie)
+                        cleGroqSaisie = ""
+                        dialogCleGroq = false
+                    }
+                ) { Text("Enregistrer chiffrée") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    cleGroqSaisie = ""
+                    dialogCleGroq = false
+                }) { Text("Annuler") }
+            }
+        )
+    }
+    if (confirmerSuppressionCleGroq) {
+        AlertDialog(
+            onDismissRequest = { confirmerSuppressionCleGroq = false },
+            title = { Text("Supprimer la clé Groq ?") },
+            text = { Text("La clé sera supprimée de cet appareil et l’analyse Groq sera désactivée. Vous pourrez la saisir à nouveau plus tard.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmerSuppressionCleGroq = false
+                    onDeleteGroqKey()
+                }) { Text("Supprimer") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmerSuppressionCleGroq = false }) { Text("Annuler") }
             }
         )
     }
@@ -441,7 +523,7 @@ fun EcranParametres(
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "Les fonctions locales et la lecture hors ligne ne changent pas. Ce réglage n’autorise pas à lui seul l’envoi audio à Gemini.",
+                text = "Les fonctions locales et la lecture hors ligne ne changent pas. Ce réglage n’autorise pas à lui seul l’envoi audio à Groq ou Gemini.",
                 color = KintanaGrisTexte,
                 fontSize = 11.sp
             )
@@ -465,10 +547,36 @@ fun EcranParametres(
                 fontSize = 11.sp
             )
             Spacer(modifier = Modifier.height(14.dp))
-            Text("Gemini facultatif", color = KintanaBlanc, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Text("Groq prioritaire (rapide, facultatif)", color = KintanaBlanc, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = if (geminiKeyConfigured) "Une clé personnelle est chiffrée sur cet appareil. Elle n’est pas sauvegardée dans Drive." else "Ajoutez votre clé personnelle pour activer l’analyse audio Gemini.",
+                text = if (groqKeyConfigured) "Une clé personnelle est chiffrée sur cet appareil. Elle n’est pas sauvegardée dans Drive." else "Ajoutez votre clé GroqCloud pour transcrire et identifier rapidement les morceaux chantés.",
+                color = KintanaGrisTexte,
+                fontSize = 11.sp
+            )
+            TextButton(onClick = { dialogCleGroq = true }, modifier = Modifier.fillMaxWidth()) {
+                Text(if (groqKeyConfigured) "Remplacer la clé Groq" else "Ajouter une clé Groq", color = KintanaOr)
+            }
+            if (groqKeyConfigured) {
+                TextButton(onClick = { confirmerSuppressionCleGroq = true }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Supprimer la clé Groq de cet appareil", color = KintanaGrisTexte)
+                }
+            }
+            LigneReglageAvecSwitch(
+                titre = "Envoyer l’audio à Groq",
+                sousTitre = "Prioritaire après AcoustID (Whisper + LLM); idéal pour limiter le rate limit de Gemini.",
+                actif = groqAudioActif,
+                onChange = { actif ->
+                    if (!actif) onGroqAudioChange(false)
+                    else if (!groqKeyConfigured) dialogCleGroq = true
+                    else confirmerGroq = true
+                }
+            )
+            Spacer(modifier = Modifier.height(14.dp))
+            Text("Gemini facultatif (secours)", color = KintanaBlanc, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = if (geminiKeyConfigured) "Une clé personnelle est chiffrée sur cet appareil. Elle n’est pas sauvegardée dans Drive." else "Ajoutez votre clé personnelle pour activer le secours audio Gemini (ex. instrumentaux).",
                 color = KintanaGrisTexte,
                 fontSize = 11.sp
             )
@@ -482,7 +590,7 @@ fun EcranParametres(
             }
             LigneReglageAvecSwitch(
                 titre = "Envoyer l’audio à Gemini",
-                sousTitre = "Secours après AcoustID; réseau mobile soumis au réglage ci-dessus et consentement audio distinct.",
+                sousTitre = "Secours après AcoustID et Groq; réseau mobile soumis au réglage ci-dessus et consentement audio distinct.",
                 actif = geminiAudioActif,
                 onChange = { actif ->
                     if (!actif) onGeminiAudioChange(false)
