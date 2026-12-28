@@ -43,6 +43,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.omik.myapplication.ui.i18n.LocalKintanaStrings
 import com.omik.myapplication.ui.theme.KintanaBlanc
 import com.omik.myapplication.ui.theme.KintanaGrisTexte
 import com.omik.myapplication.ui.theme.KintanaNoirBordure
@@ -70,7 +71,7 @@ fun KintanaProfileAvatar(
         if (!photoUri.isNullOrBlank()) {
             AsyncImage(
                 model = photoUri,
-                contentDescription = "Photo de profil",
+                contentDescription = LocalKintanaStrings.current.profilePhoto,
                 modifier = Modifier.fillMaxSize().clip(CircleShape)
             )
         }
@@ -97,6 +98,7 @@ fun KintanaProfileDrawerContent(
     onDisconnectDrive: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val strings = LocalKintanaStrings.current
     Column(
         modifier = modifier
             .fillMaxHeight()
@@ -111,7 +113,7 @@ fun KintanaProfileDrawerContent(
             Column(modifier = Modifier.weight(1f)) {
                 Text("KINTANA", color = KintanaOr, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
                 Spacer(Modifier.height(3.dp))
-                Text("L’aléatoire qui connaît tes goûts.", color = KintanaGrisTexte, fontSize = 12.sp)
+                Text(strings.slogan, color = KintanaGrisTexte, fontSize = 12.sp)
             }
             KintanaProfileAvatar(photoUri = photoUri, sizeDp = 42.dp)
         }
@@ -129,10 +131,10 @@ fun KintanaProfileDrawerContent(
             KintanaProfileAvatar(photoUri = photoUri, sizeDp = 56.dp)
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(displayName.ifBlank { "Profil utilisateur" }, color = KintanaBlanc, fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("Profil local · modifier mes infos", color = KintanaGrisTexte, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(displayName.ifBlank { strings.defaultProfileName }, color = KintanaBlanc, fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(strings.localProfileSubtitle, color = KintanaGrisTexte, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Icon(Icons.Default.ChevronRight, contentDescription = "Modifier le profil", tint = KintanaGrisTexte)
+            Icon(Icons.Default.ChevronRight, contentDescription = strings.editProfile, tint = KintanaGrisTexte)
         }
 
         Column(
@@ -144,21 +146,21 @@ fun KintanaProfileDrawerContent(
         ) {
             ProfileMenuRow(
                 icon = Icons.Default.Cloud,
-                title = "Compte de sauvegarde Drive",
+                title = strings.driveAccountTitle,
                 subtitle = when {
-                    backupInProgress -> "Sauvegarde ou restauration en cours…"
-                    driveEmail != null -> "Connecté · sauvegardes manuelles"
-                    else -> "Configurer un compte Google pour les sauvegardes"
+                    backupInProgress -> strings.driveBackupInProgress
+                    driveEmail != null -> strings.driveConnectedSubtitle
+                    else -> strings.driveConfigureSubtitle
                 },
                 onClick = onDriveBackup
             )
-            ProfileMenuRow(Icons.Default.Person, "Compte KINTANA", accountEmail ?: "Connexion e-mail ou Google · facultative", onAccount)
-            ProfileMenuRow(Icons.Default.Settings, "Réglages", "Préférences de lecture et de l’application", onSettings)
-            ProfileMenuRow(Icons.Default.Notifications, "Notifications", "Ouvrir les réglages de notification Android", onNotifications)
-            ProfileMenuRow(Icons.Default.Language, "Langue", "Choisir la langue de l’application", onLanguage)
-            ProfileMenuRow(Icons.Default.Help, "Aide & support", "Guide rapide et questions fréquentes", onHelp)
-            ProfileMenuRow(Icons.Default.Shield, "Conditions & confidentialité", "Données locales et services facultatifs", onPrivacy)
-            ProfileMenuRow(Icons.Default.Info, "À propos", "Version $appVersion", onAbout, showDivider = false)
+            ProfileMenuRow(Icons.Default.Person, strings.kintanaAccountTitle, accountEmail ?: strings.kintanaAccountSubtitle, onAccount)
+            ProfileMenuRow(Icons.Default.Settings, strings.settingsTitle, strings.settingsSubtitle, onSettings)
+            ProfileMenuRow(Icons.Default.Notifications, strings.notificationsTitle, strings.notificationsSubtitle, onNotifications)
+            ProfileMenuRow(Icons.Default.Language, strings.languageTitle, strings.languageSubtitle, onLanguage)
+            ProfileMenuRow(Icons.Default.Help, strings.helpTitle, strings.helpSubtitle, onHelp)
+            ProfileMenuRow(Icons.Default.Shield, strings.privacyTitle, strings.privacySubtitle, onPrivacy)
+            ProfileMenuRow(Icons.Default.Info, strings.aboutTitle, "${strings.versionPrefix} $appVersion", onAbout, showDivider = false)
         }
 
         Row(
@@ -173,8 +175,8 @@ fun KintanaProfileDrawerContent(
             Icon(Icons.Default.Logout, contentDescription = null, tint = KintanaRougeSuppression)
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text("Déconnexion Google Drive", color = KintanaRougeSuppression, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                Text(if (driveEmail == null) "Aucun compte de sauvegarde connecté" else "Déconnecter le compte de sauvegarde", color = KintanaGrisTexte, fontSize = 11.sp)
+                Text(strings.disconnectDriveTitle, color = KintanaRougeSuppression, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                Text(if (driveEmail == null) strings.disconnectDriveNone else strings.disconnectDriveAction, color = KintanaGrisTexte, fontSize = 11.sp)
             }
             Icon(Icons.Default.ChevronRight, contentDescription = null, tint = KintanaGrisTexte)
         }
@@ -192,7 +194,7 @@ fun KintanaProfileDrawerContent(
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text("KINTANA", color = KintanaOr, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                Text("Ta bibliothèque reste sur cet appareil.", color = KintanaGrisTexte, fontSize = 11.sp)
+                Text(strings.libraryStaysLocal, color = KintanaGrisTexte, fontSize = 11.sp)
             }
             Text(appVersion, color = KintanaGrisTexte, fontSize = 11.sp)
         }

@@ -32,6 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.omik.myapplication.data.settings.LanguagePreference
+import com.omik.myapplication.ui.i18n.LocalKintanaStrings
 import com.omik.myapplication.ui.theme.KintanaBlanc
 import com.omik.myapplication.ui.theme.KintanaFondEcran
 import com.omik.myapplication.ui.theme.KintanaGrisTexte
@@ -48,6 +49,7 @@ fun EcranLangue(
     onBackClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val strings = LocalKintanaStrings.current
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -60,19 +62,19 @@ fun EcranLangue(
             IconButton(onClick = onBackClick) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Retour",
+                    contentDescription = strings.back,
                     tint = KintanaBlanc
                 )
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Langue",
+                    text = strings.languageTitle,
                     color = KintanaBlanc,
                     fontSize = 32.sp,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "Choisissez une préférence à enregistrer sur cet appareil.",
+                    text = strings.languageScreenSubtitle,
                     color = KintanaGrisTexte,
                     fontSize = 12.sp
                 )
@@ -115,7 +117,7 @@ fun EcranLangue(
                         if (selected) {
                             Spacer(modifier = Modifier.height(3.dp))
                             Text(
-                                text = "Sélectionnée",
+                                text = strings.languageSelectedBadge,
                                 color = KintanaOr,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold
@@ -124,7 +126,7 @@ fun EcranLangue(
                     }
                     Icon(
                         imageVector = if (selected) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
-                        contentDescription = if (selected) "Langue sélectionnée" else null,
+                        contentDescription = if (selected) strings.languageSelectedCd else null,
                         tint = if (selected) KintanaOr else KintanaGrisTexte,
                         modifier = Modifier.size(22.dp)
                     )
@@ -153,14 +155,14 @@ fun EcranLangue(
             Spacer(modifier = Modifier.size(10.dp))
             Column {
                 Text(
-                    text = "À savoir",
+                    text = strings.languageInfoTitle,
                     color = KintanaBlanc,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Votre choix est enregistré, mais ne traduit pas encore l’application : les textes de KINTANA restent actuellement en français. Une véritable localisation FR / EN / MG sera ajoutée séparément.",
+                    text = strings.languageInfoBody,
                     color = KintanaGrisTexte,
                     fontSize = 12.sp,
                     lineHeight = 18.sp

@@ -3,8 +3,8 @@ package com.omik.myapplication.data.settings
 /**
  * Langue choisie dans l'interface de préférence.
  *
- * Cette valeur est actuellement stockée pour préparer l'internationalisation ;
- * elle ne change pas encore les textes codés en dur de l'application.
+ * Utilisée par `LocalKintanaStrings` pour traduire immédiatement les écrans
+ * principaux en français, anglais ou malgache (ou selon la langue du système).
  */
 enum class LanguagePreference(val label: String) {
     FRANCAIS("Français"),

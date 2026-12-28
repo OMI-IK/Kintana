@@ -35,6 +35,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.omik.myapplication.ui.i18n.LocalKintanaStrings
 import com.omik.myapplication.ui.theme.KintanaFondEcran
 import com.omik.myapplication.ui.theme.KintanaGrisTexte
 import com.omik.myapplication.ui.theme.KintanaOr
@@ -48,10 +49,11 @@ fun KintanaBottomNavBar(
     videoEnabled: Boolean = true,
     modifier: Modifier = Modifier
 ) {
+    val strings = LocalKintanaStrings.current
     val items = listOf(
-        NavItem("Musique", Icons.Default.MusicNote),
-        NavItem("Vidéos", Icons.Default.Movie),
-        NavItem("Mes notes", Icons.Default.Star)
+        NavItem(strings.navMusic, Icons.Default.MusicNote),
+        NavItem(strings.navVideos, Icons.Default.Movie),
+        NavItem(strings.navRatings, Icons.Default.Star)
     )
     val nombreItems = if (videoEnabled) items.size else items.size - 1
     val indexSelectionne = selectedTab.coerceIn(0, nombreItems - 1)

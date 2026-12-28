@@ -54,6 +54,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.omik.myapplication.BuildConfig
+import com.omik.myapplication.ui.i18n.LocalKintanaStrings
 import com.omik.myapplication.ui.theme.KintanaBlanc
 import com.omik.myapplication.ui.theme.KintanaFondEcran
 import com.omik.myapplication.ui.theme.KintanaGrisTexte
@@ -112,6 +113,7 @@ fun EcranParametres(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val strings = LocalKintanaStrings.current
     val whatsNew = remember { WhatsNewRepository.load(context) }
     var afficherNouveautes by remember { mutableStateOf(false) }
     var confirmerRestauration by remember { mutableStateOf(false) }
@@ -272,19 +274,19 @@ fun EcranParametres(
             IconButton(onClick = onBackClick) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Retour",
+                    contentDescription = strings.back,
                     tint = KintanaBlanc
                 )
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Réglages",
+                    text = strings.settingsTitle,
                     color = KintanaBlanc,
                     fontSize = 32.sp,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "Personnalisez KINTANA selon votre façon d'écouter.",
+                    text = strings.settingsHeaderSubtitle,
                     color = KintanaGrisTexte,
                     fontSize = 12.sp
                 )
@@ -293,9 +295,9 @@ fun EcranParametres(
 
         Spacer(modifier = Modifier.height(16.dp))
 
-        Section("Apparence") {
+        Section(strings.sectionAppearance) {
             Text(
-                text = "Thème de l'application",
+                text = strings.themeModeLabel,
                 color = KintanaBlanc,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold
@@ -582,34 +584,34 @@ fun EcranParametres(
             ) {
                 Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Actualiser la bibliothèque", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Text(strings.refreshLibraryButton, fontSize = 13.sp, fontWeight = FontWeight.Bold)
             }
         }
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        Section("À propos") {
+        Section(strings.aboutTitle) {
             Text(
-                text = "KINTANA — lecteur musical local",
+                text = strings.aboutShortSubtitle,
                 color = KintanaBlanc,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold
             )
             Text(
-                text = "Version ${BuildConfig.VERSION_NAME} · Interface Compose · Lecture Media3",
+                text = "${strings.versionPrefix} ${BuildConfig.VERSION_NAME} · ${strings.aboutMetaSuffix}",
                 color = KintanaGrisTexte,
                 fontSize = 12.sp
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "Créé par LAHINIRIKO Odilon Michel — créateur des applications KINTANA et Bazary.",
+                text = strings.aboutCreator,
                 color = KintanaBlanc,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "Playlists, métadonnées modifiées et paroles sont conservées uniquement sur cet appareil.",
+                text = strings.aboutLocalDataNote,
                 color = KintanaGrisTexte,
                 fontSize = 11.sp
             )
@@ -617,22 +619,21 @@ fun EcranParametres(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        Section("Mise à jour") {
+        Section(strings.sectionUpdate) {
             Text(
-                text = "KINTANA vérifie les nouvelles versions publiées sur GitHub Releases. " +
-                    "La nouvelle version sera téléchargée puis l'installeur Android s'ouvrira.",
+                text = strings.updateDescription,
                 color = KintanaGrisTexte,
                 fontSize = 12.sp
             )
             TextButton(
                 onClick = onCheckUpdate,
                 modifier = Modifier.fillMaxWidth()
-            ) { Text("Vérifier les mises à jour", color = KintanaOr) }
+            ) { Text(strings.checkUpdatesButton, color = KintanaOr) }
             if (whatsNew != null) {
                 TextButton(
                     onClick = { afficherNouveautes = true },
                     modifier = Modifier.fillMaxWidth()
-                ) { Text("Nouveautés de la version ${whatsNew.version}", color = KintanaOr) }
+                ) { Text("${strings.viewWhatsNewButton} (${whatsNew.version})", color = KintanaOr) }
             }
         }
 

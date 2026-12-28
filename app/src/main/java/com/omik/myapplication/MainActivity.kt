@@ -128,6 +128,8 @@ import com.omik.myapplication.ui.theme.KintanaOr
 import com.omik.myapplication.ui.theme.KintanaBlanc
 import com.omik.myapplication.ui.theme.KintanaGrisTexte
 import com.omik.myapplication.ui.theme.KintanaRougeSuppression
+import com.omik.myapplication.ui.i18n.LocalKintanaStrings
+import com.omik.myapplication.ui.i18n.stringsFor
 import com.omik.myapplication.ui.theme.KintanaTheme
 import com.omik.myapplication.ui.update.UpdatePrompt
 import com.omik.myapplication.ui.whatsnew.WhatsNewAutoPopup
@@ -194,7 +196,10 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val themeMode by viewModel.themeMode.collectAsState()
+            val languagePreference by viewModel.languagePreference.collectAsState()
+            val localizedStrings = remember(languagePreference) { stringsFor(languagePreference) }
             val splashSongs by viewModel.songs.collectAsState()
+            androidx.compose.runtime.CompositionLocalProvider(LocalKintanaStrings provides localizedStrings) {
             KintanaTheme(themeMode = themeMode) {
                 var afficherEcranDemarrage by rememberSaveable {
                     mutableStateOf(
@@ -253,6 +258,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
+            }
             }
         }
     }
@@ -1088,51 +1094,37 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
     }
 
     if (afficherAPropos) {
+        val strings = LocalKintanaStrings.current
         AlertDialog(
             onDismissRequest = { afficherAPropos = false },
-            title = { Text("À propos de KINTANA", color = KintanaOr, fontWeight = FontWeight.Bold) },
+            title = { Text(strings.aboutTitle, color = KintanaOr, fontWeight = FontWeight.Bold) },
             text = {
                 Column(
                     modifier = Modifier
                         .heightIn(max = 420.dp)
                         .verticalScroll(rememberScrollState())
                 ) {
-                    Text(
-                        "KINTANA organise et lit votre bibliothèque musicale locale, même hors ligne. Vos fichiers restent sur l’appareil.\n\nL’aléatoire qui connaît tes goûts.",
-                        color = KintanaBlanc
-                    )
+                    Text(strings.aboutIntro, color = KintanaBlanc)
                     Spacer(Modifier.height(8.dp))
-                    Text("Version $appVersion", color = KintanaGrisTexte)
+                    Text("${strings.versionPrefix} $appVersion", color = KintanaGrisTexte)
+                    Spacer(Modifier.height(12.dp))
+                    Text(strings.aboutFeatures, color = KintanaBlanc)
+                    Spacer(Modifier.height(12.dp))
+                    Text(strings.aboutTags, color = KintanaBlanc)
+                    Spacer(Modifier.height(12.dp))
+                    Text(strings.aboutRecognition, color = KintanaBlanc)
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        "Notez vos morceaux pour guider la lecture intelligente; les titres non notés restent dans le mélange. Vous pouvez aussi gérer la file, les paroles, les catégories Podcast/Classique/Instrumental, le fondu enchaîné et l’égaliseur.",
-                        color = KintanaBlanc
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        "Les corrections manuelles de titre, artiste, album, genre et pochette sont écrites dans les tags lorsque le format et les autorisations Android le permettent. Quand le titre change, KINTANA tente aussi de renommer le fichier en conservant son extension.",
-                        color = KintanaBlanc
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        "La reconnaissance musicale est facultative. AcoustID reçoit une empreinte audio, pas le fichier; Gemini est une option séparée qui peut envoyer l’audio après consentement. Les données mobiles nécessitent leur autorisation explicite dans les réglages.",
-                        color = KintanaBlanc
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        "Créé par LAHINIRIKO Odilon Michel — créateur des applications KINTANA et Bazary.",
+                        strings.aboutCreator,
                         color = KintanaBlanc,
                         fontWeight = FontWeight.SemiBold
                     )
                     Spacer(Modifier.height(12.dp))
-                    Text(
-                        "Le compte KINTANA facultatif permet la connexion par e-mail ou Google, sans synchronisation des données musicales. Google Drive reste un service séparé de sauvegarde manuelle des notes et préférences; les fichiers audio et les corrections locales de métadonnées ne sont pas inclus.",
-                        color = KintanaBlanc
-                    )
+                    Text(strings.aboutAccountDrive, color = KintanaBlanc)
                 }
             },
             confirmButton = {
-                TextButton(onClick = { afficherAPropos = false }) { Text("Fermer", color = KintanaOr) }
+                TextButton(onClick = { afficherAPropos = false }) { Text(strings.close, color = KintanaOr) }
             },
             containerColor = KintanaNoirSurface
         )
