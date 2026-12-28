@@ -1,27 +1,17 @@
 {
-  "version": "1.4.16",
-  "title": "Nouveautés KINTANA 1.4.16",
-  "subtitle": "Un accueil personnalisé, une lecture simplifiée et Groq via proxy.",
+  "version": "1.4.17",
+  "title": "Nouveautés KINTANA 1.4.17",
+  "subtitle": "Accueil entièrement localisé en français, anglais et malgache.",
   "items": [
     {
-      "emoji": "✨",
-      "title": "Accueil intelligent, entièrement local",
-      "text": "Retrouvez vos favoris, mixes et découvertes dans un nouvel accueil personnalisé à partir de votre bibliothèque et de vos écoutes, sans envoyer ces données à un service externe."
-    },
-    {
-      "emoji": "🎛️",
-      "title": "Boucle et aléatoire réunis",
-      "text": "Une seule commande fait défiler les modes de lecture au toucher ; maintenez-la appuyée pour choisir directement un mode."
-    },
-    {
       "emoji": "🌍",
-      "title": "Navigation en quatre onglets",
-      "text": "Passez rapidement entre Accueil, Musique, Vidéos et Mes notes. Les nouveaux libellés de navigation sont disponibles en français, anglais et malgache."
+      "title": "Accueil traduit en trois langues",
+      "text": "Les salutations, filtres, raccourcis, mixes et sections de l'accueil suivent désormais la langue choisie : français, anglais ou malgache."
     },
     {
-      "emoji": "🔒",
-      "title": "Groq avec proxy sécurisé",
-      "text": "L'identification audio peut utiliser le proxy KINTANA avec votre compte connecté, ou votre clé Groq personnelle chiffrée dans le Keystore Android. La clé du proxy n'est jamais incluse dans l'application ; Gemini reste disponible en secours."
+      "emoji": "📱",
+      "title": "Navigation plus compacte en malgache",
+      "text": "Le libellé de l’onglet Mes notes est raccourci pour rester lisible sur les petits écrans."
     }
   ]
 }

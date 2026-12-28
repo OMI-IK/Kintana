@@ -36,7 +36,7 @@ class HomeRecommendationEngineTest {
     fun emptyLibraryReturnsEmptyFeedWithGreeting() {
         val feed = HomeRecommendationEngine.build(songs = emptyList(), hourOfDay = 9)
         assertTrue(feed.isEmpty)
-        assertEquals("Bonjour", feed.greeting)
+        assertEquals(HomeGreeting.MORNING, feed.greeting)
     }
 
     @Test
@@ -49,7 +49,7 @@ class HomeRecommendationEngineTest {
             song(5, artist = "Custom", rating = 5f, classification = ContentClassification(type = ContentType.MUSIC, customCategoryIds = setOf(42L))),
         )
         val feed = HomeRecommendationEngine.build(items, hourOfDay = 20)
-        assertEquals("Bonsoir", feed.greeting)
+        assertEquals(HomeGreeting.EVENING, feed.greeting)
         val allIds = (feed.forYou + feed.discover + feed.recentlyAdded).map { it.id }.toSet()
         assertTrue(1L in allIds)
         assertFalse(2L in allIds)

@@ -1,6 +1,7 @@
 package com.omik.myapplication.ui.i18n
 
 import com.omik.myapplication.data.settings.LanguagePreference
+import com.omik.myapplication.engine.HomeGreeting
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -34,14 +35,25 @@ class KintanaStringsTest {
 
     @Test
     fun malagasyAndEnglishTranslationsProvideCreatorAndNavLabels() {
+        val fr = stringsFor(LanguagePreference.FRANCAIS)
+        assertEquals("Bonjour", fr.homeGreeting(HomeGreeting.MORNING))
+        assertEquals("Bonne nuit", fr.homeGreeting(HomeGreeting.NIGHT))
+        assertEquals("Tout", fr.homeFilterAll)
+
         val mg = stringsFor(LanguagePreference.MALAGASY)
         assertTrue(mg.aboutCreator.contains("LAHINIRIKO Odilon Michel"))
         assertTrue(mg.aboutCreator.contains("Bazary"))
         assertTrue(mg.aboutCreator.contains("KINTANA"))
         assertEquals("Mozika", mg.navMusic)
         assertEquals("Lahatsary", mg.navVideos)
-        assertEquals("Fanamarihako", mg.navRatings)
+        assertEquals("Naotyko", mg.navRatings)
+        assertTrue(mg.navRatings.length < 10)
         assertEquals("Fandrindrana", mg.settingsTitle)
+        assertEquals("Safidy mozika eo an-toerana", mg.homeSubtitle)
+        assertEquals("Salama maraina", mg.homeGreetingMorning)
+        assertEquals("Manao ahoana", mg.homeGreeting(HomeGreeting.AFTERNOON))
+        assertEquals("Rehetra", mg.homeFilterAll)
+        assertEquals("Fifangaroan’i %1\$s", mg.homeMixArtistFormat)
 
         val en = stringsFor(LanguagePreference.ENGLISH)
         assertTrue(en.aboutCreator.contains("LAHINIRIKO Odilon Michel"))
@@ -51,5 +63,10 @@ class KintanaStringsTest {
         assertEquals("Videos", en.navVideos)
         assertEquals("My ratings", en.navRatings)
         assertEquals("Settings", en.settingsTitle)
+        assertEquals("Your smart local selection", en.homeSubtitle)
+        assertEquals("Good evening", en.homeGreetingEvening)
+        assertEquals("Good evening", en.homeGreeting(HomeGreeting.EVENING))
+        assertEquals("Discover", en.homeFilterDiscover)
+        assertEquals("Recently added", en.homeSectionRecentlyAdded)
     }
 }

@@ -40,6 +40,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.util.Locale
 import com.omik.myapplication.data.model.Song
 import com.omik.myapplication.engine.HomeFeed
 import com.omik.myapplication.engine.HomeMix
@@ -51,6 +52,9 @@ import com.omik.myapplication.ui.components.SongArtwork
 import com.omik.myapplication.ui.components.refletVerre
 import com.omik.myapplication.ui.displaySubtitle
 import com.omik.myapplication.ui.displayTitle
+import com.omik.myapplication.ui.i18n.KintanaStrings
+import com.omik.myapplication.ui.i18n.LocalKintanaStrings
+import com.omik.myapplication.ui.i18n.homeGreeting
 import com.omik.myapplication.ui.theme.KintanaBlanc
 import com.omik.myapplication.ui.theme.KintanaGrisTexte
 import com.omik.myapplication.ui.theme.KintanaNoirBordure
@@ -70,8 +74,14 @@ fun EcranAccueil(
     onOpenMusicLibrary: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val strings = LocalKintanaStrings.current
     var filtre by remember { mutableIntStateOf(0) }
-    val filtres = listOf("Tout", "Favoris", "Mixes", "Découvrir")
+    val filtres = listOf(
+        strings.homeFilterAll,
+        strings.homeFilterFavorites,
+        strings.homeFilterMixes,
+        strings.homeFilterDiscover,
+    )
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -93,7 +103,7 @@ fun EcranAccueil(
                         Spacer(Modifier.width(12.dp))
                         Column {
                             Text(
-                                text = feed.greeting,
+                                text = strings.homeGreeting(feed.greeting),
                                 color = KintanaBlanc,
                                 fontSize = 22.sp,
                                 fontWeight = FontWeight.Bold,
@@ -101,7 +111,7 @@ fun EcranAccueil(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
-                                text = "Sélection locale intelligente",
+                                text = strings.homeSubtitle,
                                 color = KintanaTurquoise,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Medium,
@@ -160,14 +170,14 @@ fun EcranAccueil(
                     )
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        text = "Votre accueil se construit ici",
+                        text = strings.homeEmptyTitle,
                         color = KintanaBlanc,
                         fontSize = 17.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "Écoutez et notez vos morceaux dans Musique pour générer vos mixes personnalisés hors ligne.",
+                        text = strings.homeEmptyBody,
                         color = KintanaGrisTexte,
                         fontSize = 13.sp,
                     )
@@ -180,7 +190,7 @@ fun EcranAccueil(
                             .padding(horizontal = 20.dp, vertical = 10.dp),
                     ) {
                         Text(
-                            text = "Ouvrir ma musique",
+                            text = strings.homeOpenMusic,
                             color = KintanaNoirFond,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
@@ -207,11 +217,13 @@ fun EcranAccueil(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             pair.forEach { pick ->
+                                val title = pick.displayTitle(feed.mixes, strings)
                                 QuickPickCard(
                                     pick = pick,
+                                    title = title,
                                     onClick = {
                                         if (pick.songs.isNotEmpty()) {
-                                            onPlaySongs(pick.songs, 0, pick.queueLabel)
+                                            onPlaySongs(pick.songs, 0, pick.displayQueueLabel(feed.mixes, strings))
                                         }
                                     },
                                     modifier = Modifier.weight(1f),
@@ -228,11 +240,11 @@ fun EcranAccueil(
             item(key = "home-for-you") {
                 Spacer(Modifier.height(20.dp))
                 SongCarouselSection(
-                    title = "Pour vous",
+                    title = strings.homeSectionForYou,
                     accent = KintanaOr,
                     songs = feed.forYou,
-                    queueLabel = "Pour vous",
-                    onPlayAt = { index -> onPlaySongs(feed.forYou, index, "Pour vous") },
+                    queueLabel = strings.homeSectionForYou,
+                    onPlayAt = { index -> onPlaySongs(feed.forYou, index, strings.homeSectionForYou) },
                 )
             }
         }
@@ -241,9 +253,12 @@ fun EcranAccueil(
             item(key = "home-mixes") {
                 Spacer(Modifier.height(20.dp))
                 MixCarouselSection(
-                    title = "Conçus pour vous",
+                    title = strings.homeSectionMadeForYou,
                     mixes = feed.mixes,
-                    onPlayMix = { mix -> onPlaySongs(mix.songs, 0, mix.title) },
+                    strings = strings,
+                    onPlayMix = { mix ->
+                        onPlaySongs(mix.songs, 0, mix.displayTitle(strings))
+                    },
                 )
             }
         }
@@ -252,11 +267,11 @@ fun EcranAccueil(
             item(key = "home-discover") {
                 Spacer(Modifier.height(20.dp))
                 SongCarouselSection(
-                    title = "À découvrir",
+                    title = strings.homeSectionDiscover,
                     accent = KintanaTurquoise,
                     songs = feed.discover,
-                    queueLabel = "À découvrir",
-                    onPlayAt = { index -> onPlaySongs(feed.discover, index, "À découvrir") },
+                    queueLabel = strings.homeSectionDiscover,
+                    onPlayAt = { index -> onPlaySongs(feed.discover, index, strings.homeSectionDiscover) },
                 )
             }
         }
@@ -265,11 +280,13 @@ fun EcranAccueil(
             item(key = "home-recent-added") {
                 Spacer(Modifier.height(20.dp))
                 SongCarouselSection(
-                    title = "Ajoutés récemment",
+                    title = strings.homeSectionRecentlyAdded,
                     accent = KintanaOr,
                     songs = feed.recentlyAdded,
-                    queueLabel = "Ajoutés récemment",
-                    onPlayAt = { index -> onPlaySongs(feed.recentlyAdded, index, "Ajoutés récemment") },
+                    queueLabel = strings.homeSectionRecentlyAdded,
+                    onPlayAt = { index ->
+                        onPlaySongs(feed.recentlyAdded, index, strings.homeSectionRecentlyAdded)
+                    },
                 )
             }
         }
@@ -279,6 +296,7 @@ fun EcranAccueil(
 @Composable
 private fun QuickPickCard(
     pick: HomeQuickPick,
+    title: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -306,7 +324,7 @@ private fun QuickPickCard(
         }
         Spacer(Modifier.width(8.dp))
         Text(
-            text = pick.title,
+            text = title,
             color = KintanaBlanc,
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
@@ -405,6 +423,7 @@ private fun SongCarouselSection(
 private fun MixCarouselSection(
     title: String,
     mixes: List<HomeMix>,
+    strings: KintanaStrings,
     onPlayMix: (HomeMix) -> Unit,
 ) {
     Column {
@@ -435,6 +454,7 @@ private fun MixCarouselSection(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             items(mixes, key = { it.id }) { mix ->
+                val mixTitle = mix.displayTitle(strings)
                 val accent = if (mix.accentKind == HomeMixAccent.GOLD) KintanaOr else KintanaTurquoise
                 Column(
                     modifier = Modifier
@@ -474,7 +494,7 @@ private fun MixCarouselSection(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.PlayArrow,
-                                contentDescription = "Lire ${mix.title}",
+                                contentDescription = strings.homePlayMixFormat.format(Locale.ROOT, mixTitle),
                                 tint = KintanaNoirFond,
                                 modifier = Modifier.size(18.dp),
                             )
@@ -491,7 +511,7 @@ private fun MixCarouselSection(
                     }
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = mix.title,
+                        text = mixTitle,
                         color = KintanaBlanc,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -499,7 +519,7 @@ private fun MixCarouselSection(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = mix.subtitle,
+                        text = strings.homeTrackCountFormat.format(Locale.ROOT, mix.songs.size),
                         color = KintanaGrisTexte,
                         fontSize = 11.sp,
                         maxLines = 1,
@@ -509,4 +529,31 @@ private fun MixCarouselSection(
             }
         }
     }
+}
+
+internal fun HomeQuickPick.displayTitle(mixes: List<HomeMix>, strings: KintanaStrings): String = when (id) {
+    "quick-favorites" -> strings.homeQuickFavorites
+    "quick-recent" -> strings.homeQuickListenAgain
+    "quick-discover" -> strings.homeSectionDiscover
+    else -> mixes.firstOrNull { id == "quick-${it.id}" }?.displayTitle(strings) ?: title
+}
+
+internal fun HomeQuickPick.displayQueueLabel(
+    mixes: List<HomeMix>,
+    strings: KintanaStrings,
+): String = when {
+    id.startsWith("quick-song-") -> strings.homeSectionForYou
+    else -> displayTitle(mixes, strings)
+}
+
+internal fun HomeMix.displayTitle(strings: KintanaStrings): String {
+    val subject = songs.firstOrNull()?.let { song ->
+        if (id.startsWith("mix-artist-")) song.artist.trim() else song.genre.trim()
+    }.orEmpty()
+    val format = if (id.startsWith("mix-artist-")) {
+        strings.homeMixArtistFormat
+    } else {
+        strings.homeMixGenreFormat
+    }
+    return format.format(Locale.ROOT, subject)
 }

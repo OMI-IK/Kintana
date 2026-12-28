@@ -18,6 +18,8 @@ data class HomeMix(
 
 enum class HomeMixAccent { GOLD, TURQUOISE }
 
+enum class HomeGreeting { MORNING, AFTERNOON, EVENING, NIGHT }
+
 /** Raccourci compact affiché dans la grille 2×3 du haut de l'Accueil. */
 data class HomeQuickPick(
     val id: String,
@@ -30,7 +32,7 @@ data class HomeQuickPick(
 
 /** Contenu complet de l'écran Accueil, calculé de façon déterministe et hors ligne. */
 data class HomeFeed(
-    val greeting: String,
+    val greeting: HomeGreeting,
     val quickPicks: List<HomeQuickPick> = emptyList(),
     val forYou: List<Song> = emptyList(),
     val mixes: List<HomeMix> = emptyList(),
@@ -59,11 +61,11 @@ object HomeRecommendationEngine {
     private const val MIN_MIX_SIZE = 3
     private const val MAX_MIXES = 5
 
-    fun greetingForHour(hourOfDay: Int): String = when (hourOfDay.coerceIn(0, 23)) {
-        in 5..11 -> "Bonjour"
-        in 12..17 -> "Bon après-midi"
-        in 18..22 -> "Bonsoir"
-        else -> "Bonne nuit"
+    fun greetingForHour(hourOfDay: Int): HomeGreeting = when (hourOfDay.coerceIn(0, 23)) {
+        in 5..11 -> HomeGreeting.MORNING
+        in 12..17 -> HomeGreeting.AFTERNOON
+        in 18..22 -> HomeGreeting.EVENING
+        else -> HomeGreeting.NIGHT
     }
 
     fun build(
