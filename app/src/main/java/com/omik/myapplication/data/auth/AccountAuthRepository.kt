@@ -29,5 +29,7 @@ interface AccountAuthRepository {
     suspend fun sendVerification(): AuthOutcome
     suspend fun refreshAccount(): AuthOutcome
     suspend fun signOut(): AuthOutcome
+    /** Returns a short-lived Firebase ID token for authorized KINTANA proxies, never logged or stored. */
+    suspend fun getIdToken(forceRefresh: Boolean = false): String? = null
     fun close()
 }

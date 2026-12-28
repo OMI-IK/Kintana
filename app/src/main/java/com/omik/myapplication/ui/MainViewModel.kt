@@ -48,8 +48,10 @@ import com.omik.myapplication.data.metadata.RingtoneInstaller
 import com.omik.myapplication.data.model.LyricsUiState
 import com.omik.myapplication.data.model.MediaSortOrder
 import com.omik.myapplication.data.model.MediaViewMode
+import com.omik.myapplication.BuildConfig
 import com.omik.myapplication.data.model.ModeLecture
 import com.omik.myapplication.data.model.ModeRepetition
+import com.omik.myapplication.data.model.PlaybackCycleMode
 import com.omik.myapplication.data.model.ContentClassification
 import com.omik.myapplication.data.model.CustomCategory
 import com.omik.myapplication.data.model.Playlist
@@ -68,6 +70,7 @@ import com.omik.myapplication.data.recognition.GeminiKeyVault
 import com.omik.myapplication.data.recognition.GroqAudioAnalyzer
 import com.omik.myapplication.data.recognition.GroqAudioResult
 import com.omik.myapplication.data.recognition.GroqKeyVault
+import com.omik.myapplication.data.recognition.GroqRouting
 import com.omik.myapplication.data.recognition.LocalChromaprintFingerprinter
 import com.omik.myapplication.data.recognition.MetadataQuality
 import com.omik.myapplication.data.recognition.CoverArtArchiveClient
@@ -77,7 +80,14 @@ import com.omik.myapplication.data.scanner.MediaStoreScanner
 import com.omik.myapplication.data.settings.LanguagePreference
 import com.omik.myapplication.data.settings.PreferencesKintana
 import com.omik.myapplication.data.video.VideoResumeRepository
+import com.omik.myapplication.engine.HomeFeed
+import com.omik.myapplication.engine.HomeRecommendationEngine
 import com.omik.myapplication.engine.OrchestrateurLecture
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.stateIn
+import java.util.Calendar
 import com.omik.myapplication.engine.CrossfadeGuard
 import com.omik.myapplication.engine.FadeProgress
 import com.omik.myapplication.engine.QueuePlayback
@@ -152,6 +162,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val geminiAnalyzer = GeminiAudioAnalyzer(application, networkPolicy)
     private val musicBrainz = MusicBrainzLookupClient(application, networkPolicy)
     private val coverArtArchive = CoverArtArchiveClient(application, networkPolicy)
+    val groqProxyConfigured: Boolean = GroqRouting.isProxyConfigured(BuildConfig.GROQ_PROXY_URL)
+    private val _groqAccountSignedIn = MutableStateFlow(false)
     private val _groqKeyConfigured = MutableStateFlow(groqVault.hasKey())
     val groqKeyConfigured = _groqKeyConfigured.asStateFlow()
     private val _geminiKeyConfigured = MutableStateFlow(geminiVault.hasKey())
@@ -254,9 +266,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var repetitionChoisieAvantConnexion = false
 
     // Navigation
-    private val _currentTab = MutableStateFlow(0) // 0 Musique, 1 Vidéos, 2 Mes notes, 3 Paramètres
+    private val _currentTab = MutableStateFlow(0) // 0 Accueil, 1 Musique, 2 Vidéos, 3 Mes notes, 4 Paramètres
     val currentTab = _currentTab.asStateFlow()
     private var tabAvantParametres = 0
+
+    // Accueil intelligent 100 % local (calculé hors thread UI)
+    val homeFeed: StateFlow<HomeFeed> by lazy {
+        combine(_songs, _playlists, _currentSong.map { it?.id }.distinctUntilChanged()) { liste, pls, _ ->
+            Triple(liste, pls, db.getRecentSongIds(30))
+        }.map { (liste, pls, recents) ->
+            HomeRecommendationEngine.build(
+                songs = liste,
+                playlists = pls,
+                recentSongIds = recents,
+                nowMs = System.currentTimeMillis(),
+                hourOfDay = Calendar.getInstance().get(Calendar.HOUR_OF_DAY),
+            )
+        }.flowOn(Dispatchers.Default)
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5_000),
+                initialValue = HomeFeed(
+                    greeting = HomeRecommendationEngine.greetingForHour(
+                        Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+                    )
+                )
+            )
+    }
 
     private val _selectedSubTab = MutableStateFlow(0) // Titres, Albums, Artistes, Genres, Playlists
     val selectedSubTab = _selectedSubTab.asStateFlow()
@@ -615,10 +651,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 identificationAuto,
                 groqAudioActif,
                 geminiAudioActif,
-                groqKeyConfigured,
+                combine(_groqKeyConfigured, _groqAccountSignedIn) { cle, signedIn ->
+                    cle || (groqProxyConfigured && signedIn)
+                },
                 geminiKeyConfigured
-            ) { acoustIdActif, groqActif, geminiActif, groqCle, geminiCle ->
-                IdentificationFlags(acoustIdActif, groqActif, geminiActif, groqCle, geminiCle)
+            ) { acoustIdActif, groqActif, geminiActif, groqReady, geminiCle ->
+                IdentificationFlags(acoustIdActif, groqActif, geminiActif, groqReady, geminiCle)
             }
             combine(
                 _currentSong.map { it?.id }.distinctUntilChanged(),
@@ -690,12 +728,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
 
-                    // Groq en priorité : rapide et moins limité sur les morceaux chantés.
-                    if (groqAudioActif.value && groqKeyConfigured.value && id !in recherchesGroqTerminees) {
+                    // Groq en priorité : clé personnelle directe, ou proxy Cloudflare (modèle Bazary) avec compte connecté.
+                    val groqCanRun = groqKeyConfigured.value || (groqProxyConfigured && _groqAccountSignedIn.value)
+                    if (groqAudioActif.value && groqCanRun && id !in recherchesGroqTerminees) {
                         if (!groqAnalyzer.hasAllowedNetwork() || _currentSong.value?.id != id) return@collectLatest
-                        val groqKey = withContext(Dispatchers.IO) { groqVault.read() }
+                        val groqKey = if (groqKeyConfigured.value) withContext(Dispatchers.IO) { groqVault.read() } else null
                         val uri = song.contentUri
-                        if (groqKey != null && uri != null) {
+                        if (uri != null) {
                             val mime = getApplication<Application>().contentResolver.getType(uri)
                                 ?: song.path?.let(::mimeDepuisNom)
                             when (val analyseGroq = groqAnalyzer.analyze(uri, mime, groqKey)) {
@@ -823,9 +862,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         else -> null
     }
 
+    fun setGroqAccountSignedIn(signedIn: Boolean) {
+        _groqAccountSignedIn.value = signedIn
+    }
+
     fun setGroqAudioActif(actif: Boolean) {
-        if (actif && !_groqKeyConfigured.value) {
-            _uiMessages.tryEmit("Ajoutez d’abord votre clé Groq dans les réglages.")
+        val ready = _groqKeyConfigured.value || (groqProxyConfigured && _groqAccountSignedIn.value)
+        if (actif && !ready) {
+            _uiMessages.tryEmit(
+                if (groqProxyConfigured) "Connectez-vous au Compte KINTANA ou ajoutez une clé Groq personnelle."
+                else "Ajoutez d’abord votre clé Groq dans les réglages."
+            )
             return
         }
         preferences.setGroqAudioActif(actif)
@@ -1718,6 +1765,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         setModeRepetition(_modeRepetition.value.suivant())
     }
 
+    fun setPlaybackCycleMode(mode: PlaybackCycleMode) {
+        setModeRepetition(mode.repetition)
+        setModeLecture(mode.lecture)
+    }
+
     /* =========================================================================
      * FILE D'ATTENTE
      * ========================================================================= */
@@ -2457,7 +2509,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * ========================================================================= */
 
     fun selectTab(tab: Int) {
-        if (tab == 1 && !videoModuleEnabled.value) return
+        if (tab == 2 && !videoModuleEnabled.value) return
         _currentTab.value = tab
     }
 
@@ -2465,17 +2517,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         preferences.setVideoModuleEnabled(enabled)
         if (!enabled) {
             fermerLecteurVideo()
-            if (_currentTab.value == 1) _currentTab.value = 0
+            if (_currentTab.value == 2) _currentTab.value = 1
         }
     }
 
     fun ouvrirParametres() {
-        if (_currentTab.value in 0..2) tabAvantParametres = _currentTab.value
-        _currentTab.value = 3
+        if (_currentTab.value in 0..3) tabAvantParametres = _currentTab.value
+        _currentTab.value = 4
     }
 
     fun fermerParametres() {
-        _currentTab.value = tabAvantParametres.coerceIn(0, 2)
+        _currentTab.value = tabAvantParametres.coerceIn(0, 3)
     }
 
     fun selectSubTab(subTab: Int) {
@@ -2491,7 +2543,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun ouvrirMiniLecteurDepuisNotification() {
-        selectTab(0)
+        selectTab(1)
         setNowPlayingExpanded(false)
     }
 

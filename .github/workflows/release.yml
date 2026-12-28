@@ -71,16 +71,20 @@ jobs:
             echo "KINTANA_RELEASE_KEY_PASSWORD=$KEY_PASSWORD"
           } >> "$GITHUB_ENV"
 
-      - name: Configuration locale (SDK + Firebase)
+      - name: Configuration locale (SDK + Firebase + proxy Groq)
         env:
           GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+          GROQ_PROXY_URL: ${{ vars.GROQ_PROXY_URL }}
         run: |
           if [ -z "$GOOGLE_SERVICES_JSON_BASE64" ]; then
             echo "Secret GOOGLE_SERVICES_JSON_BASE64 manquant."
             exit 1
           fi
           echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > app/google-services.json
-          echo "sdk.dir=$ANDROID_HOME" > local.properties
+          {
+            echo "sdk.dir=$ANDROID_HOME"
+            if [ -n "$GROQ_PROXY_URL" ]; then echo "groq.proxy.url=$GROQ_PROXY_URL"; fi
+          } > local.properties
 
       - name: Tests JVM et compilation de l'APK release
         run: |

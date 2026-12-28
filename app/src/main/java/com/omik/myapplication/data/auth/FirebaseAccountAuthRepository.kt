@@ -132,6 +132,17 @@ class FirebaseAccountAuthRepository(context: Context) : AccountAuthRepository {
         AuthOutcome.Success("Compte KINTANA déconnecté. Musique, notes, préférences et connexion Drive inchangées.")
     }
 
+    override suspend fun getIdToken(forceRefresh: Boolean): String? {
+        val user = auth?.currentUser ?: return null
+        return try {
+            user.getIdToken(forceRefresh).awaitAuth().token?.takeIf { it.isNotBlank() }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     override fun close() {
         auth?.removeAuthStateListener(listener)
     }

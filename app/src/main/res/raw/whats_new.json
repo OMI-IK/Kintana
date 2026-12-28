@@ -1,22 +1,27 @@
 {
-  "version": "1.4.15",
-  "title": "Nouveautés KINTANA 1.4.15",
-  "subtitle": "Identification audio Groq en priorité, Gemini conservé en secours.",
+  "version": "1.4.16",
+  "title": "Nouveautés KINTANA 1.4.16",
+  "subtitle": "Un accueil personnalisé, une lecture simplifiée et Groq via proxy.",
   "items": [
     {
-      "emoji": "⚡",
-      "title": "Groq prioritaire (rapide)",
-      "text": "Après AcoustID, KINTANA peut utiliser votre clé GroqCloud personnelle (Whisper whisper-large-v3-turbo + LLM llama-3.3-70b-versatile) pour transcrire un extrait de paroles et identifier les morceaux plus vite, avec moins de limites de requêtes."
+      "emoji": "✨",
+      "title": "Accueil intelligent, entièrement local",
+      "text": "Retrouvez vos favoris, mixes et découvertes dans un nouvel accueil personnalisé à partir de votre bibliothèque et de vos écoutes, sans envoyer ces données à un service externe."
     },
     {
-      "emoji": "🛡️",
-      "title": "Gemini conservé en secours",
-      "text": "Si Groq n'est pas configuré, ne trouve pas assez de paroles exploitables (ex. instrumental) ou échoue, Gemini peut prendre le relais si son autorisation distincte est activée."
+      "emoji": "🎛️",
+      "title": "Boucle et aléatoire réunis",
+      "text": "Une seule commande fait défiler les modes de lecture au toucher ; maintenez-la appuyée pour choisir directement un mode."
+    },
+    {
+      "emoji": "🌍",
+      "title": "Navigation en quatre onglets",
+      "text": "Passez rapidement entre Accueil, Musique, Vidéos et Mes notes. Les nouveaux libellés de navigation sont disponibles en français, anglais et malgache."
     },
     {
       "emoji": "🔒",
-      "title": "Clé protégée sur l'appareil",
-      "text": "La clé Groq est chiffrée dans le Keystore Android, exclue des sauvegardes et jamais incluse dans le code. Les propositions restent vérifiées dans MusicBrainz avant confirmation."
+      "title": "Groq avec proxy sécurisé",
+      "text": "L'identification audio peut utiliser le proxy KINTANA avec votre compte connecté, ou votre clé Groq personnelle chiffrée dans le Keystore Android. La clé du proxy n'est jamais incluse dans l'application ; Gemini reste disponible en secours."
     }
   ]
 }

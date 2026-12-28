@@ -81,6 +81,8 @@ fun EcranParametres(
     geminiAudioActif: Boolean,
     donneesMobilesAutorisees: Boolean,
     groqKeyConfigured: Boolean,
+    groqProxyConfigured: Boolean = false,
+    groqAccountSignedIn: Boolean = false,
     geminiKeyConfigured: Boolean,
     videoModuleEnabled: Boolean,
     totalSongs: Int,
@@ -547,15 +549,21 @@ fun EcranParametres(
                 fontSize = 11.sp
             )
             Spacer(modifier = Modifier.height(14.dp))
+            val groqReady = groqKeyConfigured || (groqProxyConfigured && groqAccountSignedIn)
             Text("Groq prioritaire (rapide, facultatif)", color = KintanaBlanc, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = if (groqKeyConfigured) "Une clé personnelle est chiffrée sur cet appareil. Elle n’est pas sauvegardée dans Drive." else "Ajoutez votre clé GroqCloud pour transcrire et identifier rapidement les morceaux chantés.",
+                text = when {
+                    groqKeyConfigured -> "Clé personnelle chiffrée active (appel direct vers Groq, exclue de Drive)."
+                    groqProxyConfigured && groqAccountSignedIn -> "Proxy KINTANA actif via votre compte connecté (aucune clé à saisir)."
+                    groqProxyConfigured -> "Connectez-vous au Compte KINTANA pour utiliser le proxy Groq, ou saisissez une clé personnelle."
+                    else -> "Ajoutez votre clé GroqCloud pour transcrire et identifier rapidement les morceaux chantés."
+                },
                 color = KintanaGrisTexte,
                 fontSize = 11.sp
             )
             TextButton(onClick = { dialogCleGroq = true }, modifier = Modifier.fillMaxWidth()) {
-                Text(if (groqKeyConfigured) "Remplacer la clé Groq" else "Ajouter une clé Groq", color = KintanaOr)
+                Text(if (groqKeyConfigured) "Remplacer la clé Groq" else "Ajouter une clé Groq personnelle", color = KintanaOr)
             }
             if (groqKeyConfigured) {
                 TextButton(onClick = { confirmerSuppressionCleGroq = true }, modifier = Modifier.fillMaxWidth()) {
@@ -564,12 +572,13 @@ fun EcranParametres(
             }
             LigneReglageAvecSwitch(
                 titre = "Envoyer l’audio à Groq",
-                sousTitre = "Prioritaire après AcoustID (Whisper + LLM); idéal pour limiter le rate limit de Gemini.",
+                sousTitre = "Prioritaire après AcoustID (Whisper + LLM); compatible proxy Cloudflare ou clé personnelle.",
                 actif = groqAudioActif,
                 onChange = { actif ->
                     if (!actif) onGroqAudioChange(false)
-                    else if (!groqKeyConfigured) dialogCleGroq = true
-                    else confirmerGroq = true
+                    else if (!groqReady) {
+                        if (groqProxyConfigured) onGroqAudioChange(true) else dialogCleGroq = true
+                    } else confirmerGroq = true
                 }
             )
             Spacer(modifier = Modifier.height(14.dp))

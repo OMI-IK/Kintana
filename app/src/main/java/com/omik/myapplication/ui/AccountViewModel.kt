@@ -10,6 +10,7 @@ import com.omik.myapplication.data.auth.AuthFormValidation
 import com.omik.myapplication.data.auth.AuthOutcome
 import com.omik.myapplication.data.auth.FirebaseAccountAuthRepository
 import com.omik.myapplication.data.auth.KintanaAccount
+import com.omik.myapplication.data.recognition.GroqAuthBridge
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -34,6 +35,7 @@ class AccountViewModel(private val repository: AccountAuthRepository) : ViewMode
     val state = mutableState.asStateFlow()
 
     init {
+        GroqAuthBridge.idTokenProvider = { repository.getIdToken(false) }
         viewModelScope.launch {
             repository.session.collect { account -> mutableState.update { it.copy(account = account) } }
         }
@@ -93,6 +95,7 @@ class AccountViewModel(private val repository: AccountAuthRepository) : ViewMode
     }
 
     override fun onCleared() {
+        GroqAuthBridge.idTokenProvider = null
         repository.close()
         super.onCleared()
     }

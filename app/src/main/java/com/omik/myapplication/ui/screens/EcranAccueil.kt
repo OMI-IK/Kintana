@@ -1,0 +1,512 @@
+package com.omik.myapplication.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.omik.myapplication.data.model.Song
+import com.omik.myapplication.engine.HomeFeed
+import com.omik.myapplication.engine.HomeMix
+import com.omik.myapplication.engine.HomeMixAccent
+import com.omik.myapplication.engine.HomeQuickPick
+import com.omik.myapplication.ui.components.FastScrollLazyColumn as LazyColumn
+import com.omik.myapplication.ui.components.KintanaProfileAvatar
+import com.omik.myapplication.ui.components.SongArtwork
+import com.omik.myapplication.ui.components.refletVerre
+import com.omik.myapplication.ui.displaySubtitle
+import com.omik.myapplication.ui.displayTitle
+import com.omik.myapplication.ui.theme.KintanaBlanc
+import com.omik.myapplication.ui.theme.KintanaGrisTexte
+import com.omik.myapplication.ui.theme.KintanaNoirBordure
+import com.omik.myapplication.ui.theme.KintanaNoirFond
+import com.omik.myapplication.ui.theme.KintanaNoirSurface
+import com.omik.myapplication.ui.theme.KintanaNoirSurfaceElevee
+import com.omik.myapplication.ui.theme.KintanaOr
+
+private val KintanaTurquoise = Color(0xFF3A9FB6)
+
+@Composable
+fun EcranAccueil(
+    feed: HomeFeed,
+    profilePhotoUri: String?,
+    onOpenSettings: () -> Unit,
+    onPlaySongs: (List<Song>, Int, String) -> Unit,
+    onOpenMusicLibrary: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var filtre by remember { mutableIntStateOf(0) }
+    val filtres = listOf("Tout", "Favoris", "Mixes", "Découvrir")
+
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(top = 12.dp, bottom = 110.dp),
+    ) {
+        item(key = "home-header") {
+            Column(modifier = Modifier.padding(horizontal = 16.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        KintanaProfileAvatar(
+                            photoUri = profilePhotoUri,
+                            sizeDp = 38.dp,
+                            modifier = Modifier.clickable(onClick = onOpenSettings),
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                text = feed.greeting,
+                                color = KintanaBlanc,
+                                fontSize = 22.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "Sélection locale intelligente",
+                                color = KintanaTurquoise,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    filtres.forEachIndexed { index, label ->
+                        val selectionne = filtre == index
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(
+                                    if (selectionne) KintanaOr else KintanaNoirSurfaceElevee
+                                )
+                                .border(
+                                    width = 1.dp,
+                                    color = if (selectionne) KintanaOr else KintanaNoirBordure,
+                                    shape = RoundedCornerShape(50),
+                                )
+                                .clickable { filtre = index }
+                                .padding(horizontal = 14.dp, vertical = 7.dp),
+                        ) {
+                            Text(
+                                text = label,
+                                color = if (selectionne) KintanaNoirFond else KintanaBlanc,
+                                fontSize = 12.sp,
+                                fontWeight = if (selectionne) FontWeight.Bold else FontWeight.Medium,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (feed.isEmpty) {
+            item(key = "home-empty") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp, vertical = 40.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.AutoAwesome,
+                        contentDescription = null,
+                        tint = KintanaOr,
+                        modifier = Modifier.size(40.dp),
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = "Votre accueil se construit ici",
+                        color = KintanaBlanc,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "Écoutez et notez vos morceaux dans Musique pour générer vos mixes personnalisés hors ligne.",
+                        color = KintanaGrisTexte,
+                        fontSize = 13.sp,
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(KintanaOr)
+                            .clickable(onClick = onOpenMusicLibrary)
+                            .padding(horizontal = 20.dp, vertical = 10.dp),
+                    ) {
+                        Text(
+                            text = "Ouvrir ma musique",
+                            color = KintanaNoirFond,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+            }
+            return@LazyColumn
+        }
+
+        if (filtre == 0 && feed.quickPicks.isNotEmpty()) {
+            item(key = "home-quick-grid") {
+                Spacer(Modifier.height(20.dp))
+                val rows = feed.quickPicks.chunked(2)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    rows.forEach { pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            pair.forEach { pick ->
+                                QuickPickCard(
+                                    pick = pick,
+                                    onClick = {
+                                        if (pick.songs.isNotEmpty()) {
+                                            onPlaySongs(pick.songs, 0, pick.queueLabel)
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            if (pair.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
+
+        if ((filtre == 0 || filtre == 1) && feed.forYou.isNotEmpty()) {
+            item(key = "home-for-you") {
+                Spacer(Modifier.height(20.dp))
+                SongCarouselSection(
+                    title = "Pour vous",
+                    accent = KintanaOr,
+                    songs = feed.forYou,
+                    queueLabel = "Pour vous",
+                    onPlayAt = { index -> onPlaySongs(feed.forYou, index, "Pour vous") },
+                )
+            }
+        }
+
+        if ((filtre == 0 || filtre == 2) && feed.mixes.isNotEmpty()) {
+            item(key = "home-mixes") {
+                Spacer(Modifier.height(20.dp))
+                MixCarouselSection(
+                    title = "Conçus pour vous",
+                    mixes = feed.mixes,
+                    onPlayMix = { mix -> onPlaySongs(mix.songs, 0, mix.title) },
+                )
+            }
+        }
+
+        if ((filtre == 0 || filtre == 3) && feed.discover.isNotEmpty()) {
+            item(key = "home-discover") {
+                Spacer(Modifier.height(20.dp))
+                SongCarouselSection(
+                    title = "À découvrir",
+                    accent = KintanaTurquoise,
+                    songs = feed.discover,
+                    queueLabel = "À découvrir",
+                    onPlayAt = { index -> onPlaySongs(feed.discover, index, "À découvrir") },
+                )
+            }
+        }
+
+        if (filtre == 0 && feed.recentlyAdded.isNotEmpty()) {
+            item(key = "home-recent-added") {
+                Spacer(Modifier.height(20.dp))
+                SongCarouselSection(
+                    title = "Ajoutés récemment",
+                    accent = KintanaOr,
+                    songs = feed.recentlyAdded,
+                    queueLabel = "Ajoutés récemment",
+                    onPlayAt = { index -> onPlaySongs(feed.recentlyAdded, index, "Ajoutés récemment") },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickPickCard(
+    pick: HomeQuickPick,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .height(54.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(KintanaNoirSurface)
+            .refletVerre(10.dp)
+            .border(1.dp, KintanaNoirBordure, RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(54.dp)
+                .background(KintanaNoirSurfaceElevee),
+            contentAlignment = Alignment.Center,
+        ) {
+            SongArtwork(
+                uri = pick.coverSong?.albumArtUri,
+                modifier = Modifier.fillMaxSize(),
+                showVinylFallback = true,
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = pick.title,
+            color = KintanaBlanc,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 8.dp),
+        )
+    }
+}
+
+@Composable
+private fun SongCarouselSection(
+    title: String,
+    accent: Color,
+    songs: List<Song>,
+    queueLabel: String,
+    onPlayAt: (Int) -> Unit,
+) {
+    Column {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(4.dp)
+                    .height(18.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(accent),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = title,
+                color = KintanaBlanc,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            items(
+                items = songs.withIndex().toList(),
+                key = { "$queueLabel-${it.value.id}" },
+            ) { (index, song) ->
+                Column(
+                    modifier = Modifier
+                        .width(132.dp)
+                        .clickable { onPlayAt(index) },
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(KintanaNoirSurfaceElevee)
+                            .border(1.dp, KintanaNoirBordure, RoundedCornerShape(12.dp)),
+                    ) {
+                        SongArtwork(
+                            uri = song.albumArtUri,
+                            modifier = Modifier.fillMaxSize(),
+                            showVinylFallback = true,
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = song.displayTitle(),
+                        color = KintanaBlanc,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = song.displaySubtitle(),
+                        color = KintanaGrisTexte,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MixCarouselSection(
+    title: String,
+    mixes: List<HomeMix>,
+    onPlayMix: (HomeMix) -> Unit,
+) {
+    Column {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(4.dp)
+                    .height(18.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(KintanaTurquoise),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = title,
+                color = KintanaBlanc,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            items(mixes, key = { it.id }) { mix ->
+                val accent = if (mix.accentKind == HomeMixAccent.GOLD) KintanaOr else KintanaTurquoise
+                Column(
+                    modifier = Modifier
+                        .width(146.dp)
+                        .clickable { onPlayMix(mix) },
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(1f)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(KintanaNoirSurfaceElevee)
+                            .border(1.dp, accent.copy(alpha = 0.5f), RoundedCornerShape(14.dp)),
+                    ) {
+                        SongArtwork(
+                            uri = mix.songs.firstOrNull()?.albumArtUri,
+                            modifier = Modifier.fillMaxSize(),
+                            showVinylFallback = true,
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.65f))
+                                    )
+                                ),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(8.dp)
+                                .size(30.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(accent),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PlayArrow,
+                                contentDescription = "Lire ${mix.title}",
+                                tint = KintanaNoirFond,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        Text(
+                            text = "MIX",
+                            color = accent,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(10.dp),
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = mix.title,
+                        color = KintanaBlanc,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = mix.subtitle,
+                        color = KintanaGrisTexte,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}

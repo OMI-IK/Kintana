@@ -1,7 +1,20 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
 }
+
+// Optional Cloudflare Worker proxy URL (no Groq API key ever enters the APK).
+val localProperties = Properties().apply {
+    val file = rootProject.file("local.properties")
+    if (file.isFile) file.inputStream().use { load(it) }
+}
+val groqProxyUrl: String = (project.findProperty("groqProxyUrl") as String?)
+    ?.takeIf { it.isNotBlank() }
+    ?: localProperties.getProperty("groq.proxy.url")
+    ?: System.getenv("GROQ_PROXY_URL")
+    ?: ""
 
 // Keep Firebase configuration local; debug/tests also work without a project.
 val firebaseConfigFile = layout.projectDirectory.file("google-services.json").asFile
@@ -40,8 +53,10 @@ android {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
         }
         // Build17 is the source baseline; this candidate must be able to update it.
-        versionCode = versionCodeOverride ?: 10415
-        versionName = versionNameOverride ?: "1.4.15"
+        versionCode = versionCodeOverride ?: 10416
+        versionName = versionNameOverride ?: "1.4.16"
+
+        buildConfigField("String", "GROQ_PROXY_URL", "\"${groqProxyUrl.trim()}\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

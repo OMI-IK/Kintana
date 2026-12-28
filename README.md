@@ -63,7 +63,7 @@ Contrôle du drawable de secours de la notification dans un APK minifié :
 python3 scripts/verify_release_notification_fallback.py app/build/outputs/apk/release/app-release.apk
 ```
 
-Les valeurs de version déclarées actuellement dans `app/build.gradle.kts` sont `versionName = "1.4.13"` et `versionCode = 10413` (formule `major×10000 + minor×100 + patch`, également utilisée par le workflow pour les tags `vX.Y.Z`). La version `1.4.13` a été publiée le 2026-12-21 dans une release GitHub (voir ci-dessous).
+Les valeurs de version déclarées actuellement dans `app/build.gradle.kts` sont `versionName = "1.4.15"` et `versionCode = 10415` (formule `major×10000 + minor×100 + patch`, également utilisée par le workflow pour les tags `vX.Y.Z`).
 
 ## Publication GitHub et mises à jour intégrées
 
@@ -97,11 +97,14 @@ Le workflow dure environ 7 minutes (build natif Chromaprint + R8 compris). En ca
 
 | Version | Date | Tag | `versionCode` | Release |
 |---|---|---|---|---|
+| 1.4.15 | 2026-12-28 | `v1.4.15` (`86d379b`) | 10415 | [KINTANA 1.4.15](https://github.com/OMI-IK/Kintana/releases/tag/v1.4.15) |
+| 1.4.14 | 2026-12-28 | `v1.4.14` (`725fd16`) | 10414 | [KINTANA 1.4.14](https://github.com/OMI-IK/Kintana/releases/tag/v1.4.14) |
 | 1.4.13 | 2026-12-21 | `v1.4.13` (`0e39f99`) | 10413 | [KINTANA 1.4.13](https://github.com/OMI-IK/Kintana/releases/tag/v1.4.13) |
 
-- Run GitHub Actions n° `50734299233` : réussi en 6 min 48 s (tests JVM + `assembleRelease` + vérification du drawable + publication).
-- Assets : `KINTANA-1.4.13.apk` et `KINTANA-latest.apk` (~9,5 Mo). APK téléchargé et contrôlé : `versionCode=10413`, `versionName=1.4.13`, signé avec le certificat `CN=Android Debug` historique.
-- **Installation de départ** : les builds installées jusqu’à `1.4.12` / code 22 sont antérieures au vérificateur intégré ; il faut donc installer la `1.4.13` une fois manuellement (`adb install -r`, même signature) pour que les mises à jour suivantes soient détectées automatiquement par l’application.
+- **1.4.15** — Run GitHub Actions n° `52273632804` : réussi en 5 min 02 s. Assets : `KINTANA-1.4.15.apk` / `KINTANA-latest.apk` (`9 953 804` octets, SHA-256 `5c64314d…7766b`, signature historique `8f09fe97…beb2` / `c3b8df54…3358` vérifiée). Ajoute Groq en priorité (`whisper-large-v3-turbo` + `llama-3.3-70b-versatile`) avec Gemini conservé en secours.
+- **1.4.14** — Run GitHub Actions n° `52269649827` : réussi en 5 min 26 s. Assets : `KINTANA-1.4.14.apk` / `KINTANA-latest.apk` (`9 937 368` octets, SHA-256 `a2896771…63a361`, même signature historique). Inclut `DBG-20261227-01`, attribution créateur, localisation FR/EN/MG et nettoyage de `onActivePlayerSwapped` dans `MainViewModel`. Mise à jour intégrée **`1.4.13 → 1.4.14` validée sur le ZTE** (`2026-12-28 13:01:27`, signature `90fbd091`).
+- **1.4.13** — Run GitHub Actions n° `50734299233` : réussi en 6 min 48 s (tests JVM + `assembleRelease` + vérification du drawable + publication).
+- **Installation de départ** : les builds installées jusqu’à `1.4.12` / code 22 sont antérieures au vérificateur intégré ; il faut donc installer au moins la `1.4.13` une fois manuellement (`adb install -r`, même signature) pour que les mises à jour suivantes soient détectées automatiquement par l’application.
 
 ### Mise à jour intégrée à l’application
 
@@ -176,15 +179,22 @@ Pour publier une mise à jour, quel que soit le poste utilisé : incrémenter `v
   - Vérification : `:app:compileDebugKotlin` et `:app:testDebugUnitTest` verts (26 classes, 118 tests JVM, 0 échec, dont le nouveau `FiltreEtoilesTest` couvrant « 1 étoile » / « 3,5 étoiles »), exécutés depuis la copie locale hors OneDrive. Validation visuelle sur le ZTE encore à faire après installation de l'APK.
 - **Attribution et outillage Git, 2026-12-28** : les deux écrans « À propos » (Réglages et dialogue) indiquent désormais « Créé par LAHINIRIKO Odilon Michel — créateur des applications Bazary et KINTANA. ». Git for Windows 2.56.1 installé et configuré globalement (`Odilon Michel Lahiniriko <258292906+OMI-IK@users.noreply.github.com>`, `init.defaultBranch=main`, `pull.rebase=true`), installations portables redondantes retirées, GitHub CLI installé. Workflow manuel `.github/workflows/build-test-signe.yml` pour produire un APK signé par la clé CI en artefact sans publier de release.
 - **Localisation hors ligne FR / EN / MG, 2026-12-28** : ajout de `ui/i18n/KintanaStrings.kt` (`LocalKintanaStrings` + résolution `FRANCAIS` / `ENGLISH` / `MALAGASY` / `SYSTEME`, 100 % local et gratuit, sans API externe) ainsi que des ressources `res/values-mg/strings.xml` et `res/values-en/strings.xml` (`slogan`). Raccordé immédiatement à `MainActivity` (dialogue « À propos »), `BottomNavBar`, `ProfileDrawerContent`, `EcranLangue` et `EcranParametres` (en-tête, Apparence, Bibliothèque, À propos, Mise à jour). Tests JVM `KintanaStringsTest` ajoutés ; `:app:compileDebugKotlin` et `:app:testDebugUnitTest` verts (27 suites, 122 tests, 0 échec) via `kintana-build.init.gradle` et `"-Pandroid.overridePathCheck=true"`. Aucun téléphone USB/ADB connecté lors de cette passe.
+- **Releases `1.4.14` (`725fd16`) et `1.4.15` (`86d379b`), 2026-12-28** :
+  - `1.4.14` : nettoyage de `playbackService?.onActivePlayerSwapped` dans `MainViewModel.onServiceDisconnected`/`onCleared` (évite une fuite du ViewModel en fondu détaché) + publication de `DBG-20261227-01`, attribution créateur et localisation FR/EN/MG ; mise à jour intégrée `1.4.13 → 1.4.14` constatée sur le ZTE (`lastUpdateTime=2026-12-28 13:01:27`).
+  - `1.4.15` : ajout de Groq en priorité (`GroqKeyVault`, `GroqAudioAnalyzer` : `whisper-large-v3-turbo` → `llama-3.3-70b-versatile`, exclusions de backup XML, consentement distinct `groq_audio_actif`, section dédiée dans `EcranParametres`, tests `GroqAudioParserTest`) avec Gemini conservé en secours (tests JVM : 28 suites, 126 tests, 0 échec).
+- **Lot en cours dans l’arbre de travail (non commité, cible `v1.4.16`), 2026-12-28** :
+  - **Proxy Cloudflare Groq (modèle Bazary)** : ajout de `worker/groq-proxy.js`, `wrangler.jsonc` et `worker/README.md` (`FIREBASE_PROJECT_ID=kintana-c2d21`, en-tête `X-Kintana-Version`, limite `30/min`, `18 Mio`, vérification JWT RS256 Google) ; injection `BuildConfig.GROQ_PROXY_URL` dans `app/build.gradle.kts`, `.github/workflows/release.yml` et `build-test-signe.yml` ; `getIdToken()` dans `AccountAuthRepository`/`FirebaseAccountAuthRepository` ; `GroqAuthBridge` + `GroqRouting` dans `GroqAudioAnalyzer` (clé personnelle directe, sinon proxy Cloudflare avec compte KINTANA connecté) ; affichage du mode actif dans `EcranParametres`.
+  - **Accueil intelligent inspiré de Spotify (100 % local, or & turquoise)** : ajout de `engine/HomeRecommendationEngine.kt` (scoring notes/écoutes/affinité artiste & genre/récence & redécouverte, adaptation moment de la journée, anti-répétition d’artiste, exclusion stricte `PODCAST`/`AUDIOBOOK`/`OTHER`/`isClassical`/`isInstrumental`/`customCategoryIds`) et `ui/screens/EcranAccueil.kt` (salutation, filtres `Tout`/`Favoris`/`Mixes`/`Découvrir`, grille rapide 2×3, carrousels horizontaux et mixes or/turquoise), calculé hors thread UI (`flowOn(Dispatchers.Default)` dans `MainViewModel.homeFeed`). Nouvel onglet 0 dans `BottomNavBar` (`Accueil` · `Musique` · `Vidéos` · `Mes notes`, FR/EN/MG ; `4 = Paramètres`).
+  - **Bouton unique Boucle + Aléatoire dans `EcranEnCours`** : ajout de `data/model/PlaybackCycleMode.kt` (5 états : `Aléatoire intelligent` → `Aléatoire simple` → `Dans l’ordre` → `Répéter la file` → `Répéter le morceau`) et fusion des deux boutons en une seule commande cyclique (rangée épurée de 6 à 5 boutons ; clic = suivant + snackbar, appui long = menu direct).
+  - **Vérification** : `node --check worker/groq-proxy.js` → OK ; `:app:testDebugUnitTest` → **BUILD SUCCESSFUL** (**31 suites, 135 tests, 0 échec, 0 ignoré**, incluant `PlaybackCycleModeTest`, `GroqProxyRoutingTest` et `HomeRecommendationEngineTest`).
 
 ### Prochaines étapes convenues
 
-Fait le 2026-12-21 : release `1.4.13` signée publiée par la CI, secrets Actions configurés, dépôt passé en public, fichiers d’ergonomie commités (`e64f5f0`). Reste à faire :
-
-1. Installer `KINTANA-1.4.13.apk` une fois sur le ZTE (avec accord explicite, même signature donc `-r` conserve les données), puis valider la mise à jour intégrée et la notification — idéalement en publiant une `v1.4.14` de test.
-2. Inventorier le client OAuth Google en conflit avant toute modification, puis régénérer `google-services.json` (et mettre à jour le secret `GOOGLE_SERVICES_JSON_BASE64`).
-3. Optionnel : migrer vers une clé de signature de production dédiée ; cela impose une réinstallation propre sur les appareils existants.
-4. Seulement si demandé, chercher à réduire le jank résiduel (p90 ≈ 40 ms en navigation) en gardant les écrans composés en mémoire, en tenant compte des ~86 Mo de RAM libre.
-5. Compiler un APK de test avec les corrections DBG-20261227-01 et les installer sur le ZTE (avec accord explicite) pour valider la désynchronisation média, le tiroir en paysage et les écrans compacts.
+1. **Déployer le Worker Cloudflare `kintana-groq`** (`npx wrangler deploy worker/groq-proxy.js --name kintana-groq` + `npx wrangler secret put GROQ_API_KEY --name kintana-groq` avec votre compte Cloudflare) et ajouter la variable de dépôt GitHub **`GROQ_PROXY_URL`**.
+2. **Publier `v1.4.16`** : vérifier `git diff --check`, incrémenter `app/build.gradle.kts` (`1.4.16` / `10416`) et mettre à jour `app/src/main/res/raw/whats_new.json`, commiter le lot actuellement dans l’arbre de travail, pousser `main` puis le tag `v1.4.16` (et éventuellement inspecter l’accueil Spotify sur le ZTE une fois le mode Sans distractions levé).
+3. **Valider sur le ZTE (`323943587365`)** : mise à jour vers `1.4.16` (sans perte de données), onglet `Accueil`, bouton fusionné Boucle + Aléatoire, mode paysage / `320 dp`, localisation FR/EN/MG et identification Groq via proxy ou clé personnelle (note : `1.4.14` est actuellement installée sur le ZTE).
+4. **Résoudre le conflit OAuth Google / `google-services.json`** (client Android type 1 absent dans Firebase `kintana-c2d21`), puis mettre à jour le secret GitHub `GOOGLE_SERVICES_JSON_BASE64`.
+5. **Optionnel** : copier le keystore historique sur ce poste pour signer localement (hors Git), ou migrer vers une clé de signature de production dédiée (impose rotation v3/v3.1 ou réinstallation propre).
+6. **Seulement si demandé** : réduire le jank résiduel en navigation en tenant compte des ~86 Mo de RAM libre du ZTE.
 
 Ne pas réinstaller une APK ni toucher aux données du ZTE sans accord explicite.

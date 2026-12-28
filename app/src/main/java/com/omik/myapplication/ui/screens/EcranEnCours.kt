@@ -1,10 +1,12 @@
 package com.omik.myapplication.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -27,6 +29,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.automirrored.filled.CompareArrows
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MoreVert
@@ -40,6 +43,8 @@ import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -78,6 +83,7 @@ import com.omik.myapplication.data.model.LyricsUiState
 import java.util.Locale
 import com.omik.myapplication.data.model.ModeLecture
 import com.omik.myapplication.data.model.ModeRepetition
+import com.omik.myapplication.data.model.PlaybackCycleMode
 import com.omik.myapplication.data.model.Song
 import com.omik.myapplication.data.model.ContentClassification
 import com.omik.myapplication.data.model.CustomCategory
@@ -112,6 +118,9 @@ data class EcranEnCoursActions(
     val onRatingChange: (Float) -> Unit,
     val onModeLectureChange: (ModeLecture) -> Unit,
     val onCycleRepetition: () -> Unit,
+    val onPlaybackCycleModeChange: (PlaybackCycleMode) -> Unit = { mode ->
+        onModeLectureChange(mode.lecture)
+    },
     val onQueueClick: () -> Unit,
     val onLireEnsuite: (Song) -> Unit,
     val onAjouterFile: (Song) -> Unit,
@@ -127,7 +136,7 @@ data class EcranEnCoursActions(
     val onEqualizerBandChange: (Int, Float) -> Unit
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun EcranEnCours(
     song: Song?,
@@ -156,6 +165,7 @@ fun EcranEnCours(
     val onRatingChange = actions.onRatingChange
     val onModeLectureChange = actions.onModeLectureChange
     val onCycleRepetition = actions.onCycleRepetition
+    val onPlaybackCycleModeChange = actions.onPlaybackCycleModeChange
     val onQueueClick = actions.onQueueClick
     val onLireEnsuite = actions.onLireEnsuite
     val onAjouterFile = actions.onAjouterFile
@@ -385,14 +395,16 @@ fun EcranEnCours(
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        // Six commandes sur une seule ligne : les tailles suivent la largeur
-        // disponible pour que rien ne déborde quand l'écran est étroit.
+        // Cinq commandes épurées sur une seule ligne : Boucle et Aléatoire sont
+        // fusionnés en un seul bouton cyclique (clic = suivant, appui long = choix direct).
         val tailleControle = if (ecranCompact) 44.dp else 48.dp
         val tailleLecture = if (ecranCompact) 60.dp else 68.dp
         val iconeSecondaire = if (ecranCompact) 22.dp else 24.dp
         val iconeMode = if (ecranCompact) 24.dp else 26.dp
         val iconeNavigation = if (ecranCompact) 30.dp else 36.dp
         val iconeLecture = if (ecranCompact) 32.dp else 36.dp
+        val modeCombine = PlaybackCycleMode.from(modeLecture, modeRepetition)
+        var menuModeOuvert by remember { mutableStateOf(false) }
 
         CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides tailleControle) {
             Row(
@@ -400,39 +412,54 @@ fun EcranEnCours(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Top
             ) {
-                // Chaque commande est centrée dans une cellule de même hauteur :
-                // les icônes restent ainsi toutes alignées sur le même axe, même
-                // si la commande « File / Tirage » porte un libellé en dessous.
                 Box(
                     modifier = Modifier.height(tailleLecture),
                     contentAlignment = Alignment.Center
                 ) {
                     Box {
-                        IconButton(
-                            onClick = {
-                                val modeSuivant = modeRepetition.suivant()
-                                onCycleRepetition()
-                                coroutineScope.launch {
-                                    snackbarHostState.showSnackbar(
-                                        "Répétition : ${modeSuivant.label}",
-                                        duration = SnackbarDuration.Short
-                                    )
-                                }
-                            },
-                            modifier = Modifier.size(tailleControle)
+                        Box(
+                            modifier = Modifier
+                                .size(tailleControle)
+                                .clip(CircleShape)
+                                .combinedClickable(
+                                    onClick = {
+                                        val suivant = modeCombine.next()
+                                        onPlaybackCycleModeChange(suivant)
+                                        coroutineScope.launch {
+                                            snackbarHostState.showSnackbar(
+                                                suivant.label,
+                                                duration = SnackbarDuration.Short
+                                            )
+                                        }
+                                    },
+                                    onLongClick = { menuModeOuvert = true }
+                                ),
+                            contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = when (modeRepetition) {
-                                    ModeRepetition.DESACTIVEE -> Icons.Outlined.Repeat
-                                    ModeRepetition.REPETER_MORCEAU,
-                                    ModeRepetition.REPETER_FILE -> Icons.Default.Repeat
+                                imageVector = when (modeCombine) {
+                                    PlaybackCycleMode.SMART_SHUFFLE,
+                                    PlaybackCycleMode.SHUFFLE -> Icons.Default.Shuffle
+                                    PlaybackCycleMode.IN_ORDER -> Icons.AutoMirrored.Filled.CompareArrows
+                                    PlaybackCycleMode.REPEAT_QUEUE,
+                                    PlaybackCycleMode.REPEAT_ONE -> Icons.Default.Repeat
                                 },
-                                contentDescription = "Répétition : ${modeRepetition.label}",
-                                tint = if (modeRepetition == ModeRepetition.DESACTIVEE) KintanaGrisTexte else KintanaOr,
-                                modifier = Modifier.size(iconeSecondaire)
+                                contentDescription = "Mode : ${modeCombine.label} (appui long pour choisir)",
+                                tint = if (modeCombine == PlaybackCycleMode.IN_ORDER) KintanaGrisTexte else KintanaOr,
+                                modifier = Modifier.size(iconeMode)
                             )
                         }
-                        if (modeRepetition == ModeRepetition.REPETER_MORCEAU) {
+                        if (modeCombine == PlaybackCycleMode.SMART_SHUFFLE) {
+                            Icon(
+                                imageVector = Icons.Default.Star,
+                                contentDescription = "Lecture intelligente selon les notes",
+                                tint = KintanaOr,
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .size(14.dp)
+                                    .background(KintanaNoirFond, CircleShape)
+                            )
+                        } else if (modeCombine == PlaybackCycleMode.REPEAT_ONE) {
                             Text(
                                 text = "1",
                                 color = KintanaNoirFond,
@@ -445,48 +472,30 @@ fun EcranEnCours(
                                     .padding(horizontal = 3.dp)
                             )
                         }
-                    }
-                }
-
-                Box(
-                    modifier = Modifier.height(tailleLecture),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box {
-                        IconButton(
-                            onClick = {
-                                val modeSuivant = modeLecture.suivant()
-                                onModeLectureChange(modeSuivant)
-                                coroutineScope.launch {
-                                    snackbarHostState.showSnackbar(
-                                        modeSuivant.label,
-                                        duration = SnackbarDuration.Short
-                                    )
-                                }
-                            },
-                            modifier = Modifier.size(tailleControle)
+                        DropdownMenu(
+                            expanded = menuModeOuvert,
+                            onDismissRequest = { menuModeOuvert = false }
                         ) {
-                            Icon(
-                                imageVector = if (modeLecture == ModeLecture.DANS_LORDRE) {
-                                    Icons.AutoMirrored.Filled.CompareArrows
-                                } else {
-                                    Icons.Default.Shuffle
-                                },
-                                contentDescription = "Mode de lecture : ${modeLecture.label}",
-                                tint = KintanaOr,
-                                modifier = Modifier.size(iconeMode)
-                            )
-                        }
-                        if (modeLecture == ModeLecture.SELON_MES_NOTES) {
-                            Icon(
-                                imageVector = Icons.Default.Star,
-                                contentDescription = "Lecture intelligente selon les notes",
-                                tint = KintanaOr,
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .size(14.dp)
-                                    .background(KintanaNoirFond, CircleShape)
-                            )
+                            PlaybackCycleMode.entries.forEach { option ->
+                                DropdownMenuItem(
+                                    text = { Text(option.label) },
+                                    leadingIcon = {
+                                        if (option == modeCombine) {
+                                            Icon(Icons.Default.Check, contentDescription = null, tint = KintanaOr)
+                                        }
+                                    },
+                                    onClick = {
+                                        menuModeOuvert = false
+                                        onPlaybackCycleModeChange(option)
+                                        coroutineScope.launch {
+                                            snackbarHostState.showSnackbar(
+                                                option.label,
+                                                duration = SnackbarDuration.Short
+                                            )
+                                        }
+                                    }
+                                )
+                            }
                         }
                     }
                 }

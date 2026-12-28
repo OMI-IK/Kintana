@@ -2,6 +2,7 @@ package com.omik.myapplication.data.recognition
 
 import android.content.Context
 import android.net.Uri
+import com.omik.myapplication.BuildConfig
 import com.omik.myapplication.data.network.NetworkAccessPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -13,6 +14,43 @@ import java.io.IOException
 import java.net.URL
 import java.util.UUID
 import javax.net.ssl.HttpsURLConnection
+
+/** Fournisseur du jeton Firebase ID du compte KINTANA pour le proxy Cloudflare Groq (modèle Bazary). */
+object GroqAuthBridge {
+    @Volatile
+    var idTokenProvider: (suspend () -> String?)? = null
+}
+
+/** Selected Groq transport target: personal key goes direct, otherwise Cloudflare Worker proxy. */
+data class GroqRoute(
+    val baseUrl: String,
+    val bearerToken: String,
+    val viaProxy: Boolean
+)
+
+/** Pure routing helper mirroring Bazary's GroqClient (no key ever embedded in the APK). */
+object GroqRouting {
+    const val DIRECT_BASE_URL = "https://api.groq.com/openai/v1"
+
+    fun resolve(
+        personalApiKey: String?,
+        proxyUrl: String,
+        firebaseIdToken: String?
+    ): GroqRoute? {
+        val personal = personalApiKey?.trim().orEmpty()
+        if (personal.isNotEmpty()) {
+            return GroqRoute(DIRECT_BASE_URL, personal, viaProxy = false)
+        }
+        val proxy = proxyUrl.trim().trimEnd('/')
+        val token = firebaseIdToken?.trim().orEmpty()
+        if (proxy.isNotEmpty() && token.isNotEmpty()) {
+            return GroqRoute(proxy, token, viaProxy = true)
+        }
+        return null
+    }
+
+    fun isProxyConfigured(proxyUrl: String): Boolean = proxyUrl.trim().startsWith("https://")
+}
 
 /** Result of Groq Whisper transcription + LLM song candidate extraction. */
 sealed class GroqAudioResult {
@@ -136,13 +174,22 @@ class GroqAudioAnalyzer(
 
     fun hasAllowedNetwork(): Boolean = networkPolicy.hasAllowedNetwork()
 
-    suspend fun analyze(uri: Uri, mimeType: String?, apiKey: String): GroqAudioResult =
+    suspend fun analyze(uri: Uri, mimeType: String?, personalApiKey: String?): GroqAudioResult =
         withContext(Dispatchers.IO) {
             currentCoroutineContext().ensureActive()
-            val cleanKey = apiKey.trim()
-            if (cleanKey.isEmpty()) {
-                return@withContext GroqAudioResult.Failure("Ajoutez une clé Groq personnelle dans les réglages.")
-            }
+            val proxyUrl = BuildConfig.GROQ_PROXY_URL
+            val hasPersonalKey = !personalApiKey.isNullOrBlank()
+            val firebaseToken = if (!hasPersonalKey && GroqRouting.isProxyConfigured(proxyUrl)) {
+                GroqAuthBridge.idTokenProvider?.invoke()
+            } else null
+            val route = GroqRouting.resolve(personalApiKey, proxyUrl, firebaseToken)
+                ?: return@withContext GroqAudioResult.Failure(
+                    if (GroqRouting.isProxyConfigured(proxyUrl)) {
+                        "Connectez-vous au Compte KINTANA ou ajoutez une clé Groq personnelle dans les réglages."
+                    } else {
+                        "Ajoutez une clé Groq personnelle dans les réglages."
+                    }
+                )
             val allowedMime = GroqAudioParser.normalizeMime(mimeType)
                 ?: return@withContext GroqAudioResult.Failure("Ce format audio n’est pas accepté par Groq Whisper.")
 
@@ -177,7 +224,7 @@ class GroqAudioAnalyzer(
                     "Aucun réseau autorisé n’est disponible; activez les données mobiles dans les réglages pour les utiliser."
                 )
 
-            val transcriptResult = transcribe(network, audio, allowedMime, cleanKey)
+            val transcriptResult = transcribe(network, audio, allowedMime, route)
             if (transcriptResult is GroqStepResult.Failure) {
                 return@withContext GroqAudioResult.Failure(
                     transcriptResult.message,
@@ -198,7 +245,7 @@ class GroqAudioAnalyzer(
                 )
             }
 
-            when (val guessResult = identifyFromLyrics(network, transcript, cleanKey)) {
+            when (val guessResult = identifyFromLyrics(network, transcript, route)) {
                 is GroqStepResult.Failure -> GroqAudioResult.Failure(
                     guessResult.message,
                     rateLimited = guessResult.rateLimited
@@ -217,7 +264,7 @@ class GroqAudioAnalyzer(
         network: android.net.Network,
         audio: ByteArray,
         mime: String,
-        apiKey: String
+        route: GroqRoute
     ): GroqStepResult {
         val boundary = "----KintanaGroq${UUID.randomUUID().toString().replace("-", "")}"
         val extension = GroqAudioParser.fileExtensionForMime(mime)
@@ -241,10 +288,10 @@ class GroqAudioAnalyzer(
 
         val response = post(
             network = network,
-            url = TRANSCRIPTIONS_URL,
+            url = "${route.baseUrl}/audio/transcriptions",
             contentType = "multipart/form-data; boundary=$boundary",
             body = body,
-            apiKey = apiKey,
+            route = route,
             readTimeoutMs = WHISPER_READ_TIMEOUT_MS,
             label = "Groq Whisper"
         )
@@ -261,7 +308,7 @@ class GroqAudioAnalyzer(
     private suspend fun identifyFromLyrics(
         network: android.net.Network,
         transcript: String,
-        apiKey: String
+        route: GroqRoute
     ): GroqStepResult {
         val excerpt = GroqAudioParser.excerptForPrompt(transcript)
         val messages = org.json.JSONArray()
@@ -286,10 +333,10 @@ class GroqAudioAnalyzer(
 
         val response = post(
             network = network,
-            url = CHAT_COMPLETIONS_URL,
+            url = "${route.baseUrl}/chat/completions",
             contentType = "application/json; charset=UTF-8",
             body = body,
-            apiKey = apiKey,
+            route = route,
             readTimeoutMs = CHAT_READ_TIMEOUT_MS,
             label = "Groq"
         )
@@ -315,7 +362,7 @@ class GroqAudioAnalyzer(
         url: String,
         contentType: String,
         body: ByteArray,
-        apiKey: String,
+        route: GroqRoute,
         readTimeoutMs: Int,
         label: String
     ): GroqStepResult {
@@ -336,7 +383,10 @@ class GroqAudioAnalyzer(
             connection.doOutput = true
             connection.setRequestProperty("Content-Type", contentType)
             connection.setRequestProperty("Accept", "application/json")
-            connection.setRequestProperty("Authorization", "Bearer $apiKey")
+            connection.setRequestProperty("Authorization", "Bearer ${route.bearerToken}")
+            if (route.viaProxy) {
+                connection.setRequestProperty("X-Kintana-Version", BuildConfig.VERSION_CODE.toString())
+            }
             connection.setFixedLengthStreamingMode(body.size)
             connection.outputStream.use { it.write(body) }
             currentCoroutineContext().ensureActive()
@@ -389,8 +439,6 @@ class GroqAudioAnalyzer(
             Return exactly one JSON object with these string-or-null fields: title, artist, album, releaseType.
             Never return lyrics or commentary.
         """.trimIndent()
-        const val TRANSCRIPTIONS_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
-        const val CHAT_COMPLETIONS_URL = "https://api.groq.com/openai/v1/chat/completions"
         const val WHISPER_MODEL = "whisper-large-v3-turbo"
         const val CHAT_MODEL = "llama-3.3-70b-versatile"
         const val MAX_AUDIO_BYTES = 18 * 1024 * 1024

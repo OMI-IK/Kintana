@@ -20,19 +20,21 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.omik.myapplication.ui.i18n.LocalKintanaStrings
@@ -40,7 +42,7 @@ import com.omik.myapplication.ui.theme.KintanaFondEcran
 import com.omik.myapplication.ui.theme.KintanaGrisTexte
 import com.omik.myapplication.ui.theme.KintanaOr
 
-data class NavItem(val label: String, val icon: ImageVector)
+data class NavItem(val tabIndex: Int, val label: String, val icon: ImageVector)
 
 @Composable
 fun KintanaBottomNavBar(
@@ -50,13 +52,14 @@ fun KintanaBottomNavBar(
     modifier: Modifier = Modifier
 ) {
     val strings = LocalKintanaStrings.current
-    val items = listOf(
-        NavItem(strings.navMusic, Icons.Default.MusicNote),
-        NavItem(strings.navVideos, Icons.Default.Movie),
-        NavItem(strings.navRatings, Icons.Default.Star)
-    )
-    val nombreItems = if (videoEnabled) items.size else items.size - 1
-    val indexSelectionne = selectedTab.coerceIn(0, nombreItems - 1)
+    val items = buildList {
+        add(NavItem(0, strings.navHome, Icons.Default.Home))
+        add(NavItem(1, strings.navMusic, Icons.Default.MusicNote))
+        if (videoEnabled) add(NavItem(2, strings.navVideos, Icons.Default.Movie))
+        add(NavItem(3, strings.navRatings, Icons.Default.Star))
+    }
+    val visibleIndex = items.indexOfFirst { it.tabIndex == selectedTab }.takeIf { it >= 0 } ?: 0
+    val nombreItems = items.size
 
     BoxWithConstraints(
         modifier = modifier
@@ -65,7 +68,7 @@ fun KintanaBottomNavBar(
     ) {
         val largeurItem = maxWidth / nombreItems.coerceAtLeast(1)
         val largeurIndicateur = largeurItem * 0.44f
-        val cible = largeurItem * indexSelectionne.toFloat() + (largeurItem - largeurIndicateur) / 2f
+        val cible = largeurItem * visibleIndex.toFloat() + (largeurItem - largeurIndicateur) / 2f
         val decalageIndicateur by animateDpAsState(
             targetValue = cible,
             animationSpec = spring(dampingRatio = 0.82f, stiffness = 420f),
@@ -89,25 +92,24 @@ fun KintanaBottomNavBar(
             horizontalArrangement = Arrangement.SpaceAround,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            items.forEachIndexed { index, item ->
-                if (index == 1 && !videoEnabled) return@forEachIndexed
-                val estSelectionne = index == indexSelectionne
+            items.forEachIndexed { position, item ->
+                val estSelectionne = item.tabIndex == selectedTab
                 val teinte by animateColorAsState(
                     targetValue = if (estSelectionne) KintanaOr else KintanaGrisTexte,
                     animationSpec = spring(stiffness = 420f),
-                    label = "nav-teinte-$index"
+                    label = "nav-teinte-$position"
                 )
                 val echelle by animateFloatAsState(
                     targetValue = if (estSelectionne) 1.12f else 1f,
                     animationSpec = spring(dampingRatio = 0.55f, stiffness = 520f),
-                    label = "nav-echelle-$index"
+                    label = "nav-echelle-$position"
                 )
 
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .clickable { onTabSelected(index) }
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                        .clickable { onTabSelected(item.tabIndex) }
+                        .padding(horizontal = 4.dp, vertical = 4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Icon(
@@ -115,18 +117,20 @@ fun KintanaBottomNavBar(
                         contentDescription = item.label,
                         tint = teinte,
                         modifier = Modifier
-                            .size(24.dp)
+                            .size(23.dp)
                             .graphicsLayer {
                                 scaleX = echelle
                                 scaleY = echelle
                             }
                     )
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.height(3.dp))
                     Text(
                         text = item.label,
                         color = teinte,
-                        fontSize = 11.sp,
-                        fontWeight = if (estSelectionne) FontWeight.Bold else FontWeight.Normal
+                        fontSize = 10.sp,
+                        fontWeight = if (estSelectionne) FontWeight.Bold else FontWeight.Normal,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }

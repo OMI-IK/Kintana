@@ -110,7 +110,9 @@ import com.omik.myapplication.ui.components.KintanaProfileDrawerContent
 import com.omik.myapplication.ui.components.KintanaAccountDialog
 import com.omik.myapplication.ui.components.QueueBottomSheet
 import com.omik.myapplication.ui.QueuePresentation
+import com.omik.myapplication.ui.screens.EcranAccueil
 import com.omik.myapplication.ui.screens.EcranEnCours
+import com.omik.myapplication.ui.screens.EcranAccueil
 import com.omik.myapplication.ui.screens.EcranEnCoursActions
 import com.omik.myapplication.ui.screens.EcranLangue
 import com.omik.myapplication.ui.screens.EcranLecteurVideo
@@ -436,6 +438,7 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
     val sleepTimerRemainingSeconds by viewModel.sleepTimerRemainingSeconds.collectAsState()
 
     val currentTab by viewModel.currentTab.collectAsState()
+    val homeFeed by viewModel.homeFeed.collectAsState()
     val selectedSubTab by viewModel.selectedSubTab.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
     val isNowPlayingExpanded by viewModel.isNowPlayingExpanded.collectAsState()
@@ -476,6 +479,9 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
     val donneesMobilesAutorisees by viewModel.donneesMobilesAutorisees.collectAsState()
     val groqKeyConfigured by viewModel.groqKeyConfigured.collectAsState()
     val geminiKeyConfigured by viewModel.geminiKeyConfigured.collectAsState()
+    LaunchedEffect(accountState.account?.uid) {
+        viewModel.setGroqAccountSignedIn(accountState.account != null)
+    }
     val propositionIdentification by viewModel.propositionIdentification.collectAsState()
     val compteGoogle by viewModel.googleAccountEmail.collectAsState()
     val sauvegardeEnCours by viewModel.sauvegardeEnCours.collectAsState()
@@ -601,7 +607,7 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
     BackHandler(enabled = isNowPlayingExpanded) {
         viewModel.setNowPlayingExpanded(false)
     }
-    BackHandler(enabled = currentTab == 3) {
+    BackHandler(enabled = currentTab == 4) {
         viewModel.fermerParametres()
     }
     BackHandler(enabled = afficherPageLangue) {
@@ -735,7 +741,17 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
                         onBackClick = { afficherPageLangue = false }
                     )
                 } else when (currentTab) {
-                    0 -> EcranMusique(
+                    0 -> EcranAccueil(
+                        feed = homeFeed,
+                        profilePhotoUri = profilePhotoUri,
+                        onOpenSettings = ouvrirTiroirProfil,
+                        onPlaySongs = { liste, index, libelle ->
+                            viewModel.playSongs(liste, index, libelle)
+                        },
+                        onOpenMusicLibrary = { viewModel.selectTab(1) }
+                    )
+
+                    1 -> EcranMusique(
                         songs = songs,
                         selectedSubTab = selectedSubTab,
                         searchQuery = searchQuery,
@@ -776,7 +792,7 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
                         profilePhotoUri = profilePhotoUri
                     )
 
-                    1 -> EcranVideo(
+                    2 -> EcranVideo(
                         videos = videos,
                         resumePositions = videoResumes,
                         onVideoClick = { video, saveHistory -> onOpenVideo(video, VideoOpenMode.PLAY, saveHistory) },
@@ -808,7 +824,7 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
                         onPlayFromStart = { video, saveHistory -> onOpenVideo(video, VideoOpenMode.RESTART, saveHistory) }
                     )
 
-                    2 -> EcranNotes(
+                    3 -> EcranNotes(
                         songs = songs,
                         onSongClick = { viewModel.playSong(it) },
                         onRatingChange = { songId, rating -> viewModel.setRating(songId, rating) },
@@ -827,6 +843,8 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
                         geminiAudioActif = geminiAudioActif,
                         donneesMobilesAutorisees = donneesMobilesAutorisees,
                         groqKeyConfigured = groqKeyConfigured,
+                        groqProxyConfigured = viewModel.groqProxyConfigured,
+                        groqAccountSignedIn = accountState.account != null,
                         geminiKeyConfigured = geminiKeyConfigured,
                         videoModuleEnabled = videoModuleEnabled,
                         totalSongs = statistiquesBibliotheque.totalSongs,
@@ -900,6 +918,7 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
                     },
                     onModeLectureChange = { viewModel.setModeLecture(it) },
                     onCycleRepetition = { viewModel.cyclerModeRepetition() },
+                    onPlaybackCycleModeChange = { viewModel.setPlaybackCycleMode(it) },
                     onQueueClick = { fileOuverte = true },
                     onLireEnsuite = { viewModel.lireEnsuite(it) },
                     onAjouterFile = { viewModel.ajouterFileAttente(it) },
@@ -1138,7 +1157,7 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
     }
 
     val proposition = propositionIdentification
-    if (proposition != null && currentTab != 3 && songMetadonnees == null &&
+    if (proposition != null && currentTab != 4 && songMetadonnees == null &&
         songPourPlaylist == null && songPourParoles == null && !fileOuverte
     ) {
         AlertDialog(

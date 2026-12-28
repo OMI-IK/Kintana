@@ -1,0 +1,13 @@
+{
+  "name": "kintana-groq",
+  "compatibility_date": "2026-12-28",
+  "main": "worker/groq-proxy.js",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": {
+    "logs": {
+      "enabled": true,
+      "invocation_logs": true
+    }
+  }
+}
