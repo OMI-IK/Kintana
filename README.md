@@ -194,7 +194,7 @@ Pour publier une mise à jour, quel que soit le poste utilisé : incrémenter `v
 ### Prochaines étapes convenues
 
 1. **Valider le candidat `1.4.17` sur le ZTE** uniquement après autorisation explicite : localisation de l'accueil et libellé malgache compact. Ne pas installer l'APK candidate ni toucher aux données de l'appareil sans accord.
-2. **Nettoyage automatique tous les 31 jours** : aucune tâche de ce type n'est actuellement présente ou active dans l'application. Le seul travail périodique repéré est la vérification des mises à jour toutes les 15 heures (`UpdateCheckWorker`). Définir précisément quelles données seraient visées avant d'ajouter un nettoyage automatique.
+2. **Examen des chansons notées 0,5★** : l’écran Mes notes affiche une bannière et ouvre l’examen dès qu’au moins un titre porte cette note ; ce n’est pas déclenché par un délai de 31 jours. Le bouton « Supprimer » actuel retire seulement la note de la base KINTANA (note 0), sans supprimer le fichier audio. Aucun nettoyage automatique des fichiers musicaux n’est actif.
 3. **Groq** : effectuer un essai d'inférence de bout en bout avec un morceau dont les métadonnées sont incomplètes ; l'activation du proxy et le consentement ont été constatés, mais aucune inférence réussie n'a encore été confirmée.
 4. **Google** : résoudre le conflit OAuth / `google-services.json` (client Android type 1 absent dans Firebase `kintana-c2d21`) si la connexion Google est souhaitée ; la connexion par e-mail fonctionne.
 5. **Publication** : pousser `main` et publier `v1.4.17` uniquement après validation et nouvel accord explicite.
