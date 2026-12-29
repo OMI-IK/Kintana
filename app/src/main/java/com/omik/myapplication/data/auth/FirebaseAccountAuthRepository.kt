@@ -8,6 +8,7 @@ import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.NoCredentialException
+import com.omik.myapplication.R
 import com.google.android.gms.tasks.Task
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -35,7 +36,10 @@ class FirebaseAccountAuthRepository(context: Context) : AccountAuthRepository {
             ?: FirebaseOptions.fromResource(appContext)?.let { FirebaseApp.initializeApp(appContext, it) }
         app?.let(FirebaseAuth::getInstance)
     }.getOrNull()
-    private val webClientId = resourceString("default_web_client_id")
+    // Référence directe (pas getIdentifier) : sinon le resource shrinker de la
+    // release supprime default_web_client_id, référencé uniquement par son nom.
+    private val webClientId = runCatching { appContext.getString(R.string.default_web_client_id) }
+        .getOrDefault(resourceString("default_web_client_id"))
     private val credentialManager by lazy { CredentialManager.create(appContext) }
     override val configured: Boolean = auth != null
     override val googleConfigured: Boolean = configured && webClientId.isNotBlank()
