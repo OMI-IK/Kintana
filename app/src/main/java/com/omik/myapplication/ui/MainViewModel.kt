@@ -1341,34 +1341,79 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _doubtProposal.value = null
     }
 
-    fun accepterPropositionDoute() {
+    fun accepterPropositionDoute(
+        onRequestMediaStoreWrite: ((IdentifiedMetadataTagWrite) -> Unit)? = null
+    ) {
         val proposal = _doubtProposal.value ?: return
         _doubtProposal.value = null
         preferences.markDoubtSongVerified(proposal.songId)
         viewModelScope.launch {
+            val song = (_songs.value + _queue.value + listOfNotNull(_currentSong.value))
+                .firstOrNull { it.id == proposal.songId }
             val ancien = db.getAllMetadataOverrides()[proposal.songId]
+            val nouveauTitre = proposal.proposedTitle.trim()
+            val nouvelArtiste = proposal.proposedArtist.trim()
+            val nouvelAlbum = proposal.proposedAlbum.trim()
+            val nouveauGenre = proposal.proposedGenre.trim()
+
+            // 1. Sauvegarde locale immédiate + mise à jour instantanée de l'UI.
             db.setMetadataOverride(
                 songId = proposal.songId,
-                title = proposal.proposedTitle.trim(),
-                artist = proposal.proposedArtist.trim(),
-                album = proposal.proposedAlbum.trim(),
-                genre = proposal.proposedGenre.trim(),
+                title = nouveauTitre,
+                artist = nouvelArtiste,
+                album = nouvelAlbum,
+                genre = nouveauGenre,
                 coverPath = ancien?.coverPath
             )
             val transformer: (Song) -> Song = {
                 if (it.id == proposal.songId) it.copy(
-                    title = proposal.proposedTitle.trim(),
-                    titleManuallyEdited = true,
-                    artist = proposal.proposedArtist.trim(),
-                    album = proposal.proposedAlbum.trim(),
-                    genre = proposal.proposedGenre.trim()
+                    title = nouveauTitre,
+                    titleManuallyEdited = nouveauTitre != proposal.currentTitle.trim() || it.titleManuallyEdited,
+                    artist = nouvelArtiste,
+                    album = nouvelAlbum,
+                    genre = nouveauGenre
                 ) else it
             }
             _songs.value = _songs.value.map(transformer)
             _queue.value = _queue.value.map(transformer)
             _songsPlaylistSelectionnee.value = _songsPlaylistSelectionnee.value.map(transformer)
             _currentSong.value = _currentSong.value?.let(transformer)
-            _uiMessages.tryEmit("Correction appliquée pour « ${proposal.proposedTitle.trim()} » (${proposal.source} · ${proposal.confidence}).")
+            _uiMessages.tryEmit("Correction appliquée dans KINTANA : « $nouveauTitre » (${proposal.source} · ${proposal.confidence}).")
+
+            // 2. Écriture réelle des tags dans le fichier audio (et renommage si le titre a changé).
+            if (song != null) {
+                val tagWrite = IdentifiedMetadataTagWrite(
+                    songId = song.id,
+                    title = nouveauTitre,
+                    artist = nouvelArtiste,
+                    album = nouvelAlbum,
+                    genre = nouveauGenre,
+                    sourcePath = song.path,
+                    contentUri = song.contentUri,
+                    artworkPath = ancien?.coverPath,
+                    renameFileToTitle = nouveauTitre.isNotEmpty() && nouveauTitre != song.title.trim()
+                )
+                val sourceFile = song.path?.let(::File)
+                val canWriteDirectly = sourceFile != null && sourceFile.isFile && sourceFile.canRead() &&
+                    sourceFile.canWrite() && sourceFile.parentFile?.canWrite() == true
+                val mustRequestMediaStorePermission = MediaStoreWritePermission.isRequired(
+                    Build.VERSION.SDK_INT,
+                    tagWrite.contentUri?.scheme,
+                    tagWrite.contentUri?.authority
+                )
+                if ((!canWriteDirectly || mustRequestMediaStorePermission) && onRequestMediaStoreWrite != null) {
+                    onRequestMediaStoreWrite(tagWrite)
+                    return@launch
+                }
+                val resultatEcriture = ecrireTagsIdentifies(tagWrite, allowMediaStoreWrite = false)
+                val changements = buildList {
+                    if (nouveauTitre != proposal.currentTitle.trim()) add("titre")
+                    if (nouvelArtiste != proposal.currentArtist.trim()) add("artiste")
+                    if (nouvelAlbum != proposal.currentAlbum.trim()) add("album")
+                    if (nouveauGenre != proposal.currentGenre.trim()) add("genre")
+                }.joinToString(", ").ifBlank { "métadonnées" }
+                _uiMessages.tryEmit(messageEcritureIdentification(resultatEcriture, changements, ""))
+            }
         }
     }
 
@@ -1394,54 +1439,109 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 hasExplicitAlbum = !ancien?.album.isNullOrBlank(),
                 hasExplicitGenre = !ancien?.genre.isNullOrBlank()
             )
-            val titre = update.title
-            val artiste = update.artist
-            val album = update.album
-            val genreUpdate = update.genre
+            // L'utilisateur vient de cliquer explicitement sur une suggestion affichée :
+            // appliquer aussi tout champ utile (« != Inconnu ») qui diffère de la chanson
+            // actuelle, sinon le clic paraît ne rien changer.
+            fun usefulOrNull(value: String?): String? = value?.trim()
+                ?.takeIf { it.isNotEmpty() && !it.equals("Inconnu", ignoreCase = true) }
+
+            val titre = update.title ?: usefulOrNull(suggestion.title)
+                ?.takeIf { it != song.title.trim() }
+            val artiste = update.artist ?: usefulOrNull(suggestion.artist)
+                ?.takeIf { it != song.artist.trim() }
+            val album = update.album ?: usefulOrNull(suggestion.releaseGroup)
+                ?.takeIf { it != song.album.trim() }
+            val genreUpdate = update.genre ?: usefulOrNull(suggestion.genre)
+                ?.takeIf { it != song.genre.trim() }
 
             val anciennePochetteExiste = ancien?.coverPath?.let { File(it).isFile } == true
             val pochetteManquante = song.albumArtUri == null && !anciennePochetteExiste
+
+            if (titre == null && artiste == null && album == null && genreUpdate == null &&
+                (!pochetteManquante || suggestion.releaseGroupMbid == null)
+            ) {
+                preferences.markDoubtSongVerified(song.id)
+                _uiMessages.tryEmit("Aucune information différente à appliquer; vos données existantes sont conservées.")
+                return@launch
+            }
+
+            // 1. Enregistrer et mettre à jour l'interface IMMÉDIATEMENT (sans attendre le téléchargement réseau de pochette).
+            val titreFinal = titre ?: song.title
+            val artisteFinal = artiste ?: song.artist
+            val albumFinal = album ?: song.album
+            val genreFinal = genreUpdate ?: song.genre
+            val cheminPochetteInitial = ancien?.coverPath
+
+            if (titre != null || artiste != null || album != null || genreUpdate != null) {
+                db.setMetadataOverride(
+                    songId = song.id,
+                    title = titre ?: ancien?.title,
+                    artist = artiste ?: ancien?.artist,
+                    album = album ?: ancien?.album,
+                    genre = genreUpdate ?: ancien?.genre,
+                    coverPath = cheminPochetteInitial
+                )
+                val transformer: (Song) -> Song = {
+                    if (it.id == song.id) it.copy(
+                        title = titreFinal,
+                        titleManuallyEdited = titre != null || it.titleManuallyEdited,
+                        artist = artisteFinal,
+                        album = albumFinal,
+                        genre = genreFinal
+                    ) else it
+                }
+                _songs.value = _songs.value.map(transformer)
+                _queue.value = _queue.value.map(transformer)
+                _songsPlaylistSelectionnee.value = _songsPlaylistSelectionnee.value.map(transformer)
+                _currentSong.value = _currentSong.value?.let(transformer)
+                preferences.markDoubtSongVerified(song.id)
+            }
+
+            val changements = buildList {
+                if (titre != null) add("titre")
+                if (artiste != null) add("artiste")
+                if (album != null) add("album")
+                if (genreUpdate != null) add("genre")
+            }
+            if (changements.isNotEmpty()) {
+                _uiMessages.tryEmit("Mis à jour dans KINTANA : ${changements.joinToString(", ")}.")
+            }
+
+            // 2. Télécharger la pochette ensuite, sans bloquer la mise à jour du texte à l'écran.
             val telechargementPochette = if (pochetteManquante) {
                 suggestion.releaseGroupMbid?.let { coverArtArchive.downloadFront(it) }
             } else null
             val nouvellePochette = telechargementPochette?.let { enregistrerPochetteIdentifiee(song.id, it) }
+            val cheminPochette = nouvellePochette ?: cheminPochetteInitial
 
-            if (titre == null && artiste == null && album == null && genreUpdate == null && nouvellePochette == null) {
-                _uiMessages.tryEmit("Aucune information manquante n’a pu être complétée; vos données existantes sont conservées.")
-                return@launch
+            if (nouvellePochette != null) {
+                db.setMetadataOverride(
+                    songId = song.id,
+                    title = titre ?: ancien?.title,
+                    artist = artiste ?: ancien?.artist,
+                    album = album ?: ancien?.album,
+                    genre = genreUpdate ?: ancien?.genre,
+                    coverPath = nouvellePochette
+                )
+                val coverUri = Uri.fromFile(File(nouvellePochette))
+                val coverTransformer: (Song) -> Song = {
+                    if (it.id == song.id) it.copy(
+                        coverPath = nouvellePochette,
+                        albumArtUri = coverUri
+                    ) else it
+                }
+                _songs.value = _songs.value.map(coverTransformer)
+                _queue.value = _queue.value.map(coverTransformer)
+                _songsPlaylistSelectionnee.value = _songsPlaylistSelectionnee.value.map(coverTransformer)
+                _currentSong.value = _currentSong.value?.let(coverTransformer)
             }
-
-            val cheminPochette = nouvellePochette ?: ancien?.coverPath
-            db.setMetadataOverride(
-                songId = song.id,
-                title = titre ?: ancien?.title,
-                artist = artiste ?: ancien?.artist,
-                album = album ?: ancien?.album,
-                genre = genreUpdate ?: ancien?.genre,
-                coverPath = cheminPochette
-            )
-            val transformer: (Song) -> Song = {
-                if (it.id == song.id) it.copy(
-                    title = titre ?: it.title,
-                    titleManuallyEdited = titre != null || it.titleManuallyEdited,
-                    artist = artiste ?: it.artist,
-                    album = album ?: it.album,
-                    genre = genreUpdate ?: it.genre,
-                    coverPath = nouvellePochette ?: it.coverPath,
-                    albumArtUri = nouvellePochette?.let { path -> Uri.fromFile(File(path)) } ?: it.albumArtUri
-                ) else it
-            }
-            _songs.value = _songs.value.map(transformer)
-            _queue.value = _queue.value.map(transformer)
-            _songsPlaylistSelectionnee.value = _songsPlaylistSelectionnee.value.map(transformer)
-            _currentSong.value = _currentSong.value?.let(transformer)
 
             val tagWrite = IdentifiedMetadataTagWrite(
                 songId = song.id,
-                title = titre ?: song.title,
-                artist = artiste ?: song.artist,
-                album = album ?: song.album,
-                genre = genreUpdate ?: song.genre,
+                title = titreFinal,
+                artist = artisteFinal,
+                album = albumFinal,
+                genre = genreFinal,
                 sourcePath = song.path,
                 contentUri = song.contentUri,
                 artworkPath = cheminPochette,
@@ -1462,14 +1562,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             val resultatEcriture = ecrireTagsIdentifies(tagWrite, allowMediaStoreWrite = false)
-            val changements = buildList {
-                if (titre != null) add("titre")
-                if (artiste != null) add("artiste")
-                if (album != null) add("album")
-                if (genreUpdate != null) add("genre")
-                if (nouvellePochette != null) add("pochette")
-            }
-            val description = changements.joinToString(", ")
+            val changementsFinaux = if (nouvellePochette != null) changements + "pochette" else changements
+            val description = changementsFinaux.joinToString(", ").ifBlank { "métadonnées" }
             val notePochette = if (pochetteManquante && nouvellePochette == null) {
                 " La pochette n’a pas pu être récupérée (réseau autorisé ou image indisponible)."
             } else ""

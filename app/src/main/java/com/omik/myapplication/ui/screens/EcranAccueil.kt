@@ -46,11 +46,18 @@ import androidx.compose.ui.unit.sp
 import java.util.Locale
 import coil.compose.AsyncImage
 import com.omik.myapplication.data.model.Song
+import com.omik.myapplication.data.model.Video
 import com.omik.myapplication.data.online.OnlineSuggestion
+import com.omik.myapplication.data.video.VideoProgress
+import com.omik.myapplication.data.video.videoProgressFraction
 import com.omik.myapplication.engine.HomeFeed
 import com.omik.myapplication.engine.HomeMix
 import com.omik.myapplication.engine.HomeMixAccent
 import com.omik.myapplication.engine.HomeQuickPick
+import com.omik.myapplication.engine.HomeVideoRecommendationEngine
+import com.omik.myapplication.engine.HomeVideoSuggestion
+import com.omik.myapplication.engine.VideoSuggestionReason
+import com.omik.myapplication.ui.components.AnimatedVideoPreviewThumbnail
 import com.omik.myapplication.ui.components.FastScrollLazyColumn as LazyColumn
 import com.omik.myapplication.ui.components.KintanaProfileAvatar
 import com.omik.myapplication.ui.components.LocalKintanaBottomPadding
@@ -87,6 +94,13 @@ fun EcranAccueil(
     onToggleExtrait: (OnlineSuggestion) -> Unit = {},
     onOpenSuggestion: (OnlineSuggestion) -> Unit = {},
     communityRecommendations: List<Song> = emptyList(),
+    videos: List<Video> = emptyList(),
+    videoResumes: List<VideoProgress> = emptyList(),
+    recentVideoIds: List<Long> = emptyList(),
+    favoriteVideoIds: List<Long> = emptyList(),
+    videoModuleEnabled: Boolean = true,
+    onVideoClick: (Video) -> Unit = {},
+    onOpenVideosTab: () -> Unit = {},
 ) {
     val strings = LocalKintanaStrings.current
     val resolvedUserName = displayName.trim().ifBlank { strings.defaultProfileName }
@@ -321,6 +335,28 @@ fun EcranAccueil(
                         onPlaySongs(communityRecommendations, index, "Découverte en ligne")
                     },
                 )
+            }
+        }
+
+        if (filtre == 0 && videoModuleEnabled && videos.isNotEmpty()) {
+            item(key = "home-videos") {
+                val (resumeList, suggestedList) = remember(videos, videoResumes, recentVideoIds, favoriteVideoIds) {
+                    HomeVideoRecommendationEngine.build(
+                        videos = videos,
+                        resumePositions = videoResumes,
+                        recentVideoIds = recentVideoIds,
+                        favoriteVideoIds = favoriteVideoIds
+                    )
+                }
+                if (resumeList.isNotEmpty() || suggestedList.isNotEmpty()) {
+                    Spacer(Modifier.height(20.dp))
+                    HomeVideosSection(
+                        resumeVideos = resumeList,
+                        suggestions = suggestedList,
+                        onVideoClick = onVideoClick,
+                        onSeeAll = onOpenVideosTab
+                    )
+                }
             }
         }
 
@@ -752,6 +788,139 @@ private fun MixCarouselSection(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun HomeVideosSection(
+    resumeVideos: List<HomeVideoSuggestion>,
+    suggestions: List<HomeVideoSuggestion>,
+    onVideoClick: (Video) -> Unit,
+    onSeeAll: () -> Unit,
+) {
+    Column {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier.width(4.dp).height(18.dp).clip(RoundedCornerShape(2.dp)).background(KintanaOr),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = if (resumeVideos.isNotEmpty()) "Reprendre la vidéo & suggestions" else "Vidéos",
+                    color = KintanaBlanc,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Text(
+                text = "Tout voir",
+                color = KintanaTurquoise,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.clickable(onClick = onSeeAll),
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        val itemsList = (resumeVideos + suggestions).distinctBy { it.video.id }
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            items(itemsList, key = { "home-video-${it.video.id}" }) { item ->
+                HomeVideoCard(item = item, onClick = { onVideoClick(item.video) })
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeVideoCard(
+    item: HomeVideoSuggestion,
+    onClick: () -> Unit,
+) {
+    val video = item.video
+    val progressFraction = videoProgressFraction(item.positionMs, video.durationMs)
+    val badgeColor = when (item.reason) {
+        VideoSuggestionReason.RESUME -> KintanaOr
+        VideoSuggestionReason.NEXT_EPISODE -> KintanaTurquoise
+        else -> Color(0xFF3A4454)
+    }
+    val badgeTextColor = when (item.reason) {
+        VideoSuggestionReason.RESUME, VideoSuggestionReason.NEXT_EPISODE -> KintanaNoirFond
+        else -> KintanaBlanc
+    }
+    Column(
+        modifier = Modifier
+            .width(196.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(KintanaNoirSurface)
+            .border(1.dp, KintanaNoirBordure, RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(8.dp),
+    ) {
+        Box(modifier = Modifier.fillMaxWidth().aspectRatio(16f / 10f)) {
+            AnimatedVideoPreviewThumbnail(
+                video = video,
+                modifier = Modifier.fillMaxSize(),
+            )
+            Text(
+                text = item.reason.label,
+                color = badgeTextColor,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(6.dp)
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(badgeColor.copy(alpha = 0.92f))
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+            )
+            if (video.durationMs > 0L) {
+                val seconds = (video.durationMs / 1000L).coerceAtLeast(0L)
+                Text(
+                    text = String.format(Locale.US, "%d:%02d", seconds / 60L, seconds % 60L),
+                    color = Color.White,
+                    fontSize = 10.sp,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Color.Black.copy(alpha = 0.72f))
+                        .padding(horizontal = 5.dp, vertical = 2.dp),
+                )
+            }
+            if (progressFraction > 0f) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .background(Color.Black.copy(alpha = 0.45f))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(progressFraction)
+                            .height(3.dp)
+                            .background(KintanaOr)
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = video.title,
+            color = KintanaBlanc,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

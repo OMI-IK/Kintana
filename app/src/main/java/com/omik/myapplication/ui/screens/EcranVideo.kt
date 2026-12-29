@@ -283,17 +283,6 @@ fun EcranVideo(
         },
         content = { bodyModifier ->
             Column(modifier = bodyModifier.background(KintanaFondEcran).padding(horizontal = 16.dp)) {
-                        if (resumeVideos.isNotEmpty()) {
-            Text("Reprendre", color = KintanaBlanc, fontWeight = FontWeight.Bold, fontSize = 17.sp, modifier = Modifier.padding(top = 6.dp, bottom = 8.dp))
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                items(resumeVideos, key = { it.id }) { video ->
-                    VideoCard(video, progressById[video.id]?.positionMs ?: 0L,
-                        { onVideoClick(video, !incognito) }, { selectedMenuVideo = video }, Modifier.width(155.dp))
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-        }
-
         val bottomListPadding = computeListBottomPadding(LocalKintanaBottomPadding.current)
         if (viewMode == MediaViewMode.GRILLE) {
             LazyVerticalGrid(columns = GridCells.Fixed(2), modifier = Modifier.weight(1f), contentPadding = PaddingValues(bottom = bottomListPadding), horizontalArrangement = Arrangement.spacedBy(9.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {

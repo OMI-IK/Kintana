@@ -870,7 +870,14 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
                                         activity?.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                                     }
                                 }
-                            }
+                            },
+                            videos = videos,
+                            videoResumes = videoResumes,
+                            recentVideoIds = recentVideoIds,
+                            favoriteVideoIds = favoriteVideoIds,
+                            videoModuleEnabled = videoModuleEnabled,
+                            onVideoClick = { video -> onOpenVideo(video, VideoOpenMode.PLAY, true) },
+                            onOpenVideosTab = { viewModel.selectTab(2) }
                         )
                     }
 
@@ -1254,7 +1261,7 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
             title = { Text("Morceau identifié ?") },
             text = {
                 Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
-                    Text("Pour « ${proposition.titreActuel} », choisissez une proposition à vérifier. Une chanson peut figurer sur plusieurs disques. Seuls les champs incomplets seront complétés. KINTANA les enregistre d’abord localement, puis essaie d’écrire et de vérifier les tags du fichier; si le titre change, elle tente aussi de renommer le fichier. Android peut demander une autorisation. Si l’accès est refusé ou le format incompatible, les corrections restent dans KINTANA et le fichier n’est pas modifié.")
+                    Text("Pour « ${proposition.titreActuel} », touchez une proposition pour l’appliquer immédiatement à la chanson. KINTANA l’enregistre d’abord localement, puis essaie d’écrire et de vérifier les tags du fichier; si le titre change, elle tente aussi de renommer le fichier. Android peut demander une autorisation. Si l’accès est refusé ou le format incompatible, les corrections restent dans KINTANA et le fichier n’est pas modifié.")
                     Text("Source : ${proposition.sourceLabel}. ${proposition.explication}")
                     proposition.suggestions.forEachIndexed { index, suggestion ->
                         val type = when (suggestion.releaseGroupType) {
@@ -1493,7 +1500,40 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
                 }
             },
             confirmButton = {
-                TextButton(onClick = { viewModel.accepterPropositionDoute() }) {
+                TextButton(onClick = {
+                    viewModel.accepterPropositionDoute { request ->
+                        val mediaUri = request.contentUri?.takeIf {
+                            it.scheme == "content" && it.authority == "media"
+                        }
+                        val mustRequestPermission = MediaStoreWritePermission.isRequired(
+                            Build.VERSION.SDK_INT,
+                            mediaUri?.scheme,
+                            mediaUri?.authority
+                        )
+                        val writeRequest = if (mustRequestPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            activity?.let { currentActivity ->
+                                runCatching {
+                                    MediaStore.createWriteRequest(currentActivity.contentResolver, listOf(mediaUri!!))
+                                }.getOrNull()
+                            }
+                        } else null
+
+                        if (writeRequest != null) {
+                            pendingIdentifiedTagWrite = request
+                            val launched = runCatching {
+                                mediaStoreWriteLauncher.launch(
+                                    IntentSenderRequest.Builder(writeRequest.intentSender).build()
+                                )
+                            }.isSuccess
+                            if (!launched) {
+                                pendingIdentifiedTagWrite = null
+                                viewModel.ecrireTagsIdentification(request, allowMediaStoreWrite = false)
+                            }
+                        } else {
+                            viewModel.ecrireTagsIdentification(request, allowMediaStoreWrite = false)
+                        }
+                    }
+                }) {
                     Text("Accepter", color = KintanaOr, fontWeight = FontWeight.Bold)
                 }
             },
