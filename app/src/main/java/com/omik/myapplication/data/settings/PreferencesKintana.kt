@@ -35,8 +35,20 @@ class PreferencesKintana(context: Context) {
     private val networkPrefs = context.applicationContext
         .getSharedPreferences(NOM_FICHIER_RESEAU, Context.MODE_PRIVATE)
 
-    private val _googleAccountEmail = MutableStateFlow(prefs.getString(CLE_COMPTE_GOOGLE, null))
-    val googleAccountEmail: StateFlow<String?> = _googleAccountEmail.asStateFlow()
+    // Assistant affiché une seule fois après la mise à jour (voir ONBOARDING_VERSION).
+    private val _onboardingSeenVersion = MutableStateFlow(prefs.getInt(CLE_ONBOARDING_SEEN, 0))
+    val onboardingSeenVersion: StateFlow<Int> = _onboardingSeenVersion.asStateFlow()
+
+    // Consentements cloud : synchro privée Firestore et partage communautaire (notes + titres seulement).
+    // Locaux à cet appareil, jamais copiés dans les préférences synchronisées.
+    private val _cloudSyncActif = MutableStateFlow(prefs.getBoolean(CLE_CLOUD_SYNC, false))
+    val cloudSyncActif: StateFlow<Boolean> = _cloudSyncActif.asStateFlow()
+
+    private val _partageCommunauteActif = MutableStateFlow(prefs.getBoolean(CLE_PARTAGE_COMMUNAUTE, false))
+    val partageCommunauteActif: StateFlow<Boolean> = _partageCommunauteActif.asStateFlow()
+
+    private val _derniereSynchroMs = MutableStateFlow(prefs.getLong(CLE_DERNIERE_SYNCHRO, 0L))
+    val derniereSynchroMs: StateFlow<Long> = _derniereSynchroMs.asStateFlow()
 
     private val _profileDisplayName = MutableStateFlow(prefs.getString(CLE_PROFILE_DISPLAY_NAME, "").orEmpty())
     val profileDisplayName: StateFlow<String> = _profileDisplayName.asStateFlow()
@@ -112,13 +124,24 @@ class PreferencesKintana(context: Context) {
         decouvertePrioritaire = _decouvertePrioritaire.value
     )
 
-    /** Seule l'identité affichable est conservée; aucun jeton ni donnée OAuth n'est stocké. */
-    fun setGoogleAccountEmail(email: String?) {
-        val normalized = email?.trim()?.takeIf { it.isNotEmpty() }
-        prefs.edit().apply {
-            if (normalized == null) remove(CLE_COMPTE_GOOGLE) else putString(CLE_COMPTE_GOOGLE, normalized)
-        }.apply()
-        _googleAccountEmail.value = normalized
+    fun setOnboardingSeenVersion(version: Int) {
+        prefs.edit().putInt(CLE_ONBOARDING_SEEN, version).apply()
+        _onboardingSeenVersion.value = version
+    }
+
+    fun setCloudSyncActif(actif: Boolean) {
+        prefs.edit().putBoolean(CLE_CLOUD_SYNC, actif).apply()
+        _cloudSyncActif.value = actif
+    }
+
+    fun setPartageCommunauteActif(actif: Boolean) {
+        prefs.edit().putBoolean(CLE_PARTAGE_COMMUNAUTE, actif).apply()
+        _partageCommunauteActif.value = actif
+    }
+
+    fun setDerniereSynchroMs(ms: Long) {
+        prefs.edit().putLong(CLE_DERNIERE_SYNCHRO, ms).apply()
+        _derniereSynchroMs.value = ms
     }
 
     fun setProfileDisplayName(name: String) {
@@ -407,7 +430,11 @@ class PreferencesKintana(context: Context) {
         private const val CLE_PONDERATION = "ponderation_notes"
         private const val CLE_ANTI_REPETITION = "anti_repetition"
         private const val CLE_DECOUVERTE = "decouverte_prioritaire"
-        private const val CLE_COMPTE_GOOGLE = "google_account_email"
+        private const val CLE_ONBOARDING_SEEN = "onboarding_seen_version"
+        private const val CLE_CLOUD_SYNC = "cloud_sync_actif"
+        private const val CLE_PARTAGE_COMMUNAUTE = "partage_communaute_actif"
+        private const val CLE_DERNIERE_SYNCHRO = "derniere_synchro_ms"
+        const val ONBOARDING_VERSION = 2
         private const val CLE_PROFILE_DISPLAY_NAME = "profile_display_name"
         private const val CLE_PROFILE_PHOTO_URI = "profile_photo_uri"
         private const val CLE_IDENTIFICATION_AUTO = "identification_auto_wifi"

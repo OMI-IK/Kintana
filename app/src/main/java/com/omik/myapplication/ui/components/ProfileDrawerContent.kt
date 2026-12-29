@@ -82,20 +82,17 @@ fun KintanaProfileAvatar(
 fun KintanaProfileDrawerContent(
     displayName: String,
     photoUri: String?,
-    driveEmail: String?,
     accountEmail: String?,
-    backupInProgress: Boolean,
     appVersion: String,
     onEditProfile: () -> Unit,
     onAccount: () -> Unit,
-    onDriveBackup: () -> Unit,
     onSettings: () -> Unit,
     onNotifications: () -> Unit,
     onLanguage: () -> Unit,
     onHelp: () -> Unit,
     onPrivacy: () -> Unit,
     onAbout: () -> Unit,
-    onDisconnectDrive: () -> Unit,
+    onOnboarding: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val strings = LocalKintanaStrings.current
@@ -146,14 +143,11 @@ fun KintanaProfileDrawerContent(
         ) {
             ProfileMenuRow(
                 icon = Icons.Default.Cloud,
-                title = strings.driveAccountTitle,
-                subtitle = when {
-                    backupInProgress -> strings.driveBackupInProgress
-                    driveEmail != null -> strings.driveConnectedSubtitle
-                    else -> strings.driveConfigureSubtitle
-                },
-                onClick = onDriveBackup
+                title = strings.cloudAccountTitle,
+                subtitle = if (accountEmail != null) strings.cloudConnectedSubtitle else strings.cloudConfigureSubtitle,
+                onClick = onAccount
             )
+            ProfileMenuRow(Icons.Default.Help, strings.onboardingTitle, strings.cloudConfigureSubtitle, onOnboarding)
             ProfileMenuRow(Icons.Default.Person, strings.kintanaAccountTitle, accountEmail ?: strings.kintanaAccountSubtitle, onAccount)
             ProfileMenuRow(Icons.Default.Settings, strings.settingsTitle, strings.settingsSubtitle, onSettings)
             ProfileMenuRow(Icons.Default.Notifications, strings.notificationsTitle, strings.notificationsSubtitle, onNotifications)
@@ -161,24 +155,6 @@ fun KintanaProfileDrawerContent(
             ProfileMenuRow(Icons.Default.Help, strings.helpTitle, strings.helpSubtitle, onHelp)
             ProfileMenuRow(Icons.Default.Shield, strings.privacyTitle, strings.privacySubtitle, onPrivacy)
             ProfileMenuRow(Icons.Default.Info, strings.aboutTitle, "${strings.versionPrefix} $appVersion", onAbout, showDivider = false)
-        }
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .border(1.dp, KintanaRougeSuppression.copy(alpha = 0.75f), RoundedCornerShape(16.dp))
-                .clickable(onClick = onDisconnectDrive)
-                .padding(horizontal = 16.dp, vertical = 13.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(Icons.Default.Logout, contentDescription = null, tint = KintanaRougeSuppression)
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(strings.disconnectDriveTitle, color = KintanaRougeSuppression, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                Text(if (driveEmail == null) strings.disconnectDriveNone else strings.disconnectDriveAction, color = KintanaGrisTexte, fontSize = 11.sp)
-            }
-            Icon(Icons.Default.ChevronRight, contentDescription = null, tint = KintanaGrisTexte)
         }
 
         Row(

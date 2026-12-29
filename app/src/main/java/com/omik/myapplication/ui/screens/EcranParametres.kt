@@ -109,13 +109,16 @@ fun EcranParametres(
     onDeleteGeminiKey: () -> Unit,
     onRefresh: () -> Unit,
     onBackClick: () -> Unit,
-    compteGoogle: String?,
-    sauvegardeEnCours: Boolean,
-    messageSauvegarde: String?,
-    onConnexionGoogle: () -> Unit,
-    onDeconnexionGoogle: () -> Unit,
-    onSauvegarderDrive: () -> Unit,
-    onRestaurerDrive: () -> Unit,
+    compteKintanaEmail: String? = null,
+    synchronisationEnCours: Boolean = false,
+    messageSynchro: String? = null,
+    derniereSynchroMs: Long = 0L,
+    cloudSyncActif: Boolean = false,
+    partageCommunauteActif: Boolean = false,
+    onCloudSyncChange: (Boolean) -> Unit = {},
+    onPartageCommunauteChange: (Boolean) -> Unit = {},
+    onSynchroniserMaintenant: () -> Unit = {},
+    onOpenAssistant: () -> Unit = {},
     onCheckUpdate: () -> Unit = {},
     decouverteEnLigneActif: Boolean = false,
     onDecouverteEnLigneChange: (Boolean) -> Unit = {},
@@ -125,7 +128,6 @@ fun EcranParametres(
     val strings = LocalKintanaStrings.current
     val whatsNew = remember { WhatsNewRepository.load(context) }
     var afficherNouveautes by remember { mutableStateOf(false) }
-    var confirmerRestauration by remember { mutableStateOf(false) }
     var confirmerIdentification by remember { mutableStateOf(false) }
     var confirmerGroq by remember { mutableStateOf(false) }
     var confirmerGemini by remember { mutableStateOf(false) }
@@ -153,24 +155,6 @@ fun EcranParametres(
             },
             dismissButton = {
                 TextButton(onClick = { confirmerIdentification = false }) { Text("Annuler") }
-            }
-        )
-    }
-    if (confirmerRestauration) {
-        AlertDialog(
-            onDismissRequest = { confirmerRestauration = false },
-            title = { Text("Restaurer la sauvegarde ?") },
-            text = {
-                Text("Les réglages de la sauvegarde remplaceront ceux de cet appareil. Les notes déjà présentes seront conservées ; les morceaux introuvables ne seront pas modifiés.")
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmerRestauration = false
-                    onRestaurerDrive()
-                }) { Text("Restaurer") }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmerRestauration = false }) { Text("Annuler") }
             }
         )
     }
@@ -575,7 +559,7 @@ fun EcranParametres(
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = when {
-                    groqKeyConfigured -> "Clé personnelle chiffrée active (appel direct vers Groq, exclue de Drive)."
+                    groqKeyConfigured -> "Clé personnelle chiffrée active (appel direct vers Groq, jamais synchronisée)."
                     groqProxyConfigured && groqAccountSignedIn -> "Proxy KINTANA actif via votre compte connecté (aucune clé à saisir)."
                     groqProxyConfigured -> "Connectez-vous au Compte KINTANA pour utiliser le proxy Groq, ou saisissez une clé personnelle."
                     else -> "Ajoutez votre clé GroqCloud pour transcrire et identifier rapidement les morceaux chantés."
@@ -622,7 +606,7 @@ fun EcranParametres(
             Text("Gemini facultatif (secours)", color = KintanaBlanc, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = if (geminiKeyConfigured) "Une clé personnelle est chiffrée sur cet appareil. Elle n’est pas sauvegardée dans Drive." else "Ajoutez votre clé personnelle pour activer le secours audio Gemini (ex. instrumentaux).",
+                text = if (geminiKeyConfigured) "Une clé personnelle est chiffrée sur cet appareil. Elle n’est jamais synchronisée." else "Ajoutez votre clé personnelle pour activer le secours audio Gemini (ex. instrumentaux).",
                 color = KintanaGrisTexte,
                 fontSize = 11.sp
             )
@@ -648,51 +632,52 @@ fun EcranParametres(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        Section("Compte et sauvegarde") {
+        Section("Compte KINTANA et synchronisation") {
             Text(
-                text = compteGoogle?.let { "Compte choisi : $it" } ?: "Aucun compte Google choisi",
+                text = compteKintanaEmail?.let { "Compte : $it" } ?: "Aucun compte KINTANA connecté (mode local uniquement).",
                 color = KintanaBlanc,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.SemiBold
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "La lecture et vos données restent disponibles hors ligne. Sauvegardez manuellement vos notes et réglages dans l'espace privé de l'application sur Google Drive. Les morceaux, playlists et paroles ne sont pas inclus.",
+                text = "Avec un compte KINTANA (e-mail ou Google) et votre accord, notes, écoutes, playlists, paroles, métadonnées corrigées, catégories et préférences sont sauvegardées dans Firestore et restaurées sur vos autres appareils. SQLite reste le cache hors ligne. Les fichiers audio, chemins et clés API ne sont jamais envoyés. Si vous partagez vos notes et titres avec la famille, KINTANA calcule sur l’appareil des recommandations communes (jamais vos e-mails ni vos paroles).",
                 color = KintanaGrisTexte,
                 fontSize = 12.sp
             )
             Spacer(modifier = Modifier.height(8.dp))
-            if (compteGoogle == null) {
-                Button(
-                    onClick = onConnexionGoogle,
-                    enabled = !sauvegardeEnCours,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = KintanaOr, contentColor = KintanaNoirFond)
-                ) { Text("Se connecter avec Google") }
-            } else {
-                Button(
-                    onClick = onSauvegarderDrive,
-                    enabled = !sauvegardeEnCours,
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = ButtonDefaults.buttonColors(containerColor = KintanaOr, contentColor = KintanaNoirFond)
-                ) { Text("Sauvegarder maintenant") }
-                TextButton(
-                    onClick = { confirmerRestauration = true },
-                    enabled = !sauvegardeEnCours,
-                    modifier = Modifier.fillMaxWidth()
-                ) { Text("Restaurer la dernière sauvegarde", color = KintanaOr) }
-                TextButton(
-                    onClick = onDeconnexionGoogle,
-                    enabled = !sauvegardeEnCours,
-                    modifier = Modifier.fillMaxWidth()
-                ) { Text("Déconnecter ce compte", color = KintanaGrisTexte) }
+            LigneReglageAvecSwitch(
+                titre = "Synchronisation cloud (Firestore)",
+                sousTitre = if (compteKintanaEmail == null) "Connectez d’abord le compte KINTANA (Profil → Compte KINTANA)." else "Sauvegarder et restaurer vos données entre appareils.",
+                actif = cloudSyncActif,
+                onChange = onCloudSyncChange
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            LigneReglageAvecSwitch(
+                titre = "Partager notes et titres (recommandations famille)",
+                sousTitre = "Seules vos notes et les titres/artistes sont visibles par les comptes famille ; aucun e-mail, aucune parole.",
+                actif = partageCommunauteActif,
+                onChange = onPartageCommunauteChange
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Button(
+                onClick = onSynchroniserMaintenant,
+                enabled = compteKintanaEmail != null && cloudSyncActif && !synchronisationEnCours,
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.buttonColors(containerColor = KintanaOr, contentColor = KintanaNoirFond)
+            ) { Text("Synchroniser maintenant") }
+            TextButton(onClick = onOpenAssistant, modifier = Modifier.fillMaxWidth()) {
+                Text("Revoir l’assistant de démarrage", color = KintanaOr)
             }
-            if (sauvegardeEnCours) {
-                Text("Opération en cours…", color = KintanaGrisTexte, fontSize = 12.sp)
+            if (synchronisationEnCours) {
+                Text("Synchronisation en cours…", color = KintanaGrisTexte, fontSize = 12.sp)
             }
-            if (!messageSauvegarde.isNullOrBlank()) {
+            if (derniereSynchroMs > 0L) {
+                Text("Dernière synchro réussie : " + java.text.SimpleDateFormat("dd/MM/yyyy HH:mm", java.util.Locale.ROOT).format(java.util.Date(derniereSynchroMs)), color = KintanaGrisTexte, fontSize = 12.sp)
+            }
+            if (!messageSynchro.isNullOrBlank()) {
                 Spacer(modifier = Modifier.height(6.dp))
-                Text(messageSauvegarde, color = KintanaBlanc, fontSize = 12.sp)
+                Text(messageSynchro, color = KintanaBlanc, fontSize = 12.sp)
             }
         }
 

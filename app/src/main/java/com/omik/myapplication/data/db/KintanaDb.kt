@@ -652,6 +652,58 @@ class KintanaDb private constructor(context: Context) :
      * PAROLES MANUELLES
      * ========================================================================= */
 
+    data class LyricsRecord(val songId: Long, val content: String, val updatedAt: Long)
+    data class OverrideRecord(val songId: Long, val override: MetadataOverride, val updatedAt: Long)
+
+    suspend fun getAllLyricsRecords(): List<LyricsRecord> = withContext(Dispatchers.IO) {
+        val records = mutableListOf<LyricsRecord>()
+        readableDatabase.rawQuery("SELECT song_id, content, updated_at FROM lyrics", null).use { cursor ->
+            while (cursor.moveToNext()) records += LyricsRecord(cursor.getLong(0), cursor.getString(1), cursor.getLong(2))
+        }
+        records
+    }
+
+    suspend fun getAllOverrideRecords(): List<OverrideRecord> = withContext(Dispatchers.IO) {
+        val records = mutableListOf<OverrideRecord>()
+        readableDatabase.rawQuery("SELECT song_id, title, artist, album, genre, cover_path, updated_at FROM metadata_overrides", null).use { cursor ->
+            while (cursor.moveToNext()) {
+                records += OverrideRecord(cursor.getLong(0), MetadataOverride(
+                    title = cursor.getStringOrNull(1), artist = cursor.getStringOrNull(2),
+                    album = cursor.getStringOrNull(3), genre = cursor.getStringOrNull(4),
+                    coverPath = cursor.getStringOrNull(5)
+                ), cursor.getLong(6))
+            }
+        }
+        records
+    }
+
+    /** Fusion d'une statistique distante : le compteur le plus élevé et l'écoute la plus récente gagnent. */
+    suspend fun fusionnerStats(songId: Long, playCount: Int, lastPlayed: Long): Unit = withContext(Dispatchers.IO) {
+        val db = writableDatabase
+        val local = db.rawQuery("SELECT play_count, last_played FROM stats WHERE song_id = ?", arrayOf(songId.toString())).use { cursor ->
+            if (cursor.moveToFirst()) cursor.getInt(0) to cursor.getLong(1) else 0 to 0L
+        }
+        val cv = ContentValues().apply {
+            put("song_id", songId)
+            put("play_count", maxOf(local.first, playCount))
+            put("last_played", maxOf(local.second, lastPlayed))
+        }
+        db.insertWithOnConflict("stats", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    /** Ajoute un lien catégorie↔morceau sans toucher à la classification existante (synchro pull). */
+    suspend fun ajouterChansonCategorie(categoryId: Long, songId: Long): Unit = withContext(Dispatchers.IO) {
+        writableDatabase.insertWithOnConflict(
+            "custom_category_tracks", null,
+            ContentValues().apply { put("category_id", categoryId); put("song_id", songId) },
+            SQLiteDatabase.CONFLICT_IGNORE
+        )
+    }
+
+    suspend fun getCustomCategoryTracks(): Map<Long, Set<Long>> = withContext(Dispatchers.IO) {
+        chargerIdsCategoriesParChanson(readableDatabase)
+    }
+
     suspend fun getAllLyrics(): Map<Long, String> = withContext(Dispatchers.IO) {
         val map = mutableMapOf<Long, String>()
         val db = readableDatabase

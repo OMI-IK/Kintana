@@ -53,8 +53,8 @@ android {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
         }
         // Build17 is the source baseline; this candidate must be able to update it.
-        versionCode = versionCodeOverride ?: 10417
-        versionName = versionNameOverride ?: "1.4.17"
+        versionCode = versionCodeOverride ?: 10420
+        versionName = versionNameOverride ?: "1.4.20"
 
         buildConfigField("String", "GROQ_PROXY_URL", "\"${groqProxyUrl.trim()}\"")
 
@@ -132,13 +132,13 @@ dependencies {
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
-    // KINTANA identity and Drive authorization remain separate user-triggered flows.
+    // KINTANA identity (Firebase Auth) and optional Firestore sync are user-triggered flows.
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.auth)
+    implementation(libs.firebase.firestore)
     implementation(libs.androidx.credentials)
     implementation(libs.androidx.credentials.play.services.auth)
     implementation(libs.googleid)
-    implementation(libs.play.services.auth)
     implementation(libs.kotlinx.coroutines.android)
 
     // Vérification périodique des mises à jour publiées sur GitHub Releases.

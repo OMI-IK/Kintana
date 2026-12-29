@@ -1,0 +1,43 @@
+rules_version = '2';
+
+// KINTANA — règles Firestore (famille uniquement).
+// À DÉPLOYER UNIQUEMENT APRÈS ACCORD EXPLICITE (voir docs/FIREBASE_SYNC.md) :
+//   firebase deploy --only firestore:rules
+// Condition d'accès famille : compte authentifié, e-mail vérifié ET claim personnalisé
+// `famille == true` posé côté console/Admin SDK sur chaque compte famille.
+// Sans ce claim, personne (même le propriétaire) ne peut lire/écrire via les règles ci-dessous :
+// c'est le comportement sûr par défaut.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isFamily() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.get('famille', false) == true;
+    }
+
+    // Données privées : seul le propriétaire (compte famille) lit/écrit ses documents.
+    match /users/{uid}/{document=**} {
+      allow read, write: if isFamily() && request.auth.uid == uid;
+    }
+
+    // Miroir communautaire : notes + titres uniquement. Lecture famille pour le calcul
+    // de recommandations sur l'appareil ; écriture limitée à son propre uid et aux seuls
+    // champs autorisés (aucun e-mail, aucune parole, aucun chemin, aucune clé).
+    match /tracks/{trackKey}/communityRatings/{uid} {
+      allow read: if isFamily();
+      allow create, update: if isFamily()
+        && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['rating', 'title', 'artist', 'album', 'durationMs', 'updatedAt'])
+        && request.resource.data.rating is number
+        && request.resource.data.rating >= 0.5
+        && request.resource.data.rating <= 5.0;
+      allow delete: if isFamily() && request.auth.uid == uid;
+    }
+
+    // Tout le reste : fermé.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

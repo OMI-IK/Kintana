@@ -122,7 +122,7 @@ fun KintanaAccountDialog(
                 }
                 state.message?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                 Text(
-                    "Firebase Authentication gère uniquement votre identité. Cette connexion n’envoie ni notes, ni préférences, ni fichiers audio, ni empreintes acoustiques. Le profil local et Google Drive restent séparés.",
+                    "Le compte KINTANA sert à la connexion (e-mail ou Google) et, si vous activez la synchronisation dans Réglages, à sauvegarder vos notes, écoutes, playlists, paroles, métadonnées corrigées et préférences dans Firestore. Les fichiers audio, chemins et clés API ne sont jamais envoyés.",
                     style = MaterialTheme.typography.bodySmall
                 )
             }

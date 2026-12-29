@@ -1,22 +1,27 @@
 {
-  "version": "1.4.17",
-  "title": "Nouveautés KINTANA 1.4.17",
-  "subtitle": "Accueil localisé et examen des titres à 0,5★ après 31 jours.",
+  "version": "1.4.20",
+  "title": "Nouveautés KINTANA 1.4.20",
+  "subtitle": "Compte KINTANA, sauvegarde Firestore facultative et assistant de démarrage unique.",
   "items": [
     {
-      "emoji": "🌍",
-      "title": "Accueil traduit en trois langues",
-      "text": "Les salutations, filtres, raccourcis, mixes et sections de l'accueil suivent désormais la langue choisie : français, anglais ou malgache."
+      "emoji": "👋",
+      "title": "Assistant de démarrage",
+      "text": "Un écran unique explique le compte KINTANA, les données envoyées à Firestore si vous activez la synchronisation, et les accords à donner. Il s’affiche une seule fois après cette mise à jour ; vous pouvez le revoir dans Réglages."
     },
     {
-      "emoji": "📱",
-      "title": "Navigation plus compacte en malgache",
-      "text": "Le libellé de l’onglet Mes notes est raccourci pour rester lisible sur les petits écrans."
+      "emoji": "☁️",
+      "title": "Sauvegarde Firestore facultative",
+      "text": "Google Drive est retiré. Avec un compte KINTANA et votre accord, vos notes, écoutes, playlists, paroles, métadonnées corrigées, catégories et préférences sont sauvegardées dans Firestore et restaurées sur vos autres appareils. Sans compte, tout reste local et fonctionne hors ligne."
     },
     {
-      "emoji": "🧹",
-      "title": "Examen des titres à 0,5★",
-      "text": "Les titres gardés à 0,5 étoile pendant 31 jours apparaissent dans Mes notes. La suppression du fichier audio exige votre action puis la confirmation d’Android."
+      "emoji": "🎧",
+      "title": "Aimé par la famille",
+      "text": "Si vous acceptez de partager uniquement vos notes et les titres/artistes, KINTANA calcule sur l’appareil des recommandations communes et les affiche sur l’accueil. Ni e-mails ni paroles ne sont partagés."
+    },
+    {
+      "emoji": "✉️",
+      "title": "Vérification d’e-mail corrigée",
+      "text": "L’envoi du lien de vérification est confirmé ou son erreur affichée, avec bouton « Renvoyer ». Après le clic sur le lien, « Actualiser le compte » recharge le profil et le jeton."
     }
   ]
 }

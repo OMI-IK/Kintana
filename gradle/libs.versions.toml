@@ -14,7 +14,6 @@ materialIconsExtended = "1.7.8"
 jaudiotagger = "2.2.3"
 credentials = "1.7.0-alpha03"
 googleid = "1.2.0"
-playServicesAuth = "21.4.0"
 coroutines = "1.10.2"
 # Auth 25 requires Kotlin 2.4 metadata; keep the existing project toolchain.
 firebaseBom = "34.19.0"
@@ -45,11 +44,11 @@ jaudiotagger = { group = "com.github.AdrienPoupa", name = "jaudiotagger", versio
 androidx-credentials = { group = "androidx.credentials", name = "credentials", version.ref = "credentials" }
 androidx-credentials-play-services-auth = { group = "androidx.credentials", name = "credentials-play-services-auth", version.ref = "credentials" }
 googleid = { group = "com.google.android.libraries.identity.googleid", name = "googleid", version.ref = "googleid" }
-play-services-auth = { group = "com.google.android.gms", name = "play-services-auth", version.ref = "playServicesAuth" }
 kotlinx-coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
 kotlinx-coroutines-test = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-test", version.ref = "coroutines" }
 firebase-bom = { group = "com.google.firebase", name = "firebase-bom", version.ref = "firebaseBom" }
 firebase-auth = { group = "com.google.firebase", name = "firebase-auth" }
+firebase-firestore = { group = "com.google.firebase", name = "firebase-firestore" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

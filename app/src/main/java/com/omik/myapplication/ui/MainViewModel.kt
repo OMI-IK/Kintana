@@ -17,7 +17,6 @@ import android.net.Uri
 import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.activity.result.IntentSenderRequest
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -29,14 +28,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import com.omik.myapplication.data.db.KintanaDb
-import com.omik.myapplication.data.backup.KintanaLocalBackup
-import com.omik.myapplication.data.cloud.DriveAppDataBackupRepository
-import com.omik.myapplication.data.cloud.DriveAuthorizationManager
-import com.omik.myapplication.data.cloud.DriveAuthorizationOutcome
-import com.omik.myapplication.data.cloud.GoogleSignInGateway
-import com.omik.myapplication.data.cloud.GoogleSignInOutcome
-import com.omik.myapplication.data.cloud.GoogleUser
-import com.omik.myapplication.data.cloud.MAX_DRIVE_BACKUP_BYTES
+import com.omik.myapplication.data.sync.FirestoreSyncRepository
 import com.omik.myapplication.data.lyrics.LyricsRepository
 import com.omik.myapplication.data.lyrics.RemoteLyricsLookup
 import com.omik.myapplication.data.lyrics.RemoteLyricsRepository
@@ -95,6 +87,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import java.util.Calendar
+import java.util.UUID
 import com.omik.myapplication.engine.CrossfadeGuard
 import com.omik.myapplication.engine.FadeProgress
 import com.omik.myapplication.engine.QueuePlayback
@@ -112,9 +105,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import java.util.UUID
-import java.nio.ByteBuffer
-import java.nio.charset.CodingErrorAction
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -161,7 +151,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val preferences = PreferencesKintana(application)
     private val networkPolicy = NetworkAccessPolicy(application, preferences)
     private val videoResumeRepository = VideoResumeRepository.getInstance(application)
-    private val localBackup = KintanaLocalBackup(db, preferences)
     private val acoustId = AcoustIdLookupClient(application, networkPolicy)
     private val groqVault = GroqKeyVault(application)
     private val groqAnalyzer = GroqAudioAnalyzer(application, networkPolicy)
@@ -214,17 +203,70 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val extraitEnLecture = _extraitEnLecture.asStateFlow()
     private var previewPlayer: ExoPlayer? = null
     private var suggestionsEnLigneJob: Job? = null
-    val driveAuthorizationManager = DriveAuthorizationManager(application)
+    // --- Synchronisation Firestore (compte KINTANA, consentement explicite) ---
+    private val firestoreSync = FirestoreSyncRepository(application, db, preferences)
+    @Volatile private var cloudUid: String? = null
+    val onboardingSeenVersion = preferences.onboardingSeenVersion
+    val cloudSyncActif = preferences.cloudSyncActif
+    val partageCommunauteActif = preferences.partageCommunauteActif
+    val derniereSynchroMs = preferences.derniereSynchroMs
+    private val _synchronisationEnCours = MutableStateFlow(false)
+    val synchronisationEnCours = _synchronisationEnCours.asStateFlow()
+    private val _messageSynchro = MutableStateFlow<String?>(null)
+    val messageSynchro = _messageSynchro.asStateFlow()
+    private val _recommandationsCommunaute = MutableStateFlow<List<Song>>(emptyList())
+    val recommandationsCommunaute = _recommandationsCommunaute.asStateFlow()
 
-    val googleAccountEmail = preferences.googleAccountEmail
-    private val _sauvegardeEnCours = MutableStateFlow(false)
-    val sauvegardeEnCours = _sauvegardeEnCours.asStateFlow()
-    private val _messageSauvegarde = MutableStateFlow<String?>(null)
-    val messageSauvegarde = _messageSauvegarde.asStateFlow()
-    private var pendingDriveAction: PendingDriveAction? = null
-    private var launchDriveResolution: ((IntentSenderRequest) -> Unit)? = null
+    fun setOnboardingSeenVersion(version: Int) = preferences.setOnboardingSeenVersion(version)
 
-    private enum class PendingDriveAction { BACKUP, RESTORE }
+    fun setCloudSyncActif(actif: Boolean) {
+        preferences.setCloudSyncActif(actif)
+        if (actif) synchroniserCloud()
+    }
+
+    fun setPartageCommunauteActif(actif: Boolean) {
+        preferences.setPartageCommunauteActif(actif)
+        if (actif && preferences.cloudSyncActif.value) synchroniserCloud()
+    }
+
+    /** Appelé par MainActivity quand la session Firebase change (uid null = déconnecté). */
+    fun setCloudUid(uid: String?) {
+        cloudUid = uid
+        if (uid == null) _recommandationsCommunaute.value = emptyList()
+        else if (preferences.cloudSyncActif.value) synchroniserCloud()
+    }
+
+    fun synchroniserCloud() {
+        val uid = cloudUid ?: run {
+            publierMessageSynchro("Connectez le compte KINTANA pour synchroniser.")
+            return
+        }
+        if (_synchronisationEnCours.value) return
+        _synchronisationEnCours.value = true
+        viewModelScope.launch {
+            try {
+                val result = firestoreSync.sync(uid, _songs.value, preferences.partageCommunauteActif.value)
+                if (result.ok) {
+                    preferences.setDerniereSynchroMs(System.currentTimeMillis())
+                    _recommandationsCommunaute.value =
+                        firestoreSync.recommandationsCommunautaires(uid, _songs.value)
+                    rechargerBibliotheque()
+                }
+                publierMessageSynchro(result.message)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                publierMessageSynchro("Synchronisation impossible pour le moment. Les données locales restent intactes.")
+            } finally {
+                _synchronisationEnCours.value = false
+            }
+        }
+    }
+
+    private fun publierMessageSynchro(message: String) {
+        _messageSynchro.value = message
+        _uiMessages.tryEmit(message)
+    }
 
     // Réglages persistants
     val themeMode = preferences.themeMode
@@ -2035,6 +2077,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch(Dispatchers.IO) {
             db.setRating(songId, rating, timestampMs)
+            // Synchro immédiate de la note si le cloud est activé (échec silencieux : la synchro complète rattrapera).
+            val uid = cloudUid
+            if (uid != null && preferences.cloudSyncActif.value) {
+                val song = _songs.value.firstOrNull { it.id == songId }
+                if (song != null) {
+                    runCatching {
+                        firestoreSync.pushRating(uid, song, rating, timestampMs, preferences.partageCommunauteActif.value)
+                    }
+                }
+            }
             withContext(Dispatchers.Main) { appliquerNoteEnMemoire(songId, rating, timestampMs) }
         }
     }
@@ -2911,179 +2963,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setAntiRepetition(actif: Boolean) = preferences.setAntiRepetition(actif)
 
     fun setDecouvertePrioritaire(actif: Boolean) = preferences.setDecouvertePrioritaire(actif)
-
-    /** Called by MainActivity before STARTED; the ActivityResult contract stays Activity-owned. */
-    fun setDriveResolutionRequester(requester: (IntentSenderRequest) -> Unit) {
-        launchDriveResolution = requester
-    }
-
-    fun connecterGoogle(activity: Activity) {
-        if (_sauvegardeEnCours.value) return
-        viewModelScope.launch {
-            _sauvegardeEnCours.value = true
-            _messageSauvegarde.value = null
-            try {
-                when (val outcome = GoogleSignInGateway(getApplication()).signIn(activity)) {
-                    is GoogleSignInOutcome.SignedIn -> {
-                        preferences.setGoogleAccountEmail(outcome.user.email)
-                        publierMessageSauvegarde("Compte Google connecté : ${outcome.user.email}.")
-                    }
-                    GoogleSignInOutcome.Cancelled -> publierMessageSauvegarde("Connexion Google annulée.")
-                    is GoogleSignInOutcome.Failed -> publierMessageSauvegarde(outcome.message)
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                publierMessageSauvegarde("Connexion Google impossible pour le moment.")
-            } finally {
-                _sauvegardeEnCours.value = false
-            }
-        }
-    }
-
-    fun deconnecterGoogle() {
-        if (_sauvegardeEnCours.value) return
-        preferences.setGoogleAccountEmail(null)
-        publierMessageSauvegarde("Compte Google déconnecté de KINTANA. Les données locales restent disponibles.")
-    }
-
-    /** Each call originates from an explicit button press; no Drive scope is requested otherwise. */
-    fun sauvegarderSurDrive() = demarrerActionDrive(PendingDriveAction.BACKUP)
-
-    /** Called only after EcranParametres' confirmation dialog has been accepted. */
-    fun restaurerDepuisDrive() = demarrerActionDrive(PendingDriveAction.RESTORE)
-
-    fun onDriveAuthorizationResult(outcome: DriveAuthorizationOutcome) {
-        traiterResultatAutorisationDrive(outcome)
-    }
-
-    private fun demarrerActionDrive(action: PendingDriveAction) {
-        if (_sauvegardeEnCours.value) return
-        val email = googleAccountEmail.value
-        if (email.isNullOrBlank()) {
-            publierMessageSauvegarde("Connectez d’abord un compte Google dans les réglages.")
-            return
-        }
-        _sauvegardeEnCours.value = true
-        _messageSauvegarde.value = null
-        pendingDriveAction = action
-        viewModelScope.launch {
-            try {
-                traiterResultatAutorisationDrive(
-                    driveAuthorizationManager.requestDriveAccess(GoogleUser(email, displayName = null))
-                )
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                terminerOperationDrive("Impossible de demander l’accès à Google Drive. Réessayez.")
-            }
-        }
-    }
-
-    private fun traiterResultatAutorisationDrive(outcome: DriveAuthorizationOutcome) {
-        when (outcome) {
-            DriveAuthorizationOutcome.Authorized -> {
-                val action = pendingDriveAction ?: return
-                pendingDriveAction = null
-                executerActionDrive(action)
-            }
-            is DriveAuthorizationOutcome.ResolutionRequired -> {
-                try {
-                    val launch = launchDriveResolution
-                        ?: throw IllegalStateException("Écran d’autorisation indisponible.")
-                    launch(outcome.request)
-                } catch (_: Exception) {
-                    terminerOperationDrive("Impossible d’ouvrir l’autorisation Google Drive. Réessayez.")
-                }
-            }
-            DriveAuthorizationOutcome.Cancelled -> terminerOperationDrive("Autorisation Google Drive annulée. Aucune donnée n’a été modifiée.")
-            is DriveAuthorizationOutcome.Failed -> terminerOperationDrive(outcome.message)
-        }
-    }
-
-    private fun executerActionDrive(action: PendingDriveAction) {
-        viewModelScope.launch {
-            try {
-                val email = googleAccountEmail.value
-                    ?: throw IllegalStateException("Aucun compte Google n’est sélectionné.")
-                val user = GoogleUser(email, displayName = null)
-                when (action) {
-                    PendingDriveAction.BACKUP -> {
-                        val exported = localBackup.export(_songs.value)
-                        if (exported.notExportedRatings > 0) {
-                            terminerOperationDrive(
-                                "Certaines notes ne sont pas exportées (${exported.notExportedRatings}). Aucune sauvegarde n’a été envoyée à Google Drive. Vérifiez les morceaux introuvables ou ambigus avant de réessayer."
-                            )
-                            return@launch
-                        }
-                        val bytes = exported.json.toByteArray(Charsets.UTF_8)
-                        if (bytes.size > MAX_DRIVE_BACKUP_BYTES) {
-                            terminerOperationDrive("La sauvegarde dépasse la limite de 10 Mio. Aucune donnée n’a été envoyée.")
-                            return@launch
-                        }
-                        val file = DriveAppDataBackupRepository(driveAuthorizationManager)
-                            .createBackup(user, bytes)
-                        terminerOperationDrive(
-                            "Sauvegarde Drive terminée : ${exported.exportedRatings} note(s) exportée(s), réglages inclus (${file.name})."
-                        )
-                    }
-                    PendingDriveAction.RESTORE -> restaurerSauvegardeDrive(user)
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                terminerOperationDrive(
-                    error.message?.takeIf { it.isNotBlank() }
-                        ?: "L’opération Google Drive a échoué. Aucune lecture n’a été interrompue."
-                )
-            }
-        }
-    }
-
-    private suspend fun restaurerSauvegardeDrive(user: GoogleUser) {
-        val restored = DriveAppDataBackupRepository(driveAuthorizationManager).restoreLatestBackup(user)
-        val decoder = Charsets.UTF_8.newDecoder()
-            .onMalformedInput(CodingErrorAction.REPORT)
-            .onUnmappableCharacter(CodingErrorAction.REPORT)
-        val json = decoder.decode(ByteBuffer.wrap(restored.bytes)).toString()
-
-        // Validate the complete document before any database or preference mutation.
-        withContext(Dispatchers.Default) { localBackup.validate(json) }
-        val chansonsPourRestauration = scanner.scanSongs()
-        if (chansonsPourRestauration.isEmpty()) {
-            terminerOperationDrive(
-                "Restauration annulée : la bibliothèque est vide ou inaccessible. Autorisez l’accès aux fichiers audio, actualisez la bibliothèque puis réessayez. Aucune donnée locale n’a été modifiée."
-            )
-            return
-        }
-        val result = withContext(Dispatchers.IO) {
-            localBackup.restore(
-                json = json,
-                songs = chansonsPourRestauration,
-                preferencesWereExplicitlyApproved = true
-            )
-        }
-        // Refresh only after restore has completed; the player and its current item are untouched.
-        rechargerBibliotheque()
-        terminerOperationDrive(
-            "Restauration terminée : ${result.ratingsImported} note(s) importée(s), " +
-                "${result.localRatingConflicts} déjà présente(s), ${result.unmatchedRatings} introuvable(s), " +
-                "${result.ambiguousRatings} ambiguë(s). " +
-                if (result.preferencesReplaced) "Les réglages de sauvegarde ont été restaurés." else "Les réglages n’ont pas été remplacés."
-        )
-    }
-
-    private fun terminerOperationDrive(message: String) {
-        pendingDriveAction = null
-        _sauvegardeEnCours.value = false
-        publierMessageSauvegarde(message)
-    }
-
-    private fun publierMessageSauvegarde(message: String) {
-        _messageSauvegarde.value = message
-        _uiMessages.tryEmit(message)
-    }
-
     /* =========================================================================
      * POSITION, FONDU ET FIN DE PISTE
      * ========================================================================= */

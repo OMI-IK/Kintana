@@ -138,13 +138,14 @@ fun WhatsNewDialog(
  * après le splash.
  */
 @Composable
-fun WhatsNewAutoPopup() {
+fun WhatsNewAutoPopup(enabled: Boolean = true) {
     val context = LocalContext.current
     val content = remember { WhatsNewRepository.load(context) }
     var visible by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(content?.version) {
+    LaunchedEffect(content?.version, enabled) {
+        if (!enabled) return@LaunchedEffect
         val loaded = content ?: return@LaunchedEffect
         if (WhatsNewRepository.seenVersion(context) != loaded.version) visible = true
     }

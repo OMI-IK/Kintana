@@ -83,6 +83,7 @@ fun EcranAccueil(
     extraitEnLecture: Boolean = false,
     onToggleExtrait: (OnlineSuggestion) -> Unit = {},
     onOpenSuggestion: (OnlineSuggestion) -> Unit = {},
+    communityRecommendations: List<Song> = emptyList(),
 ) {
     val strings = LocalKintanaStrings.current
     var filtre by remember { mutableIntStateOf(0) }
@@ -297,6 +298,19 @@ fun EcranAccueil(
                     songs = feed.discover,
                     queueLabel = strings.homeSectionDiscover,
                     onPlayAt = { index -> onPlaySongs(feed.discover, index, strings.homeSectionDiscover) },
+                )
+            }
+        }
+
+        if (filtre == 0 && communityRecommendations.isNotEmpty()) {
+            item(key = "home-family-recommendations") {
+                Spacer(Modifier.height(20.dp))
+                SongCarouselSection(
+                    title = "Aimé par la famille",
+                    accent = KintanaOr,
+                    songs = communityRecommendations,
+                    queueLabel = "Aimé par la famille",
+                    onPlayAt = { index -> onPlaySongs(communityRecommendations, index, "Aimé par la famille") },
                 )
             }
         }

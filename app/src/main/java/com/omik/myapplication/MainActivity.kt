@@ -137,6 +137,8 @@ import com.omik.myapplication.ui.i18n.stringsFor
 import com.omik.myapplication.ui.theme.KintanaTheme
 import com.omik.myapplication.ui.update.UpdatePrompt
 import com.omik.myapplication.ui.whatsnew.WhatsNewAutoPopup
+import com.omik.myapplication.ui.components.OnboardingAutoAssistant
+import com.omik.myapplication.ui.components.OnboardingAssistantDialog
 import java.io.File
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
@@ -184,12 +186,6 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-
-        val driveResolutionLauncher = viewModel.driveAuthorizationManager
-            .registerResolutionLauncher(this) { outcome ->
-                viewModel.onDriveAuthorizationResult(outcome)
-            }
-        viewModel.setDriveResolutionRequester { request -> driveResolutionLauncher.launch(request) }
 
         val ouvertureNotation = intent?.action == PlaybackService.ACTION_OPEN_NOTIFICATION_RATING
         val ouvertureDepuisNotification = intent?.action == PlaybackService.ACTION_OPEN_FROM_MEDIA_NOTIFICATION
@@ -244,9 +240,12 @@ class MainActivity : ComponentActivity() {
                             KintanaNavigation(
                                 viewModel = viewModel,
                                 accountViewModel = accountViewModel,
-                                onCheckUpdate = { updateRequest++ }
+                                onCheckUpdate = { updateRequest++ },
+                                fromNotificationLaunch = notificationLaunchDetected,
                             )
-                            WhatsNewAutoPopup()
+                            val onboardingVu by viewModel.onboardingSeenVersion.collectAsState()
+                            val assistantTermine = onboardingVu >= com.omik.myapplication.data.settings.PreferencesKintana.ONBOARDING_VERSION
+                            WhatsNewAutoPopup(enabled = assistantTermine)
                             UpdatePrompt(
                                 updateRequest = updateRequest,
                                 onResult = { latest ->
@@ -333,7 +332,7 @@ class MainActivity : ComponentActivity() {
 private enum class VideoOpenMode { PLAY, AUDIO, ALL, RESTART, SUBTITLES }
 
 @Composable
-private fun KintanaNavigation(viewModel: MainViewModel, accountViewModel: AccountViewModel, onCheckUpdate: () -> Unit) {
+private fun KintanaNavigation(viewModel: MainViewModel, accountViewModel: AccountViewModel, onCheckUpdate: () -> Unit, fromNotificationLaunch: Boolean = false) {
     val navController = rememberNavController()
     val activity = LocalActivity.current
     val subtitlePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -344,7 +343,7 @@ private fun KintanaNavigation(viewModel: MainViewModel, accountViewModel: Accoun
     }
     NavHost(navController = navController, startDestination = "library") {
         composable("library") {
-            KintanaApp(viewModel = viewModel, accountViewModel = accountViewModel, onCheckUpdate = onCheckUpdate, onOpenVideo = { video, mode, saveHistory ->
+            KintanaApp(viewModel = viewModel, accountViewModel = accountViewModel, onCheckUpdate = onCheckUpdate, fromNotificationLaunch = fromNotificationLaunch, onOpenVideo = { video, mode, saveHistory ->
                 when (mode) {
                     VideoOpenMode.PLAY -> viewModel.playVideo(video, recordHistory = saveHistory)
                     VideoOpenMode.AUDIO -> viewModel.playVideoAsAudio(video, saveHistory)
@@ -407,7 +406,7 @@ private fun KintanaNavigation(viewModel: MainViewModel, accountViewModel: Accoun
 }
 
 @Composable
-private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewModel, onCheckUpdate: () -> Unit, onOpenVideo: (Video, VideoOpenMode, Boolean) -> Unit) {
+private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewModel, onCheckUpdate: () -> Unit, fromNotificationLaunch: Boolean, onOpenVideo: (Video, VideoOpenMode, Boolean) -> Unit) {
     val activity = LocalActivity.current
     val accountState by accountViewModel.state.collectAsState()
     val songs by viewModel.songs.collectAsState()
@@ -489,11 +488,15 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
     val geminiKeyConfigured by viewModel.geminiKeyConfigured.collectAsState()
     LaunchedEffect(accountState.account?.uid) {
         viewModel.setGroqAccountSignedIn(accountState.account != null)
+        viewModel.setCloudUid(accountState.account?.uid)
     }
+    val recommandationsCommunaute by viewModel.recommandationsCommunaute.collectAsState()
+    val cloudSyncActif by viewModel.cloudSyncActif.collectAsState()
+    val partageCommunauteActif by viewModel.partageCommunauteActif.collectAsState()
+    val synchronisationEnCours by viewModel.synchronisationEnCours.collectAsState()
+    val messageSynchro by viewModel.messageSynchro.collectAsState()
+    val derniereSynchroMs by viewModel.derniereSynchroMs.collectAsState()
     val propositionIdentification by viewModel.propositionIdentification.collectAsState()
-    val compteGoogle by viewModel.googleAccountEmail.collectAsState()
-    val sauvegardeEnCours by viewModel.sauvegardeEnCours.collectAsState()
-    val messageSauvegarde by viewModel.messageSauvegarde.collectAsState()
 
     val drawerState = androidx.compose.material3.rememberDrawerState(
         initialValue = androidx.compose.material3.DrawerValue.Closed
@@ -503,11 +506,9 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
     var afficherAPropos by remember { mutableStateOf(false) }
     var afficherProfilUtilisateur by remember { mutableStateOf(false) }
     var afficherCompteKintana by remember { mutableStateOf(false) }
-    var afficherCompteDrive by remember { mutableStateOf(false) }
     var afficherAide by remember { mutableStateOf(false) }
     var afficherConfidentialite by remember { mutableStateOf(false) }
-    var confirmerDeconnexionGoogle by remember { mutableStateOf(false) }
-    var confirmerRestaurationDrive by remember { mutableStateOf(false) }
+    var afficherAssistant by remember { mutableStateOf(false) }
     var nomProfilSaisi by rememberSaveable { mutableStateOf("") }
     val ouvrirTiroirProfil: () -> Unit = { uiScope.launch { drawerState.open() } }
 
@@ -679,18 +680,12 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
                     KintanaProfileDrawerContent(
                         displayName = profileDisplayName,
                         photoUri = profilePhotoUri,
-                        driveEmail = compteGoogle,
                         accountEmail = accountState.account?.email,
-                        backupInProgress = sauvegardeEnCours,
                         appVersion = appVersion,
                         onEditProfile = ::openProfileEditor,
                         onAccount = {
                             closeProfileDrawer()
                             afficherCompteKintana = true
-                        },
-                        onDriveBackup = {
-                            closeProfileDrawer()
-                            afficherCompteDrive = true
                         },
                         onSettings = ::openAppSettings,
                         onNotifications = ::openNotificationSettings,
@@ -707,11 +702,9 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
                             closeProfileDrawer()
                             afficherAPropos = true
                         },
-                        onDisconnectDrive = {
+                        onOnboarding = {
                             closeProfileDrawer()
-                            if (compteGoogle == null) {
-                                uiScope.launch { snackbarHostState.showSnackbar("Aucun compte Google de sauvegarde n’est connecté.") }
-                            } else confirmerDeconnexionGoogle = true
+                            afficherAssistant = true
                         }
                     )
                     }
@@ -779,6 +772,7 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
                             extraitEnCoursKey = extraitEnCoursKey,
                             extraitEnLecture = extraitEnLecture,
                             onToggleExtrait = { viewModel.toggleExtrait(it) },
+                            communityRecommendations = recommandationsCommunaute,
                             onOpenSuggestion = { suggestion ->
                                 suggestion.pageUrl?.let { url ->
                                     runCatching {
@@ -991,13 +985,16 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
                         onDeleteGeminiKey = { viewModel.supprimerCleGemini() },
                         onRefresh = { viewModel.rechargerBibliotheque() },
                         onBackClick = { viewModel.fermerParametres() },
-                        compteGoogle = compteGoogle,
-                        sauvegardeEnCours = sauvegardeEnCours,
-                        messageSauvegarde = messageSauvegarde,
-                        onConnexionGoogle = { activity?.let(viewModel::connecterGoogle) },
-                        onDeconnexionGoogle = { viewModel.deconnecterGoogle() },
-                        onSauvegarderDrive = { viewModel.sauvegarderSurDrive() },
-                        onRestaurerDrive = { viewModel.restaurerDepuisDrive() },
+                        compteKintanaEmail = accountState.account?.email,
+                        synchronisationEnCours = synchronisationEnCours,
+                        messageSynchro = messageSynchro,
+                        derniereSynchroMs = derniereSynchroMs,
+                        cloudSyncActif = cloudSyncActif,
+                        partageCommunauteActif = partageCommunauteActif,
+                        onCloudSyncChange = { viewModel.setCloudSyncActif(it) },
+                        onPartageCommunauteChange = { viewModel.setPartageCommunauteActif(it) },
+                        onSynchroniserMaintenant = { viewModel.synchroniserCloud() },
+                        onOpenAssistant = { afficherAssistant = true },
                         onCheckUpdate = onCheckUpdate
                     )
                 }
@@ -1075,7 +1072,7 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
                     modifier = Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("Ce profil reste sur cet appareil. Il ne crée pas de compte KINTANA et n’est pas synchronisé dans Drive.", color = KintanaGrisTexte)
+                    Text("Ce profil reste sur cet appareil. Il ne crée pas de compte KINTANA.", color = KintanaGrisTexte)
                     OutlinedTextField(
                         value = nomProfilSaisi,
                         onValueChange = { nomProfilSaisi = it.take(40) },
@@ -1113,50 +1110,13 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
         )
     }
 
-    if (afficherCompteDrive) {
-        AlertDialog(
-            onDismissRequest = { afficherCompteDrive = false },
-            title = { Text("Sauvegarde Google Drive", color = KintanaOr, fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = compteGoogle?.let { "Compte sélectionné : $it" } ?: "Aucun compte Google de sauvegarde connecté.",
-                        color = KintanaBlanc
-                    )
-                    Text("La sauvegarde est manuelle et contient les notes et préférences prévues par KINTANA. Les fichiers audio restent sur l’appareil; ce profil local n’est pas synchronisé.", color = KintanaGrisTexte)
-                    if (sauvegardeEnCours) Text("Opération en cours…", color = KintanaOr)
-                    messageSauvegarde?.let { Text(it, color = KintanaGrisTexte) }
-                    TextButton(
-                        enabled = !sauvegardeEnCours,
-                        onClick = {
-                            afficherCompteDrive = false
-                            activity?.let(viewModel::connecterGoogle)
-                        }
-                    ) { Text(if (compteGoogle == null) "Connecter un compte Google" else "Choisir un autre compte Google", color = KintanaOr) }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = compteGoogle != null && !sauvegardeEnCours,
-                    onClick = {
-                        afficherCompteDrive = false
-                        viewModel.sauvegarderSurDrive()
-                    }
-                ) { Text("Sauvegarder maintenant", color = KintanaOr) }
-            },
-            dismissButton = {
-                Row {
-                    TextButton(
-                        enabled = compteGoogle != null && !sauvegardeEnCours,
-                        onClick = {
-                            afficherCompteDrive = false
-                            confirmerRestaurationDrive = true
-                        }
-                    ) { Text("Restaurer") }
-                    TextButton(onClick = { afficherCompteDrive = false }) { Text("Fermer") }
-                }
-            },
-            containerColor = KintanaNoirSurface
+    if (afficherAssistant) {
+        OnboardingAssistantDialog(
+            viewModel = viewModel,
+            accountState = accountState,
+            accountViewModel = accountViewModel,
+            activity = activity,
+            onDismiss = { afficherAssistant = false },
         )
     }
 
@@ -1169,35 +1129,12 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
         )
     }
 
-    if (confirmerRestaurationDrive) {
-        AlertDialog(
-            onDismissRequest = { confirmerRestaurationDrive = false },
-            title = { Text("Restaurer la sauvegarde Drive ?", color = KintanaOr, fontWeight = FontWeight.Bold) },
-            text = { Text("Les préférences de la sauvegarde remplaceront celles de cet appareil. Les notes existantes sont conservées et les morceaux locaux ne sont pas modifiés. Cette opération est distincte de la sauvegarde.", color = KintanaBlanc) },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmerRestaurationDrive = false
-                    viewModel.restaurerDepuisDrive()
-                }) { Text("Restaurer", color = KintanaOr) }
-            },
-            dismissButton = { TextButton(onClick = { confirmerRestaurationDrive = false }) { Text("Annuler") } },
-            containerColor = KintanaNoirSurface
-        )
-    }
-
-    if (confirmerDeconnexionGoogle) {
-        AlertDialog(
-            onDismissRequest = { confirmerDeconnexionGoogle = false },
-            title = { Text("Déconnecter Google Drive ?", color = KintanaOr, fontWeight = FontWeight.Bold) },
-            text = { Text("Cela retire de KINTANA le compte utilisé pour les sauvegardes. Les fichiers audio, notes et préférences locales ne seront pas supprimés; les sauvegardes déjà dans Drive restent dans ton compte Google.", color = KintanaBlanc) },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmerDeconnexionGoogle = false
-                    viewModel.deconnecterGoogle()
-                }) { Text("Déconnecter", color = KintanaRougeSuppression) }
-            },
-            dismissButton = { TextButton(onClick = { confirmerDeconnexionGoogle = false }) { Text("Annuler") } },
-            containerColor = KintanaNoirSurface
+    if (!fromNotificationLaunch) {
+        OnboardingAutoAssistant(
+            viewModel = viewModel,
+            accountState = accountState,
+            accountViewModel = accountViewModel,
+            activity = activity,
         )
     }
 
@@ -1209,7 +1146,7 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
                 Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Bibliothèque vide ? Vérifie l’autorisation Musique et audio d’Android, puis actualise la bibliothèque.", color = KintanaBlanc)
                     Text("Lecture intelligente ? Note quelques titres : les notes aident KINTANA à guider le mélange.", color = KintanaBlanc)
-                    Text("Sauvegarde ? Ouvre Compte de sauvegarde Drive et lance une sauvegarde manuelle. Les fichiers audio ne sont pas copiés.", color = KintanaBlanc)
+                    Text("Sauvegarde ? Connecte le compte KINTANA, active la synchronisation dans Réglages, puis « Synchroniser maintenant ». Les fichiers audio ne sont pas copiés.", color = KintanaBlanc)
                     Text("Le fondu, l’égaliseur et l’identification facultative se trouvent dans Réglages.", color = KintanaBlanc)
                 }
             },
@@ -1227,9 +1164,9 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
             title = { Text("Conditions & confidentialité", color = KintanaOr, fontWeight = FontWeight.Bold) },
             text = {
                 Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("KINTANA lit ta bibliothèque locale et fonctionne hors ligne. Les fichiers audio et les métadonnées privées restent sur l’appareil.", color = KintanaBlanc)
-                    Text("Google Drive est facultatif et ne sert qu’aux sauvegardes manuelles des notes et préférences. La connexion ne synchronise pas le profil local.", color = KintanaBlanc)
-                    Text("Le compte KINTANA e-mail/Google est facultatif et utilise Firebase Authentication uniquement pour l’identité. Il ne synchronise ni notes ni préférences et n’envoie ni audio ni empreintes. Il est séparé du compte de sauvegarde Drive.", color = KintanaBlanc)
+                    Text("KINTANA lit ta bibliothèque locale et fonctionne hors ligne. Les fichiers audio restent sur l’appareil.", color = KintanaBlanc)
+                    Text("Le compte KINTANA e-mail/Google est facultatif. Si tu actives la synchronisation, notes, écoutes, playlists, paroles, métadonnées corrigées, catégories et préférences sont sauvegardées dans Firestore (compte famille) ; SQLite reste le cache hors ligne. Aucun fichier audio, chemin ou clé API n’est envoyé.", color = KintanaBlanc)
+                    Text("Si tu acceptes le partage communautaire, seules tes notes et les titres/artistes sont visibles par les autres comptes famille pour calculer des recommandations sur l’appareil. Ni ton e-mail, ni tes paroles ne sont partagés.", color = KintanaBlanc)
                     Text("L’identification AcoustID, l’analyse Groq (prioritaire) et l’analyse audio Gemini (secours) sont facultatives et séparées; consulte leurs explications et active-les seulement dans Réglages si tu l’acceptes.", color = KintanaBlanc)
                     Text("Le nom et la photo du profil sont conservés localement dans les données privées de l’application.", color = KintanaBlanc)
                 }
@@ -1266,7 +1203,7 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
                         fontWeight = FontWeight.SemiBold
                     )
                     Spacer(Modifier.height(12.dp))
-                    Text(strings.aboutAccountDrive, color = KintanaBlanc)
+                    Text(strings.aboutCloudSync, color = KintanaBlanc)
                 }
             },
             confirmButton = {

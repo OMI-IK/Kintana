@@ -55,19 +55,32 @@ class FirebaseAccountAuthRepository(context: Context) : AccountAuthRepository {
 
     override suspend fun registerEmail(email: String, password: String): AuthOutcome = guarded {
         val user = requireAuth().createUserWithEmailAndPassword(email, password).awaitAuth().user
-        val verificationSent = try {
-            user?.sendEmailVerification()?.awaitAuth()
-            user != null
+            ?: return@guarded AuthOutcome.Failure("Compte créé mais utilisateur introuvable. Reconnectez-vous pour renvoyer l’e-mail de vérification.")
+        // L'envoi est explicite et son erreur est remontée à l'utilisateur (jamais avalée).
+        try {
+            user.sendEmailVerification().awaitAuth()
+            AuthOutcome.Success("Compte créé. Un e-mail de vérification vient d’être envoyé à $email : cliquez sur le lien, puis « Actualiser le compte » ici.")
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
-            false
+        } catch (error: FirebaseAuthException) {
+            AuthOutcome.Success(
+                "Compte créé, mais l’e-mail de vérification n’a pas pu partir (${verificationErrorReason(error)}). " +
+                    "Vérifiez l’adresse et les courriers indésirables, puis utilisez « Renvoyer l’e-mail de vérification »."
+            )
+        } catch (error: Exception) {
+            AuthOutcome.Success(
+                "Compte créé, mais l’envoi de vérification a échoué (${error.javaClass.simpleName}). " +
+                    "Utilisez « Renvoyer l’e-mail de vérification » ci-dessous."
+            )
         }
-        AuthOutcome.Success(if (verificationSent) {
-            "Compte créé. Consultez votre boîte e-mail pour vérifier votre adresse."
-        } else {
-            "Compte créé. L’e-mail de vérification n’a pas pu être envoyé; vous pouvez le renvoyer ci-dessous."
-        })
+    }
+
+    private fun verificationErrorReason(error: FirebaseAuthException): String = when (error.errorCode) {
+        "ERROR_TOO_MANY_REQUESTS" -> "trop de tentatives récentes, patientez puis renvoyez"
+        "ERROR_USER_DISABLED" -> "compte désactivé"
+        "ERROR_OPERATION_NOT_ALLOWED" -> "envoi d’e-mails non autorisé côté Firebase"
+        "ERROR_INVALID_EMAIL" -> "adresse e-mail invalide"
+        else -> error.errorCode ?: "erreur Firebase"
     }
 
     override suspend fun signInGoogle(activity: Activity): AuthOutcome {
@@ -93,7 +106,7 @@ class FirebaseAccountAuthRepository(context: Context) : AccountAuthRepository {
             }
             val idToken = GoogleIdTokenCredential.createFrom(result.data).idToken
             requireAuth().signInWithCredential(GoogleAuthProvider.getCredential(idToken, null)).awaitAuth()
-            AuthOutcome.Success("Connexion Google réussie. Aucun accès à Google Drive n’a été demandé.")
+            AuthOutcome.Success("Connexion Google réussie.")
         }
     }
 
@@ -109,14 +122,27 @@ class FirebaseAccountAuthRepository(context: Context) : AccountAuthRepository {
 
     override suspend fun sendVerification(): AuthOutcome = guarded {
         val user = requireAuth().currentUser ?: return@guarded AuthOutcome.Failure("Connectez-vous d’abord.")
+        // Recharge l'état avant l'envoi : si le lien a déjà été cliqué, on ne renvoie rien d'inutile.
+        user.reload().awaitAuth()
+        if (user.isEmailVerified) {
+            mutableSession.value = user.toAccount()
+            return@guarded AuthOutcome.Success("Adresse e-mail déjà vérifiée.")
+        }
         user.sendEmailVerification().awaitAuth()
-        AuthOutcome.Success("E-mail de vérification envoyé. Après validation, utilisez « Actualiser le compte ».")
+        AuthOutcome.Success("E-mail de vérification renvoyé. Après le clic sur le lien, utilisez « Actualiser le compte ».")
     }
 
     override suspend fun refreshAccount(): AuthOutcome = guarded {
-        requireAuth().currentUser?.reload()?.awaitAuth()
+        val user = requireAuth().currentUser
+        // Après le clic sur le lien de vérification : recharge le profil ET force un jeton frais
+        // (le claim email_verified est lu depuis ce jeton par le Worker Groq et les règles Firestore).
+        user?.reload()?.awaitAuth()
+        user?.getIdToken(true)?.awaitAuth()
         mutableSession.value = auth?.currentUser?.toAccount()
-        AuthOutcome.Success("État du compte actualisé.")
+        AuthOutcome.Success(
+            if (auth?.currentUser?.isEmailVerified == true) "État du compte actualisé : adresse e-mail vérifiée."
+            else "État du compte actualisé : adresse e-mail pas encore vérifiée."
+        )
     }
 
     override suspend fun signOut(): AuthOutcome = guarded {
@@ -129,7 +155,7 @@ class FirebaseAccountAuthRepository(context: Context) : AccountAuthRepository {
         } catch (_: Exception) {
             // Provider cleanup cannot undo the completed Firebase logout.
         }
-        AuthOutcome.Success("Compte KINTANA déconnecté. Musique, notes, préférences et connexion Drive inchangées.")
+        AuthOutcome.Success("Compte KINTANA déconnecté. Musique, notes et préférences locales inchangées.")
     }
 
     override suspend fun getIdToken(forceRefresh: Boolean): String? {
