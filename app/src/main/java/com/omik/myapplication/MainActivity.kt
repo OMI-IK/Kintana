@@ -1485,6 +1485,36 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold
                     )
+                    if (!doubt.proposedArtworkUrl.isNullOrBlank()) {
+                        Spacer(Modifier.height(4.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            coil.compose.AsyncImage(
+                                model = doubt.currentArtworkUri,
+                                contentDescription = "Pochette actuelle",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .width(56.dp)
+                                    .height(56.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(KintanaNoirBordure)
+                            )
+                            Text("→", color = KintanaOr, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                            coil.compose.AsyncImage(
+                                model = doubt.proposedArtworkUrl,
+                                contentDescription = "Nouvelle pochette proposée",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .width(56.dp)
+                                    .height(56.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(KintanaNoirBordure)
+                            )
+                            Text("Pochette", color = KintanaGrisTexte, fontSize = 11.sp)
+                        }
+                    }
                     if (doubt.proposedTitle != doubt.currentTitle) {
                         Text("Titre : « ${doubt.currentTitle} » → « ${doubt.proposedTitle} »", color = KintanaBlanc, fontSize = 13.sp)
                     }

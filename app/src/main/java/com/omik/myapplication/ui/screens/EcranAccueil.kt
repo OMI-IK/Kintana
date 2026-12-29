@@ -800,17 +800,27 @@ private fun HomeVideosSection(
 ) {
     Column {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Box(
-                    modifier = Modifier.width(4.dp).height(18.dp).clip(RoundedCornerShape(2.dp)).background(KintanaOr),
+                    modifier = Modifier
+                        .width(4.dp)
+                        .height(18.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(KintanaOr),
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = if (resumeVideos.isNotEmpty()) "Reprendre la vidéo & suggestions" else "Vidéos",
+                    text = if (resumeVideos.isNotEmpty()) "Vidéos à reprendre" else "Vidéos",
                     color = KintanaBlanc,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
@@ -823,7 +833,12 @@ private fun HomeVideosSection(
                 color = KintanaTurquoise,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.clickable(onClick = onSeeAll),
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .clickable(onClick = onSeeAll)
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
             )
         }
         Spacer(Modifier.height(12.dp))
@@ -849,50 +864,87 @@ private fun HomeVideoCard(
     val badgeColor = when (item.reason) {
         VideoSuggestionReason.RESUME -> KintanaOr
         VideoSuggestionReason.NEXT_EPISODE -> KintanaTurquoise
-        else -> Color(0xFF3A4454)
+        else -> Color(0xCC1E2633)
     }
     val badgeTextColor = when (item.reason) {
         VideoSuggestionReason.RESUME, VideoSuggestionReason.NEXT_EPISODE -> KintanaNoirFond
-        else -> KintanaBlanc
+        else -> Color.White
     }
     Column(
         modifier = Modifier
-            .width(196.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .width(184.dp)
+            .clip(RoundedCornerShape(14.dp))
             .background(KintanaNoirSurface)
-            .border(1.dp, KintanaNoirBordure, RoundedCornerShape(12.dp))
+            .border(1.dp, KintanaNoirBordure, RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
-            .padding(8.dp),
+            .padding(6.dp),
     ) {
-        Box(modifier = Modifier.fillMaxWidth().aspectRatio(16f / 10f)) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+                .clip(RoundedCornerShape(10.dp)),
+        ) {
             AnimatedVideoPreviewThumbnail(
                 video = video,
                 modifier = Modifier.fillMaxSize(),
+            )
+            // Dégradé bas discret pour améliorer la lisibilité de la durée et de la barre
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(34.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.62f))
+                        )
+                    ),
             )
             Text(
                 text = item.reason.label,
                 color = badgeTextColor,
                 fontSize = 9.sp,
                 fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false,
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .padding(6.dp)
                     .clip(RoundedCornerShape(5.dp))
-                    .background(badgeColor.copy(alpha = 0.92f))
+                    .background(badgeColor)
                     .padding(horizontal = 6.dp, vertical = 2.dp),
             )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(30.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.Black.copy(alpha = 0.52f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Default.PlayArrow,
+                    contentDescription = "Lire ${video.title}",
+                    tint = Color.White,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
             if (video.durationMs > 0L) {
                 val seconds = (video.durationMs / 1000L).coerceAtLeast(0L)
                 Text(
                     text = String.format(Locale.US, "%d:%02d", seconds / 60L, seconds % 60L),
                     color = Color.White,
                     fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    softWrap = false,
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(6.dp)
+                        .padding(horizontal = 6.dp, vertical = if (progressFraction > 0f) 7.dp else 5.dp)
                         .clip(RoundedCornerShape(4.dp))
-                        .background(Color.Black.copy(alpha = 0.72f))
-                        .padding(horizontal = 5.dp, vertical = 2.dp),
+                        .background(Color.Black.copy(alpha = 0.68f))
+                        .padding(horizontal = 5.dp, vertical = 1.dp),
                 )
             }
             if (progressFraction > 0f) {
@@ -901,7 +953,7 @@ private fun HomeVideoCard(
                         .align(Alignment.BottomStart)
                         .fillMaxWidth()
                         .height(3.dp)
-                        .background(Color.Black.copy(alpha = 0.45f))
+                        .background(Color.White.copy(alpha = 0.25f))
                 ) {
                     Box(
                         modifier = Modifier
@@ -920,6 +972,8 @@ private fun HomeVideoCard(
             fontWeight = FontWeight.SemiBold,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
+            lineHeight = 15.sp,
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
         )
     }
 }

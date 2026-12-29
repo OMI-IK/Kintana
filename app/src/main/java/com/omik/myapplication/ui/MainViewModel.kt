@@ -136,13 +136,16 @@ data class DoubtProposal(
     val proposedAlbum: String,
     val proposedGenre: String,
     val source: String,
-    val confidence: String
+    val confidence: String,
+    val currentArtworkUri: Uri? = null,
+    val proposedArtworkUrl: String? = null
 ) {
     val hasChanges: Boolean
         get() = proposedTitle.trim() != currentTitle.trim() ||
             proposedArtist.trim() != currentArtist.trim() ||
             proposedAlbum.trim() != currentAlbum.trim() ||
-            proposedGenre.trim() != currentGenre.trim()
+            proposedGenre.trim() != currentGenre.trim() ||
+            !proposedArtworkUrl.isNullOrBlank()
 }
 
 data class IdentifiedMetadataTagWrite(
@@ -1302,18 +1305,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
                 preferences.setDoubtLastRunDay(currentDayKey())
                 if (guess != null) {
+                    val proposedTitle = guess.title?.takeIf { it.isNotBlank() } ?: target.title
+                    val proposedArtist = guess.artist?.takeIf { it.isNotBlank() } ?: target.artist
+                    val proposedAlbum = guess.album?.takeIf { it.isNotBlank() } ?: target.album
+                    val proposedGenre = guess.genre?.takeIf { it.isNotBlank() } ?: target.genre
+                    val catalogHit = runCatching {
+                        onlineCatalog.lookupExact(proposedTitle, proposedArtist)
+                    }.getOrNull()
+                    val proposedArtworkUrl = catalogHit?.artworkUrl
+                        ?.takeIf { it.startsWith("https://") }
+                        ?.replace("100x100bb", "600x600bb")
                     val proposal = DoubtProposal(
                         songId = target.id,
                         currentTitle = target.title,
                         currentArtist = target.artist,
                         currentAlbum = target.album,
                         currentGenre = target.genre,
-                        proposedTitle = guess.title?.takeIf { it.isNotBlank() } ?: target.title,
-                        proposedArtist = guess.artist?.takeIf { it.isNotBlank() } ?: target.artist,
-                        proposedAlbum = guess.album?.takeIf { it.isNotBlank() } ?: target.album,
-                        proposedGenre = guess.genre?.takeIf { it.isNotBlank() } ?: target.genre,
+                        proposedTitle = proposedTitle,
+                        proposedArtist = proposedArtist,
+                        proposedAlbum = proposedAlbum,
+                        proposedGenre = proposedGenre,
                         source = guess.source,
-                        confidence = guess.confidence
+                        confidence = guess.confidence,
+                        currentArtworkUri = target.albumArtUri,
+                        proposedArtworkUrl = proposedArtworkUrl
                     )
                     if (proposal.hasChanges) {
                         _doubtProposal.value = proposal
@@ -1380,7 +1395,37 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _currentSong.value = _currentSong.value?.let(transformer)
             _uiMessages.tryEmit("Correction appliquée dans KINTANA : « $nouveauTitre » (${proposal.source} · ${proposal.confidence}).")
 
-            // 2. Écriture réelle des tags dans le fichier audio (et renommage si le titre a changé).
+            // 2. Télécharger et enregistrer la nouvelle pochette si proposée.
+            var artworkPathFinal = ancien?.coverPath
+            val artworkUrl = proposal.proposedArtworkUrl
+            if (!artworkUrl.isNullOrBlank()) {
+                val downloadedCover = telechargerPochetteCatalogue(artworkUrl)
+                val savedCoverPath = downloadedCover?.let { enregistrerPochetteIdentifiee(proposal.songId, it) }
+                if (savedCoverPath != null) {
+                    artworkPathFinal = savedCoverPath
+                    db.setMetadataOverride(
+                        songId = proposal.songId,
+                        title = nouveauTitre,
+                        artist = nouvelArtiste,
+                        album = nouvelAlbum,
+                        genre = nouveauGenre,
+                        coverPath = savedCoverPath
+                    )
+                    val coverUri = Uri.fromFile(File(savedCoverPath))
+                    val coverTransformer: (Song) -> Song = {
+                        if (it.id == proposal.songId) it.copy(
+                            coverPath = savedCoverPath,
+                            albumArtUri = coverUri
+                        ) else it
+                    }
+                    _songs.value = _songs.value.map(coverTransformer)
+                    _queue.value = _queue.value.map(coverTransformer)
+                    _songsPlaylistSelectionnee.value = _songsPlaylistSelectionnee.value.map(coverTransformer)
+                    _currentSong.value = _currentSong.value?.let(coverTransformer)
+                }
+            }
+
+            // 3. Écriture réelle des tags dans le fichier audio (et renommage si le titre a changé).
             if (song != null) {
                 val tagWrite = IdentifiedMetadataTagWrite(
                     songId = song.id,
@@ -1390,7 +1435,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     genre = nouveauGenre,
                     sourcePath = song.path,
                     contentUri = song.contentUri,
-                    artworkPath = ancien?.coverPath,
+                    artworkPath = artworkPathFinal,
                     renameFileToTitle = nouveauTitre.isNotEmpty() && nouveauTitre != song.title.trim()
                 )
                 val sourceFile = song.path?.let(::File)
@@ -1668,6 +1713,47 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _queue.value = _queue.value.map(transformer)
         _songsPlaylistSelectionnee.value = _songsPlaylistSelectionnee.value.map(transformer)
         _currentSong.value = _currentSong.value?.let(transformer)
+    }
+
+    private suspend fun telechargerPochetteCatalogue(
+        url: String
+    ): CoverArtArchiveClient.DownloadedCover? = withContext(Dispatchers.IO) {
+        val network = networkPolicy.activeValidatedNetwork() ?: return@withContext null
+        var connection: java.net.HttpURLConnection? = null
+        try {
+            val opened = network.openConnection(java.net.URL(url)) as? java.net.HttpURLConnection
+                ?: return@withContext null
+            connection = opened
+            connection.requestMethod = "GET"
+            connection.connectTimeout = 10_000
+            connection.readTimeout = 15_000
+            connection.instanceFollowRedirects = true
+            if (connection.responseCode !in 200..299) return@withContext null
+            val contentType = connection.contentType?.lowercase().orEmpty()
+            val extension = when {
+                contentType.contains("png") || url.lowercase().contains(".png") -> "png"
+                contentType.contains("webp") || url.lowercase().contains(".webp") -> "webp"
+                else -> "jpg"
+            }
+            val bytes = connection.inputStream.use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(8_192)
+                while (true) {
+                    val read = input.read(buf)
+                    if (read < 0) break
+                    if (out.size() + read > 5 * 1024 * 1024) return@withContext null
+                    out.write(buf, 0, read)
+                }
+                out.toByteArray()
+            }
+            if (bytes.isEmpty()) null else CoverArtArchiveClient.DownloadedCover(bytes, extension)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        } finally {
+            connection?.disconnect()
+        }
     }
 
     private suspend fun enregistrerPochetteIdentifiee(
