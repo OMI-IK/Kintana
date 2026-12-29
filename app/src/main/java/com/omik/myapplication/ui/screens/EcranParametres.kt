@@ -3,6 +3,7 @@ package com.omik.myapplication.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,10 +17,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -67,7 +70,15 @@ import com.omik.myapplication.ui.theme.ThemeMode
 import com.omik.myapplication.ui.components.FastScrollVerticalIndicator
 import com.omik.myapplication.ui.whatsnew.WhatsNewDialog
 import com.omik.myapplication.ui.whatsnew.WhatsNewRepository
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import com.omik.myapplication.ui.components.LocalKintanaBottomPadding
+import com.omik.myapplication.ui.components.computeListBottomPadding
+import com.omik.myapplication.ui.theme.PaletteClair
+import com.omik.myapplication.ui.theme.PaletteSombre
+import com.omik.myapplication.ui.theme.PaletteVinyle
+import java.util.Locale
 
 @Composable
 fun EcranParametres(
@@ -122,6 +133,9 @@ fun EcranParametres(
     onCheckUpdate: () -> Unit = {},
     decouverteEnLigneActif: Boolean = false,
     onDecouverteEnLigneChange: (Boolean) -> Unit = {},
+    douteActif: Boolean = true,
+    onDouteActifChange: (Boolean) -> Unit = {},
+    onCheckDoubtNow: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -385,12 +399,33 @@ fun EcranParametres(
         Spacer(modifier = Modifier.height(16.dp))
 
         Section(strings.sectionAppearance) {
-            Text(
-                text = strings.themeModeLabel,
-                color = KintanaBlanc,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.SemiBold
-            )
+            val haptics = LocalHapticFeedback.current
+            val systemDark = isSystemInDarkTheme()
+            val resolvedSystemLabel = if (systemDark) strings.themeDark else strings.themeLight
+            val activeThemeLabel = when (themeMode) {
+                ThemeMode.SOMBRE -> strings.themeDark
+                ThemeMode.CLAIR -> strings.themeLight
+                ThemeMode.VINYLE -> strings.themeVinyl
+                ThemeMode.SYSTEME -> strings.themeSystemResolvedFormat.format(Locale.ROOT, resolvedSystemLabel)
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = strings.themeModeLabel,
+                    color = KintanaBlanc,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = strings.themeActiveFormat.format(Locale.ROOT, activeThemeLabel),
+                    color = KintanaOr,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
             Spacer(modifier = Modifier.height(8.dp))
             Column(
                 modifier = Modifier
@@ -402,20 +437,35 @@ fun EcranParametres(
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 ThemeMode.entries.chunked(2).forEach { groupe ->
-                    Row(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         groupe.forEach { mode ->
                             val selectionne = mode == themeMode
+                            val swatchFond = when (mode) {
+                                ThemeMode.SOMBRE -> PaletteSombre.fond
+                                ThemeMode.CLAIR -> PaletteClair.fond
+                                ThemeMode.VINYLE -> PaletteVinyle.fond
+                                ThemeMode.SYSTEME -> if (systemDark) PaletteSombre.fond else PaletteClair.fond
+                            }
+                            val swatchAccent = when (mode) {
+                                ThemeMode.SOMBRE -> PaletteSombre.or
+                                ThemeMode.CLAIR -> PaletteClair.or
+                                ThemeMode.VINYLE -> PaletteVinyle.bordure
+                                ThemeMode.SYSTEME -> if (systemDark) PaletteSombre.or else PaletteClair.or
+                            }
                             val fondBouton by animateColorAsState(
                                 targetValue = if (selectionne) KintanaOr else Color.Transparent,
-                                animationSpec = spring(stiffness = 420f),
+                                animationSpec = spring(stiffness = 480f),
                                 label = "theme-fond-${mode.name}"
                             )
                             val echelleBouton by animateFloatAsState(
-                                targetValue = if (selectionne) 1.04f else 1f,
-                                animationSpec = spring(dampingRatio = 0.55f, stiffness = 520f),
+                                targetValue = if (selectionne) 1.02f else 1f,
+                                animationSpec = spring(dampingRatio = 0.6f, stiffness = 560f),
                                 label = "theme-echelle-${mode.name}"
                             )
-                            Box(
+                            Row(
                                 modifier = Modifier
                                     .weight(1f)
                                     .clip(RoundedCornerShape(18.dp))
@@ -424,10 +474,24 @@ fun EcranParametres(
                                         scaleX = echelleBouton
                                         scaleY = echelleBouton
                                     }
-                                    .clickable { onThemeChange(mode) }
-                                    .padding(vertical = 9.dp),
-                                contentAlignment = Alignment.Center
+                                    .clickable {
+                                        if (!selectionne) {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onThemeChange(mode)
+                                        }
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
                             ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(13.dp)
+                                        .clip(CircleShape)
+                                        .background(swatchFond)
+                                        .border(1.5.dp, swatchAccent, CircleShape)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
                                 Text(
                                     text = mode.label,
                                     color = if (selectionne) KintanaNoirFond else KintanaBlanc,
@@ -435,6 +499,15 @@ fun EcranParametres(
                                     maxLines = 1,
                                     fontWeight = if (selectionne) FontWeight.Bold else FontWeight.Medium
                                 )
+                                if (selectionne) {
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = null,
+                                        tint = KintanaNoirFond,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -602,6 +675,18 @@ fun EcranParametres(
                     if (actif) confirmerDecouverte = true else onDecouverteEnLigneChange(false)
                 }
             )
+            Spacer(modifier = Modifier.height(14.dp))
+            Text("« Permets-moi d’en douter » (quotidien)", color = KintanaBlanc, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(modifier = Modifier.height(4.dp))
+            LigneReglageAvecSwitch(
+                titre = "Vérifier titres et métadonnées",
+                sousTitre = "Examine chaque jour les chansons non vérifiées (nouveautés en priorité), y compris les chansons malgaches, et propose ses corrections à confirmer.",
+                actif = douteActif,
+                onChange = onDouteActifChange
+            )
+            TextButton(onClick = onCheckDoubtNow, modifier = Modifier.fillMaxWidth()) {
+                Text("Vérifier une chanson maintenant", color = KintanaOr)
+            }
             Spacer(modifier = Modifier.height(14.dp))
             Text("Gemini facultatif (secours)", color = KintanaBlanc, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             Spacer(modifier = Modifier.height(4.dp))
@@ -776,13 +861,15 @@ fun EcranParametres(
             }
         }
 
-        Spacer(modifier = Modifier.height(96.dp))
+        val bottomChromePadding = LocalKintanaBottomPadding.current
+        Spacer(modifier = Modifier.height(computeListBottomPadding(bottomChromePadding, extraClearance = 20.dp)))
     }
     FastScrollVerticalIndicator(
         state = scrollState,
         modifier = Modifier
             .align(Alignment.CenterEnd)
             .fillMaxHeight()
+            .padding(bottom = LocalKintanaBottomPadding.current)
             .width(26.dp)
     )
     }

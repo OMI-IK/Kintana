@@ -85,8 +85,13 @@ data class KintanaStrings(
     val cloudConnectedSubtitle: String,
     val cloudConfigureSubtitle: String,
     val onboardingTitle: String,
+    val onboardingSubtitle: String,
     val kintanaAccountTitle: String,
     val kintanaAccountSubtitle: String,
+    val drawerSectionQuickAccess: String,
+    val drawerSectionAccount: String,
+    val drawerSectionPreferences: String,
+    val drawerSectionHelpInfo: String,
     val settingsTitle: String,
     val settingsSubtitle: String,
     val notificationsTitle: String,
@@ -130,7 +135,19 @@ data class KintanaStrings(
     val sectionUpdate: String,
     val updateDescription: String,
     val checkUpdatesButton: String,
-    val viewWhatsNewButton: String
+    val viewWhatsNewButton: String,
+    // Lyrics format indicators
+    val lyricsSyncedLrcFile: String,
+    val lyricsSyncedManual: String,
+    val lyricsSyncedOnline: String,
+    val lyricsPlainTxtFile: String,
+    val lyricsPlainManual: String,
+    val lyricsPlainOnline: String,
+    val lyricsEditSyncedDetected: String,
+    val lyricsEditPlainDetected: String,
+    // Theme feedback
+    val themeActiveFormat: String,
+    val themeSystemResolvedFormat: String
 )
 
 fun KintanaStrings.homeGreeting(greeting: HomeGreeting): String = when (greeting) {
@@ -187,8 +204,13 @@ val KintanaStringsFr = KintanaStrings(
     cloudConnectedSubtitle = "Compte connecté · synchro Firestore activable",
     cloudConfigureSubtitle = "Connecter le compte KINTANA pour sauvegarder",
     onboardingTitle = "Assistant de démarrage",
+    onboardingSubtitle = "Revoir les étapes de configuration",
     kintanaAccountTitle = "Compte KINTANA",
     kintanaAccountSubtitle = "Connexion e-mail ou Google · facultative",
+    drawerSectionQuickAccess = "Accès rapide",
+    drawerSectionAccount = "Compte & démarrage",
+    drawerSectionPreferences = "Préférences",
+    drawerSectionHelpInfo = "Aide & informations",
     settingsTitle = "Réglages",
     settingsSubtitle = "Préférences de lecture et de l’application",
     notificationsTitle = "Notifications",
@@ -229,7 +251,17 @@ val KintanaStringsFr = KintanaStrings(
     sectionUpdate = "Mise à jour",
     updateDescription = "KINTANA vérifie les nouvelles versions publiées sur GitHub Releases. La nouvelle version sera téléchargée puis l'installeur Android s'ouvrira.",
     checkUpdatesButton = "Vérifier les mises à jour",
-    viewWhatsNewButton = "Voir les nouveautés"
+    viewWhatsNewButton = "Voir les nouveautés",
+    lyricsSyncedLrcFile = "Synchro · .LRC",
+    lyricsSyncedManual = "Synchro · LRC",
+    lyricsSyncedOnline = "Synchro · LRCLIB",
+    lyricsPlainTxtFile = "Texte brut · .TXT",
+    lyricsPlainManual = "Texte brut",
+    lyricsPlainOnline = "Texte · LRCLIB",
+    lyricsEditSyncedDetected = "Format .LRC synchronisé détecté",
+    lyricsEditPlainDetected = "Texte brut (non synchronisé)",
+    themeActiveFormat = "Thème actif : %1\$s",
+    themeSystemResolvedFormat = "Système · %1\$s"
 )
 
 val KintanaStringsEn = KintanaStrings(
@@ -279,8 +311,13 @@ val KintanaStringsEn = KintanaStrings(
     cloudConnectedSubtitle = "Account connected · Firestore sync available",
     cloudConfigureSubtitle = "Connect your KINTANA account to back up",
     onboardingTitle = "Setup assistant",
+    onboardingSubtitle = "Review setup steps",
     kintanaAccountTitle = "KINTANA account",
     kintanaAccountSubtitle = "Email or Google sign-in · optional",
+    drawerSectionQuickAccess = "Quick access",
+    drawerSectionAccount = "Account & setup",
+    drawerSectionPreferences = "Preferences",
+    drawerSectionHelpInfo = "Help & info",
     settingsTitle = "Settings",
     settingsSubtitle = "Playback and app preferences",
     notificationsTitle = "Notifications",
@@ -321,7 +358,17 @@ val KintanaStringsEn = KintanaStrings(
     sectionUpdate = "Updates",
     updateDescription = "KINTANA checks for new versions published on GitHub Releases. The new version will be downloaded and the Android installer will open.",
     checkUpdatesButton = "Check for updates",
-    viewWhatsNewButton = "See what’s new"
+    viewWhatsNewButton = "See what’s new",
+    lyricsSyncedLrcFile = "Synced · .LRC",
+    lyricsSyncedManual = "Synced · LRC",
+    lyricsSyncedOnline = "Synced · LRCLIB",
+    lyricsPlainTxtFile = "Plain text · .TXT",
+    lyricsPlainManual = "Plain text",
+    lyricsPlainOnline = "Text · LRCLIB",
+    lyricsEditSyncedDetected = "Synced .LRC format detected",
+    lyricsEditPlainDetected = "Plain text (not synced)",
+    themeActiveFormat = "Active theme: %1\$s",
+    themeSystemResolvedFormat = "System · %1\$s"
 )
 
 val KintanaStringsMg = KintanaStrings(
@@ -371,8 +418,13 @@ val KintanaStringsMg = KintanaStrings(
     cloudConnectedSubtitle = "Mifandray · azo alefa ny Firestore",
     cloudConfigureSubtitle = "Mifandraisa amin’ny kaonty KINTANA mba hitahirizana",
     onboardingTitle = "Mpanampy fanombohana",
+    onboardingSubtitle = "Hamerina ny dingana fanamboarana",
     kintanaAccountTitle = "Kaonty KINTANA",
     kintanaAccountSubtitle = "Midira amin’ny mailaka na Google · tsy voatery",
+    drawerSectionQuickAccess = "Fidirana haingana",
+    drawerSectionAccount = "Kaonty sy fanombohana",
+    drawerSectionPreferences = "Safidy",
+    drawerSectionHelpInfo = "Fanampiana sy fampahalalana",
     settingsTitle = "Fandrindrana",
     settingsSubtitle = "Safidy momba ny fandefasana sy ny fampiharana",
     notificationsTitle = "Fampandrenesana",
@@ -413,7 +465,17 @@ val KintanaStringsMg = KintanaStrings(
     sectionUpdate = "Fanavaozana",
     updateDescription = "Manamarina ny kinova vaovao ao amin’ny GitHub Releases i KINTANA. Hisintona ny kinova vaovao ary hisokatra ny fametrahana Android.",
     checkUpdatesButton = "Jereo ny fanavaozana",
-    viewWhatsNewButton = "Jereo ny zava-baovao"
+    viewWhatsNewButton = "Jereo ny zava-baovao",
+    lyricsSyncedLrcFile = "Mifindra · .LRC",
+    lyricsSyncedManual = "Mifindra · LRC",
+    lyricsSyncedOnline = "Mifindra · LRCLIB",
+    lyricsPlainTxtFile = "Lahatsoratra · .TXT",
+    lyricsPlainManual = "Lahatsoratra tsotra",
+    lyricsPlainOnline = "Lahatsoratra · LRCLIB",
+    lyricsEditSyncedDetected = "Endrika .LRC mifanaraka amin’ny feo hita",
+    lyricsEditPlainDetected = "Lahatsoratra tsotra (tsy mifindra)",
+    themeActiveFormat = "Endrika ampiasaina : %1\$s",
+    themeSystemResolvedFormat = "Rafitra · %1\$s"
 )
 
 val LocalKintanaStrings = staticCompositionLocalOf { KintanaStringsFr }

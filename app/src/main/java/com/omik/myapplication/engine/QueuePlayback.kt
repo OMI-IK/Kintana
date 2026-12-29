@@ -27,6 +27,15 @@ object QueuePlayback {
         return if (repeatQueue && !manualQueue) 0 else null
     }
 
+    /**
+     * Retourne les morceaux restants à jouer dans la liste courante, en excluant
+     * ceux déjà lus pendant le cycle en cours. Utilisé pour le tirage pondéré
+     * afin que le compteur diminue comme sur Spotify et que la lecture s'arrête
+     * une fois toute la liste jouée sans boucle.
+     */
+    fun remainingUnplayed(pool: List<Song>, playedSongIds: Set<Long>): List<Song> =
+        pool.filter { it.id !in playedSongIds }
+
     /** Déplace l'élément choisi après le courant et renvoie sa nouvelle position. */
     fun <T> placeChosenAfterCurrent(items: List<T>, currentIndex: Int, chosenIndex: Int): Pair<List<T>, Int>? {
         if (currentIndex !in items.indices || chosenIndex !in items.indices) return null

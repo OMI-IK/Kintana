@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -38,8 +39,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.omik.myapplication.ui.i18n.LocalKintanaStrings
-import com.omik.myapplication.ui.theme.KintanaFondEcran
 import com.omik.myapplication.ui.theme.KintanaGrisTexte
+import com.omik.myapplication.ui.theme.KintanaNoirBordure
+import com.omik.myapplication.ui.theme.KintanaNoirSurface
 import com.omik.myapplication.ui.theme.KintanaOr
 
 data class NavItem(val tabIndex: Int, val label: String, val icon: ImageVector)
@@ -64,8 +66,16 @@ fun KintanaBottomNavBar(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .background(KintanaFondEcran)
+            .background(KintanaNoirSurface.copy(alpha = 0.96f))
+            .navigationBarsPadding()
     ) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .height(0.75.dp)
+                .background(KintanaNoirBordure.copy(alpha = 0.65f))
+        )
         val largeurItem = maxWidth / nombreItems.coerceAtLeast(1)
         val largeurIndicateur = largeurItem * 0.44f
         val cible = largeurItem * visibleIndex.toFloat() + (largeurItem - largeurIndicateur) / 2f

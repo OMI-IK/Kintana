@@ -66,16 +66,19 @@ fun FastScrollLazyColumn(
         if (canScrollQuickly && thumbVisible) {
             val trackColor = KintanaGrisTexte.copy(alpha = 0.38f)
             val thumbColor = KintanaOr
+            val topPadding = contentPadding.calculateTopPadding()
+            val bottomPadding = contentPadding.calculateBottomPadding()
             Canvas(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .fillMaxHeight()
                     .width(26.dp)
-                    .pointerInput(state, lastFirstVisibleIndex) {
-                        val inset = 8.dp.toPx()
+                    .pointerInput(state, lastFirstVisibleIndex, topPadding, bottomPadding) {
+                        val topInset = topPadding.toPx() + 8.dp.toPx()
+                        val bottomInset = bottomPadding.toPx() + 8.dp.toPx()
                         fun itemAt(y: Float): Int {
-                            val trackHeight = (size.height - inset * 2f).coerceAtLeast(1f)
-                            val ratio = ((y - inset) / trackHeight).coerceIn(0f, 1f)
+                            val trackHeight = (size.height - topInset - bottomInset).coerceAtLeast(1f)
+                            val ratio = ((y - topInset) / trackHeight).coerceIn(0f, 1f)
                             return (ratio * lastFirstVisibleIndex).roundToInt()
                         }
                         detectDragGestures(
@@ -92,16 +95,17 @@ fun FastScrollLazyColumn(
                         )
                     }
             ) {
-                val inset = 8.dp.toPx()
-                val trackHeight = (size.height - inset * 2f).coerceAtLeast(1f)
+                val topInset = topPadding.toPx() + 8.dp.toPx()
+                val bottomInset = bottomPadding.toPx() + 8.dp.toPx()
+                val trackHeight = (size.height - topInset - bottomInset).coerceAtLeast(1f)
                 val thumbHeight = (trackHeight * visibleItems / totalItems.coerceAtLeast(1))
                     .coerceIn(32.dp.toPx().coerceAtMost(trackHeight), trackHeight)
                 val progress = (state.firstVisibleItemIndex.toFloat() / lastFirstVisibleIndex)
                     .coerceIn(0f, 1f)
-                val thumbTop = inset + (trackHeight - thumbHeight) * progress
+                val thumbTop = topInset + (trackHeight - thumbHeight) * progress
                 drawRoundRect(
                     color = trackColor,
-                    topLeft = androidx.compose.ui.geometry.Offset(size.width - 4.dp.toPx(), inset),
+                    topLeft = androidx.compose.ui.geometry.Offset(size.width - 4.dp.toPx(), topInset),
                     size = androidx.compose.ui.geometry.Size(2.dp.toPx(), trackHeight),
                     cornerRadius = androidx.compose.ui.geometry.CornerRadius(2.dp.toPx())
                 )

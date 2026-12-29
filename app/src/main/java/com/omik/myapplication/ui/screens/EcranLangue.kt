@@ -32,6 +32,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.omik.myapplication.data.settings.LanguagePreference
+import com.omik.myapplication.ui.components.LocalKintanaBottomPadding
+import com.omik.myapplication.ui.components.computeListBottomPadding
 import com.omik.myapplication.ui.i18n.LocalKintanaStrings
 import com.omik.myapplication.ui.theme.KintanaBlanc
 import com.omik.myapplication.ui.theme.KintanaFondEcran
@@ -169,6 +171,6 @@ fun EcranLangue(
                 )
             }
         }
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(computeListBottomPadding(LocalKintanaBottomPadding.current)))
     }
 }

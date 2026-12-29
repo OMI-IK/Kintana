@@ -20,12 +20,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.automirrored.filled.Help
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.Help
+import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
@@ -36,9 +36,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -47,11 +47,9 @@ import com.omik.myapplication.ui.i18n.LocalKintanaStrings
 import com.omik.myapplication.ui.theme.KintanaBlanc
 import com.omik.myapplication.ui.theme.KintanaGrisTexte
 import com.omik.myapplication.ui.theme.KintanaNoirBordure
-import com.omik.myapplication.ui.theme.KintanaNoirFond
 import com.omik.myapplication.ui.theme.KintanaNoirSurface
 import com.omik.myapplication.ui.theme.KintanaNoirSurfaceElevee
 import com.omik.myapplication.ui.theme.KintanaOr
-import com.omik.myapplication.ui.theme.KintanaRougeSuppression
 
 @Composable
 fun KintanaProfileAvatar(
@@ -100,80 +98,220 @@ fun KintanaProfileDrawerContent(
         modifier = modifier
             .fillMaxHeight()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 18.dp),
+            .padding(horizontal = 14.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
+        // En-tête compact
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("KINTANA", color = KintanaOr, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
-                Spacer(Modifier.height(3.dp))
-                Text(strings.slogan, color = KintanaGrisTexte, fontSize = 12.sp)
+                Text("KINTANA", color = KintanaOr, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold)
+                Text(strings.slogan, color = KintanaGrisTexte, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            KintanaProfileAvatar(photoUri = photoUri, sizeDp = 42.dp)
+            KintanaProfileAvatar(photoUri = photoUri, sizeDp = 36.dp)
         }
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(20.dp))
-                .background(KintanaNoirSurfaceElevee)
-                .border(1.dp, KintanaNoirBordure, RoundedCornerShape(20.dp))
-                .clickable(onClick = onEditProfile)
-                .padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            KintanaProfileAvatar(photoUri = photoUri, sizeDp = 56.dp)
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(displayName.ifBlank { strings.defaultProfileName }, color = KintanaBlanc, fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(strings.localProfileSubtitle, color = KintanaGrisTexte, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            Icon(Icons.Default.ChevronRight, contentDescription = strings.editProfile, tint = KintanaGrisTexte)
-        }
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(20.dp))
-                .background(KintanaNoirSurface)
-                .border(1.dp, KintanaNoirBordure, RoundedCornerShape(20.dp))
-        ) {
-            ProfileMenuRow(
-                icon = Icons.Default.Cloud,
-                title = strings.cloudAccountTitle,
-                subtitle = if (accountEmail != null) strings.cloudConnectedSubtitle else strings.cloudConfigureSubtitle,
-                onClick = onAccount
-            )
-            ProfileMenuRow(Icons.Default.Help, strings.onboardingTitle, strings.cloudConfigureSubtitle, onOnboarding)
-            ProfileMenuRow(Icons.Default.Person, strings.kintanaAccountTitle, accountEmail ?: strings.kintanaAccountSubtitle, onAccount)
-            ProfileMenuRow(Icons.Default.Settings, strings.settingsTitle, strings.settingsSubtitle, onSettings)
-            ProfileMenuRow(Icons.Default.Notifications, strings.notificationsTitle, strings.notificationsSubtitle, onNotifications)
-            ProfileMenuRow(Icons.Default.Language, strings.languageTitle, strings.languageSubtitle, onLanguage)
-            ProfileMenuRow(Icons.Default.Help, strings.helpTitle, strings.helpSubtitle, onHelp)
-            ProfileMenuRow(Icons.Default.Shield, strings.privacyTitle, strings.privacySubtitle, onPrivacy)
-            ProfileMenuRow(Icons.Default.Info, strings.aboutTitle, "${strings.versionPrefix} $appVersion", onAbout, showDivider = false)
-        }
-
+        // Carte de profil local
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(16.dp))
                 .background(KintanaNoirSurfaceElevee)
                 .border(1.dp, KintanaNoirBordure, RoundedCornerShape(16.dp))
-                .padding(14.dp),
+                .clickable(onClick = onEditProfile)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(Icons.Default.Info, contentDescription = null, tint = KintanaOr, modifier = Modifier.size(28.dp))
-            Spacer(Modifier.width(12.dp))
+            KintanaProfileAvatar(photoUri = photoUri, sizeDp = 44.dp)
+            Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text("KINTANA", color = KintanaOr, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                Text(strings.libraryStaysLocal, color = KintanaGrisTexte, fontSize = 11.sp)
+                Text(
+                    displayName.ifBlank { strings.defaultProfileName },
+                    color = KintanaBlanc,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    strings.localProfileSubtitle,
+                    color = KintanaGrisTexte,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
-            Text(appVersion, color = KintanaGrisTexte, fontSize = 11.sp)
+            Icon(Icons.Default.ChevronRight, contentDescription = strings.editProfile, tint = KintanaGrisTexte)
         }
+
+        // Accès direct en haut du tiroir (pensé pour les petits écrans 480x854)
+        DrawerSectionHeader(strings.drawerSectionQuickAccess)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            DrawerQuickAction(
+                icon = Icons.Default.Settings,
+                label = strings.settingsTitle,
+                onClick = onSettings,
+                modifier = Modifier.weight(1f)
+            )
+            DrawerQuickAction(
+                icon = Icons.Default.Language,
+                label = strings.languageTitle,
+                onClick = onLanguage,
+                modifier = Modifier.weight(1f)
+            )
+            DrawerQuickAction(
+                icon = Icons.Default.Notifications,
+                label = strings.notificationsTitle,
+                onClick = onNotifications,
+                modifier = Modifier.weight(1f)
+            )
+        }
+
+        // Thématique 1 : Compte & démarrage
+        DrawerSectionHeader(strings.drawerSectionAccount)
+        DrawerGroupCard {
+            ProfileMenuRow(
+                icon = Icons.Default.Cloud,
+                title = strings.kintanaAccountTitle,
+                subtitle = accountEmail ?: strings.cloudConfigureSubtitle,
+                accentBadge = if (accountEmail != null) "●" else null,
+                onClick = onAccount
+            )
+            ProfileMenuRow(
+                icon = Icons.Default.AutoAwesome,
+                title = strings.onboardingTitle,
+                subtitle = strings.onboardingSubtitle,
+                onClick = onOnboarding,
+                showDivider = false
+            )
+        }
+
+        // Thématique 2 : Préférences
+        DrawerSectionHeader(strings.drawerSectionPreferences)
+        DrawerGroupCard {
+            ProfileMenuRow(
+                icon = Icons.Default.Settings,
+                title = strings.settingsTitle,
+                subtitle = strings.settingsSubtitle,
+                onClick = onSettings
+            )
+            ProfileMenuRow(
+                icon = Icons.Default.Notifications,
+                title = strings.notificationsTitle,
+                subtitle = strings.notificationsSubtitle,
+                onClick = onNotifications
+            )
+            ProfileMenuRow(
+                icon = Icons.Default.Language,
+                title = strings.languageTitle,
+                subtitle = strings.languageSubtitle,
+                onClick = onLanguage,
+                showDivider = false
+            )
+        }
+
+        // Thématique 3 : Aide & informations
+        DrawerSectionHeader(strings.drawerSectionHelpInfo)
+        DrawerGroupCard {
+            ProfileMenuRow(
+                icon = Icons.AutoMirrored.Filled.Help,
+                title = strings.helpTitle,
+                subtitle = strings.helpSubtitle,
+                onClick = onHelp
+            )
+            ProfileMenuRow(
+                icon = Icons.Default.Shield,
+                title = strings.privacyTitle,
+                subtitle = strings.privacySubtitle,
+                onClick = onPrivacy
+            )
+            ProfileMenuRow(
+                icon = Icons.Default.Info,
+                title = strings.aboutTitle,
+                subtitle = "${strings.versionPrefix} $appVersion",
+                onClick = onAbout,
+                showDivider = false
+            )
+        }
+
+        // Pied de tiroir compact
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(KintanaNoirSurfaceElevee)
+                .border(1.dp, KintanaNoirBordure, RoundedCornerShape(14.dp))
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.Default.Info, contentDescription = null, tint = KintanaOr, modifier = Modifier.size(22.dp))
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text("KINTANA", color = KintanaOr, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                Text(strings.libraryStaysLocal, color = KintanaGrisTexte, fontSize = 10.sp)
+            }
+            Text(appVersion, color = KintanaGrisTexte, fontSize = 10.sp)
+        }
+    }
+}
+
+@Composable
+private fun DrawerSectionHeader(title: String) {
+    Text(
+        text = title.uppercase(),
+        color = KintanaOr,
+        fontSize = 10.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = 1.sp,
+        modifier = Modifier.padding(start = 4.dp, top = 2.dp)
+    )
+}
+
+@Composable
+private fun DrawerQuickAction(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(KintanaNoirSurfaceElevee)
+            .border(1.dp, KintanaNoirBordure, RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 9.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Icon(icon, contentDescription = label, tint = KintanaOr, modifier = Modifier.size(20.dp))
+        Text(
+            text = label,
+            color = KintanaBlanc,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center
+        )
+    }
+}
+
+@Composable
+private fun DrawerGroupCard(content: @Composable () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(KintanaNoirSurface)
+            .border(1.dp, KintanaNoirBordure, RoundedCornerShape(16.dp))
+    ) {
+        content()
     }
 }
 
@@ -183,6 +321,7 @@ private fun ProfileMenuRow(
     title: String,
     subtitle: String,
     onClick: () -> Unit,
+    accentBadge: String? = null,
     showDivider: Boolean = true
 ) {
     Column {
@@ -190,18 +329,38 @@ private fun ProfileMenuRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable(onClick = onClick)
-                .padding(horizontal = 13.dp, vertical = 12.dp),
+                .padding(horizontal = 12.dp, vertical = 9.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(icon, contentDescription = null, tint = KintanaOr, modifier = Modifier.size(25.dp))
-            Spacer(Modifier.width(13.dp))
+            Icon(icon, contentDescription = null, tint = KintanaOr, modifier = Modifier.size(22.dp))
+            Spacer(Modifier.width(11.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Text(title, color = KintanaBlanc, fontWeight = FontWeight.Medium, fontSize = 14.sp)
-                Spacer(Modifier.height(2.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        title,
+                        color = KintanaBlanc,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (accentBadge != null) {
+                        Spacer(Modifier.width(6.dp))
+                        Text(accentBadge, color = KintanaOr, fontSize = 10.sp)
+                    }
+                }
                 Text(subtitle, color = KintanaGrisTexte, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Icon(Icons.Default.ChevronRight, contentDescription = null, tint = KintanaGrisTexte)
+            Icon(Icons.Default.ChevronRight, contentDescription = null, tint = KintanaGrisTexte, modifier = Modifier.size(20.dp))
         }
-        if (showDivider) Box(Modifier.fillMaxWidth().padding(start = 50.dp).height(0.5.dp).background(KintanaNoirBordure.copy(alpha = 0.7f)))
+        if (showDivider) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp)
+                    .height(0.8.dp)
+                    .background(KintanaNoirBordure)
+            )
+        }
     }
 }

@@ -75,6 +75,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -106,8 +107,10 @@ import com.omik.myapplication.ui.displayTitle
 import com.omik.myapplication.ui.components.ContentClassificationDialog
 import com.omik.myapplication.ui.components.FastScrollLazyColumn as LazyColumn
 import com.omik.myapplication.ui.components.KintanaProfileAvatar
+import com.omik.myapplication.ui.components.LocalKintanaBottomPadding
 import com.omik.myapplication.ui.components.RatingBar
 import com.omik.myapplication.ui.components.SongArtwork
+import com.omik.myapplication.ui.components.computeListBottomPadding
 import com.omik.myapplication.ui.components.refletVerre
 import com.omik.myapplication.ui.components.SongOptionsMenu
 import com.omik.myapplication.ui.theme.KintanaBlanc
@@ -167,6 +170,7 @@ fun EcranMusique(
     onSortOrderChange: (MediaSortOrder) -> Unit,
     onViewModeChange: (MediaViewMode) -> Unit,
     onSetRingtone: (Song) -> Unit,
+    onDeleteSong: (Song) -> Unit = {},
     profilePhotoUri: String? = null,
     nouveauxIds: Set<Long> = emptySet(),
     modifier: Modifier = Modifier
@@ -217,7 +221,8 @@ fun EcranMusique(
         ajouterPlaylist = onAjouterPlaylist,
         modifierMetadonnees = onModifierMetadonnees,
         paroles = onParoles,
-        definirSonnerie = onSetRingtone
+        definirSonnerie = onSetRingtone,
+        supprimerChanson = onDeleteSong
     )
 
     val toggleSelectionTitre: (Long) -> Unit = { id ->
@@ -683,7 +688,13 @@ fun EcranMusique(
                         .padding(horizontal = 16.dp)
                 ) {
                     Spacer(modifier = Modifier.height(6.dp))
+                            val bottomChromePadding = LocalKintanaBottomPadding.current
+                            val musicListBottomPadding = computeListBottomPadding(
+                                bottomChromePadding = bottomChromePadding,
+                                extraClearance = if (afficherLectureAleatoire) 84.dp else 16.dp
+                            )
                             Box(modifier = Modifier.weight(1f)) {
+            CompositionLocalProvider(LocalKintanaBottomPadding provides musicListBottomPadding) {
             when {
                 playlistSelectionnee != null && selectedSubTab == 4 -> {
                     DetailPlaylist(
@@ -918,6 +929,7 @@ fun EcranMusique(
                     )
                 }
             }
+            }
         }
                 }
                     if (afficherLectureAleatoire) {
@@ -933,7 +945,7 @@ fun EcranMusique(
             },
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 18.dp, bottom = 18.dp),
+                .padding(end = 18.dp, bottom = LocalKintanaBottomPadding.current + 12.dp),
             containerColor = KintanaOr,
             contentColor = KintanaNoirFond,
             shape = CircleShape
@@ -1063,7 +1075,7 @@ private fun ListeTitres(
         LazyVerticalGrid(
             columns = GridCells.Fixed(2),
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 96.dp),
+            contentPadding = PaddingValues(bottom = LocalKintanaBottomPadding.current),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -1081,7 +1093,10 @@ private fun ListeTitres(
             }
         }
     } else {
-        LazyColumn(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = LocalKintanaBottomPadding.current)
+        ) {
             itemsIndexed(chansons, key = { _, song -> song.id }) { index, song ->
                 LigneMorceau(
                     song = song,
@@ -1096,7 +1111,6 @@ private fun ListeTitres(
                     onVoirArtiste = { onVoirArtiste(song.artist) }
                 )
             }
-            item { Spacer(modifier = Modifier.height(96.dp)) }
         }
     }
 }
@@ -1156,7 +1170,8 @@ private fun CarteMorceau(
                     onAjouterPlaylist = { actions.ajouterPlaylist(song) },
                     onModifierMetadonnees = { actions.modifierMetadonnees(song) },
                     onParoles = { actions.paroles(song) },
-                    onSetRingtone = { actions.definirSonnerie(song) }
+                    onSetRingtone = { actions.definirSonnerie(song) },
+                    onDeleteSong = { actions.supprimerChanson(song) }
                 )
             }
         }
@@ -1177,7 +1192,10 @@ private fun ListeAlbums(
         EtatVide(Icons.Default.Album, "Aucun album", "Les albums apparaîtront après le scan de votre musique.")
         return
     }
-    LazyColumn(modifier = Modifier.fillMaxSize()) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = LocalKintanaBottomPadding.current)
+    ) {
         items(albums, key = { it.first }) { (album, liste) ->
             val artiste = liste.firstOrNull()?.artist ?: "Artiste inconnu"
             LigneAlbum(
@@ -1189,7 +1207,6 @@ private fun ListeAlbums(
                 onPlay = { onPlayAll(album) }
             )
         }
-        item { Spacer(modifier = Modifier.height(96.dp)) }
     }
 }
 
@@ -1206,7 +1223,10 @@ private fun ListeArtistes(
         EtatVide(Icons.Default.Person, "Aucun artiste", "Les artistes apparaîtront après le scan de votre musique.")
         return
     }
-    LazyColumn(modifier = Modifier.fillMaxSize()) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = LocalKintanaBottomPadding.current)
+    ) {
         items(artistes, key = { it.first }) { (artiste, liste) ->
             val albums = remember(liste) { liste.map { it.album }.distinct().size }
             LigneArtiste(
@@ -1217,7 +1237,6 @@ private fun ListeArtistes(
                 onPlay = { onPlayAll(artiste) }
             )
         }
-        item { Spacer(modifier = Modifier.height(96.dp)) }
     }
 }
 
@@ -1234,7 +1253,10 @@ private fun ListeGenres(
         EtatVide(Icons.Default.LibraryMusic, "Aucun genre", "Les genres seront renseignés à partir des métadonnées des fichiers.")
         return
     }
-    LazyColumn(modifier = Modifier.fillMaxSize()) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = LocalKintanaBottomPadding.current)
+    ) {
         items(genres, key = { it.first }) { (genre, liste) ->
             LigneGenre(
                 genre = genre,
@@ -1243,7 +1265,6 @@ private fun ListeGenres(
                 onPlay = { onPlayAll(genre) }
             )
         }
-        item { Spacer(modifier = Modifier.height(96.dp)) }
     }
 }
 
@@ -1256,7 +1277,10 @@ private fun ListePlaylists(
     onRenommer: (Playlist) -> Unit,
     onSupprimer: (Playlist) -> Unit
 ) {
-    LazyColumn(modifier = Modifier.fillMaxSize()) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = LocalKintanaBottomPadding.current)
+    ) {
         item {
             OutlinedButton(
                 onClick = onCreer,
@@ -1289,7 +1313,6 @@ private fun ListePlaylists(
                 )
             }
         }
-        item { Spacer(modifier = Modifier.height(96.dp)) }
     }
 }
 
@@ -1308,7 +1331,10 @@ private fun DetailGroupe(
     onVoirAlbum: (String) -> Unit,
     onVoirArtiste: (String) -> Unit
 ) {
-    LazyColumn(modifier = Modifier.fillMaxSize()) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = LocalKintanaBottomPadding.current)
+    ) {
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1443,7 +1469,6 @@ private fun DetailGroupe(
                 )
             }
         }
-        item { Spacer(modifier = Modifier.height(96.dp)) }
     }
 }
 
@@ -1459,7 +1484,10 @@ private fun DetailPlaylist(
     onRenommer: () -> Unit,
     onSupprimer: () -> Unit
 ) {
-    LazyColumn(modifier = Modifier.fillMaxSize()) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = LocalKintanaBottomPadding.current)
+    ) {
         item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1563,7 +1591,6 @@ private fun DetailPlaylist(
                 )
             }
         }
-        item { Spacer(modifier = Modifier.height(96.dp)) }
     }
 }
 
@@ -1671,7 +1698,8 @@ private fun LigneMorceau(
                 onSetRingtone = { actions.definirSonnerie(song) },
                 onVoirAlbum = onVoirAlbum,
                 onVoirArtiste = onVoirArtiste,
-                onRetirerPlaylist = onRetirerPlaylist
+                onRetirerPlaylist = onRetirerPlaylist,
+                onDeleteSong = { actions.supprimerChanson(song) }
             )
         }
     }
@@ -1930,7 +1958,8 @@ private data class ActionsMorceau(
     val ajouterPlaylist: (Song) -> Unit,
     val modifierMetadonnees: (Song) -> Unit,
     val paroles: (Song) -> Unit,
-    val definirSonnerie: (Song) -> Unit
+    val definirSonnerie: (Song) -> Unit,
+    val supprimerChanson: (Song) -> Unit
 )
 
 private enum class TypeGroupe { ALBUM, ARTISTE, GENRE }

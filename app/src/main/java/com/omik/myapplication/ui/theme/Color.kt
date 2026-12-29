@@ -25,7 +25,9 @@ data class KintanaPalette(
     val rougeSuppression: Color,
     val voile: Color,
     val estVinyle: Boolean = false,
-    val estClair: Boolean = false
+    val estClair: Boolean = false,
+    val clairAlpha: Float = if (estClair) 1f else 0f,
+    val vinyleAlpha: Float = if (estVinyle) 1f else 0f
 )
 
 /** Thème historique de KINTANA : noir pur et or. */
@@ -84,7 +86,7 @@ val LocalKintanaPalette = staticCompositionLocalOf { PaletteSombre }
 val KintanaFondEcran: Color
     @Composable
     @ReadOnlyComposable
-    get() = if (LocalKintanaPalette.current.estVinyle || LocalKintanaPalette.current.estClair) Color.Transparent else LocalKintanaPalette.current.fond
+    get() = if (LocalKintanaPalette.current.clairAlpha > 0.001f || LocalKintanaPalette.current.vinyleAlpha > 0.001f) Color.Transparent else LocalKintanaPalette.current.fond
 
 val KintanaEstVinyle: Boolean
     @Composable

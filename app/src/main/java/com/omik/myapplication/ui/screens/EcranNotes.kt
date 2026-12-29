@@ -61,8 +61,10 @@ import com.omik.myapplication.data.model.isHalfStarReviewDue
 import com.omik.myapplication.ui.displayArtist
 import com.omik.myapplication.ui.displayTitle
 import com.omik.myapplication.ui.components.FastScrollLazyColumn as LazyColumn
+import com.omik.myapplication.ui.components.LocalKintanaBottomPadding
 import com.omik.myapplication.ui.components.RatingBar
 import com.omik.myapplication.ui.components.KintanaProfileAvatar
+import com.omik.myapplication.ui.components.computeListBottomPadding
 import com.omik.myapplication.ui.theme.KintanaBlanc
 import com.omik.myapplication.ui.theme.KintanaFondEcran
 import com.omik.myapplication.ui.theme.KintanaGrisPiste
@@ -307,7 +309,11 @@ fun EcranNotes(
                 }
             },
             content = { bodyModifier ->
-                LazyColumn(modifier = bodyModifier.background(KintanaFondEcran)) {
+                val bottomListPadding = computeListBottomPadding(LocalKintanaBottomPadding.current)
+                LazyColumn(
+                    modifier = bodyModifier.background(KintanaFondEcran),
+                    contentPadding = PaddingValues(bottom = bottomListPadding)
+                ) {
                     if (afficherNonNotees) {
                         if (nonNotees.isNotEmpty()) {
                             item {
@@ -369,14 +375,19 @@ fun EcranNotes(
                             }
                         }
                     }
-                    item { Spacer(modifier = Modifier.height(88.dp)) }
                 }
             }
         )
         if (!afficherDialogueExamen) {
             SnackbarHost(
                 hostState = snackbarHostState,
-                modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 16.dp, vertical = 12.dp)
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(
+                        start = 16.dp,
+                        end = 16.dp,
+                        bottom = LocalKintanaBottomPadding.current + 12.dp
+                    )
             )
         }
     }

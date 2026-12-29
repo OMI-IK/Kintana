@@ -59,6 +59,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import com.omik.myapplication.data.model.ModeLecture
+import com.omik.myapplication.data.model.ModeRepetition
 import com.omik.myapplication.data.model.Song
 import com.omik.myapplication.ui.QueuePresentation
 import com.omik.myapplication.ui.displayArtist
@@ -80,6 +82,10 @@ fun QueueBottomSheet(
     indexCourant: Int,
     libelle: String,
     tiragePondereActif: Boolean = false,
+    modeLecture: ModeLecture = ModeLecture.DANS_LORDRE,
+    modeRepetition: ModeRepetition = ModeRepetition.DESACTIVEE,
+    manualQueueActive: Boolean = false,
+    remainingCount: Int? = null,
     onDismiss: () -> Unit,
     onSelect: (Int) -> Unit,
     onVider: () -> Unit,
@@ -89,7 +95,16 @@ fun QueueBottomSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val snackbarHostState = remember { SnackbarHostState() }
-    val presentation = QueuePresentation.from(libelle, file.size, indexCourant, tiragePondereActif)
+    val presentation = QueuePresentation.from(
+        sourceLabel = libelle,
+        songCount = file.size,
+        currentIndex = indexCourant,
+        weightedDraw = tiragePondereActif,
+        modeLecture = modeLecture,
+        modeRepetition = modeRepetition,
+        manualQueue = manualQueueActive,
+        remainingCount = remainingCount
+    )
     val coroutineScope = rememberCoroutineScope()
     val density = LocalDensity.current
     val seuilBalayage = with(density) { 76.dp.toPx() }

@@ -53,7 +53,9 @@ import com.omik.myapplication.engine.HomeMixAccent
 import com.omik.myapplication.engine.HomeQuickPick
 import com.omik.myapplication.ui.components.FastScrollLazyColumn as LazyColumn
 import com.omik.myapplication.ui.components.KintanaProfileAvatar
+import com.omik.myapplication.ui.components.LocalKintanaBottomPadding
 import com.omik.myapplication.ui.components.SongArtwork
+import com.omik.myapplication.ui.components.computeListBottomPadding
 import com.omik.myapplication.ui.components.refletVerre
 import com.omik.myapplication.ui.displaySubtitle
 import com.omik.myapplication.ui.displayTitle
@@ -74,6 +76,7 @@ private val KintanaTurquoise = Color(0xFF3A9FB6)
 fun EcranAccueil(
     feed: HomeFeed,
     profilePhotoUri: String?,
+    displayName: String = "",
     onOpenSettings: () -> Unit,
     onPlaySongs: (List<Song>, Int, String) -> Unit,
     onOpenMusicLibrary: () -> Unit,
@@ -86,6 +89,7 @@ fun EcranAccueil(
     communityRecommendations: List<Song> = emptyList(),
 ) {
     val strings = LocalKintanaStrings.current
+    val resolvedUserName = displayName.trim().ifBlank { strings.defaultProfileName }
     var filtre by remember { mutableIntStateOf(0) }
     val filtres = listOf(
         strings.homeFilterAll,
@@ -94,9 +98,11 @@ fun EcranAccueil(
         strings.homeFilterDiscover,
     )
 
+    val bottomPadding = computeListBottomPadding(LocalKintanaBottomPadding.current)
+
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 12.dp, bottom = 110.dp),
+        contentPadding = PaddingValues(top = 12.dp, bottom = bottomPadding),
     ) {
         item(key = "home-header") {
             Column(modifier = Modifier.padding(horizontal = 16.dp)) {
@@ -105,30 +111,29 @@ fun EcranAccueil(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        KintanaProfileAvatar(
-                            photoUri = profilePhotoUri,
-                            sizeDp = 38.dp,
-                            modifier = Modifier.clickable(onClick = onOpenSettings),
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = strings.homeGreeting(feed.greeting),
+                            color = KintanaBlanc,
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
-                        Spacer(Modifier.width(12.dp))
-                        Column {
-                            Text(
-                                text = strings.homeGreeting(feed.greeting),
-                                color = KintanaBlanc,
-                                fontSize = 22.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = strings.homeSubtitle,
-                                color = KintanaTurquoise,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium,
-                            )
-                        }
+                        Text(
+                            text = resolvedUserName,
+                            color = KintanaTurquoise,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
+                    KintanaProfileAvatar(
+                        photoUri = profilePhotoUri,
+                        sizeDp = 40.dp,
+                        modifier = Modifier.clickable(onClick = onOpenSettings),
+                    )
                 }
                 Spacer(Modifier.height(14.dp))
                 Row(
@@ -302,28 +307,19 @@ fun EcranAccueil(
             }
         }
 
-        if (filtre == 0 && communityRecommendations.isNotEmpty()) {
-            item(key = "home-family-recommendations") {
-                Spacer(Modifier.height(20.dp))
-                SongCarouselSection(
-                    title = "Aimé par la famille",
-                    accent = KintanaOr,
-                    songs = communityRecommendations,
-                    queueLabel = "Aimé par la famille",
-                    onPlayAt = { index -> onPlaySongs(communityRecommendations, index, "Aimé par la famille") },
-                )
-            }
-        }
-
-        if ((filtre == 0 || filtre == 3) && onlineSuggestions.isNotEmpty()) {
+        if ((filtre == 0 || filtre == 3) && (onlineSuggestions.isNotEmpty() || communityRecommendations.isNotEmpty())) {
             item(key = "home-online-discover") {
                 Spacer(Modifier.height(20.dp))
                 OnlineDiscoverSection(
                     suggestions = onlineSuggestions,
+                    communityRecommendations = communityRecommendations,
                     extraitEnCoursKey = extraitEnCoursKey,
                     extraitEnLecture = extraitEnLecture,
                     onToggleExtrait = onToggleExtrait,
                     onOpenSuggestion = onOpenSuggestion,
+                    onPlayCommunitySong = { index ->
+                        onPlaySongs(communityRecommendations, index, "Découverte en ligne")
+                    },
                 )
             }
         }
@@ -368,10 +364,12 @@ fun EcranAccueil(
 @Composable
 private fun OnlineDiscoverSection(
     suggestions: List<OnlineSuggestion>,
+    communityRecommendations: List<Song>,
     extraitEnCoursKey: String?,
     extraitEnLecture: Boolean,
     onToggleExtrait: (OnlineSuggestion) -> Unit,
     onOpenSuggestion: (OnlineSuggestion) -> Unit,
+    onPlayCommunitySong: (Int) -> Unit,
 ) {
     Column {
         Row(
@@ -398,6 +396,54 @@ private fun OnlineDiscoverSection(
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            items(
+                items = communityRecommendations.withIndex().toList(),
+                key = { "community-${it.value.id}" }
+            ) { (index, song) ->
+                Column(
+                    modifier = Modifier
+                        .width(132.dp)
+                        .clickable { onPlayCommunitySong(index) },
+                ) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(12.dp))
+                            .background(KintanaNoirSurfaceElevee)
+                            .border(1.dp, KintanaOr.copy(alpha = 0.6f), RoundedCornerShape(12.dp)),
+                    ) {
+                        SongArtwork(
+                            uri = song.albumArtUri,
+                            modifier = Modifier.fillMaxSize(),
+                            showVinylFallback = true,
+                        )
+                        Box(
+                            modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp).size(32.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(KintanaOr),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PlayArrow,
+                                contentDescription = "Lire ${song.displayTitle()}",
+                                tint = KintanaNoirFond,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = song.displayTitle(), color = KintanaBlanc, fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = song.displaySubtitle(), color = KintanaGrisTexte, fontSize = 11.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "Suggéré par la famille",
+                        color = KintanaOr, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
             items(suggestions, key = { it.dedupKey + it.sourceLabel }) { suggestion ->
                 val isCurrent = extraitEnCoursKey == suggestion.dedupKey
                 Column(modifier = Modifier.width(132.dp)) {

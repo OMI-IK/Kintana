@@ -38,6 +38,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -73,6 +75,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.activity.compose.LocalActivity
@@ -104,6 +107,7 @@ import com.omik.myapplication.player.PlaybackService
 import com.omik.myapplication.ui.components.AddToPlaylistDialog
 import com.omik.myapplication.ui.components.KintanaBottomNavBar
 import com.omik.myapplication.ui.components.KintanaPullRefresh
+import com.omik.myapplication.ui.components.LocalKintanaBottomPadding
 import com.omik.myapplication.ui.components.LyricsEditDialog
 import com.omik.myapplication.ui.components.MetadataEditDialog
 import com.omik.myapplication.ui.components.MiniPlayerBar
@@ -448,12 +452,13 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
     val queueIndex by viewModel.queueIndex.collectAsState()
     val queueLabel by viewModel.queueLabel.collectAsState()
     val manualQueueActive by viewModel.manualQueueActive.collectAsState()
+    val remainingQueueCount by viewModel.remainingQueueCount.collectAsState()
     val tiragePondereActif = QueuePlayback.usesWeightedDraw(
         mode = modeLecture,
         manualQueue = manualQueueActive,
         repeatQueue = modeRepetition == ModeRepetition.REPETER_FILE
     )
-    val nombreCandidats = QueuePresentation.candidateCount(queue.size, queueIndex, tiragePondereActif)
+    val nombreCandidats = remainingQueueCount
     val lyrics by viewModel.lyrics.collectAsState()
 
     val videoResumes by viewModel.videoResumes.collectAsState()
@@ -497,6 +502,8 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
     val messageSynchro by viewModel.messageSynchro.collectAsState()
     val derniereSynchroMs by viewModel.derniereSynchroMs.collectAsState()
     val propositionIdentification by viewModel.propositionIdentification.collectAsState()
+    val doubtProposal by viewModel.doubtProposal.collectAsState()
+    val douteActif by viewModel.douteActif.collectAsState()
 
     val drawerState = androidx.compose.material3.rememberDrawerState(
         initialValue = androidx.compose.material3.DrawerValue.Closed
@@ -616,6 +623,72 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
         }
     }
 
+    val requestDeleteSong: (Song) -> Unit = { song ->
+        when {
+            viewModel.currentSong.value?.id == song.id -> {
+                uiScope.launch {
+                    snackbarHostState.showSnackbar("Arrêtez d’abord la lecture de cette chanson.")
+                }
+            }
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.R -> {
+                uiScope.launch {
+                    snackbarHostState.showSnackbar(
+                        "La suppression sécurisée des chansons nécessite Android 11 ou plus récent."
+                    )
+                }
+            }
+            song.contentUri == null ||
+                song.contentUri.scheme != "content" ||
+                song.contentUri.authority != "media" -> {
+                uiScope.launch {
+                    snackbarHostState.showSnackbar(
+                        "Le fichier audio ne peut pas être supprimé depuis cet écran."
+                    )
+                }
+            }
+            else -> {
+                try {
+                    val request = MediaStore.createDeleteRequest(
+                        activity?.contentResolver ?: error("Activité indisponible"),
+                        listOf(song.contentUri),
+                    )
+                    pendingAudioDelete = song
+                    deleteAudioLauncher.launch(
+                        IntentSenderRequest.Builder(request.intentSender).build()
+                    )
+                } catch (_: SecurityException) {
+                    pendingAudioDelete = null
+                    uiScope.launch {
+                        snackbarHostState.showSnackbar(
+                            "Android n’a pas autorisé la demande de suppression."
+                        )
+                    }
+                } catch (_: IllegalArgumentException) {
+                    pendingAudioDelete = null
+                    uiScope.launch {
+                        snackbarHostState.showSnackbar(
+                            "Android n’a pas reconnu ce fichier audio."
+                        )
+                    }
+                } catch (_: ActivityNotFoundException) {
+                    pendingAudioDelete = null
+                    uiScope.launch {
+                        snackbarHostState.showSnackbar(
+                            "Android n’a pas pu ouvrir la confirmation de suppression."
+                        )
+                    }
+                } catch (error: IllegalStateException) {
+                    pendingAudioDelete = null
+                    uiScope.launch {
+                        snackbarHostState.showSnackbar(
+                            error.message ?: "KINTANA n’a pas pu ouvrir la confirmation Android."
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     LaunchedEffect(viewModel) {
         viewModel.uiMessages.collect { message -> snackbarHostState.showSnackbar(message) }
     }
@@ -718,12 +791,22 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
             bottomBar = {
                 if (!afficherPageLangue) {
                 Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(KintanaFondEcran)
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     if (currentSong != null && !isNowPlayingExpanded) {
-                        Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors = listOf(
+                                            Color.Transparent,
+                                            KintanaNoirSurface.copy(alpha = 0.85f)
+                                        )
+                                    )
+                                )
+                                .padding(horizontal = 16.dp, vertical = 6.dp)
+                        ) {
                             MiniPlayerBar(
                                 song = currentSong!!,
                                 isPlaying = isPlaying,
@@ -743,10 +826,17 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
                 }
             }
         ) { innerPadding ->
+            val currentDirection = LocalLayoutDirection.current
+            val dynamicBottomPadding = innerPadding.calculateBottomPadding()
+            CompositionLocalProvider(LocalKintanaBottomPadding provides dynamicBottomPadding) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(innerPadding)
+                    .padding(
+                        top = innerPadding.calculateTopPadding(),
+                        start = innerPadding.calculateStartPadding(currentDirection),
+                        end = innerPadding.calculateEndPadding(currentDirection)
+                    )
             ) {
                 if (afficherPageLangue) {
                     EcranLangue(
@@ -763,6 +853,7 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
                         EcranAccueil(
                             feed = homeFeed,
                             profilePhotoUri = profilePhotoUri,
+                            displayName = profileDisplayName.ifBlank { accountState.account?.displayName.orEmpty() },
                             onOpenSettings = ouvrirTiroirProfil,
                             onPlaySongs = { liste, index, libelle ->
                                 viewModel.playSongs(liste, index, libelle)
@@ -826,6 +917,7 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
                         onSortOrderChange = { viewModel.setMusicSortOrder(it) },
                         onViewModeChange = { viewModel.setMusicViewMode(it) },
                         onSetRingtone = { songPourSonnerie = it },
+                        onDeleteSong = requestDeleteSong,
                         profilePhotoUri = profilePhotoUri,
                         nouveauxIds = nouveauxIds
                         )
@@ -875,71 +967,7 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
                         onRatingChange = { songId, rating, ratingTimestampMs ->
                             viewModel.setRating(songId, rating, ratingTimestampMs)
                         },
-                        onDeleteSong = { song ->
-                            when {
-                                viewModel.currentSong.value?.id == song.id -> {
-                                    uiScope.launch {
-                                        snackbarHostState.showSnackbar("Arrêtez d’abord la lecture de cette chanson.")
-                                    }
-                                }
-                                Build.VERSION.SDK_INT < Build.VERSION_CODES.R -> {
-                                    uiScope.launch {
-                                        snackbarHostState.showSnackbar(
-                                            "La suppression sécurisée des chansons nécessite Android 11 ou plus récent."
-                                        )
-                                    }
-                                }
-                                song.contentUri == null ||
-                                    song.contentUri.scheme != "content" ||
-                                    song.contentUri.authority != "media" -> {
-                                    uiScope.launch {
-                                        snackbarHostState.showSnackbar(
-                                            "Le fichier audio ne peut pas être supprimé depuis cet écran."
-                                        )
-                                    }
-                                }
-                                else -> {
-                                    try {
-                                        val request = MediaStore.createDeleteRequest(
-                                            activity?.contentResolver ?: error("Activité indisponible"),
-                                            listOf(song.contentUri),
-                                        )
-                                        pendingAudioDelete = song
-                                        deleteAudioLauncher.launch(
-                                            IntentSenderRequest.Builder(request.intentSender).build()
-                                        )
-                                    } catch (error: SecurityException) {
-                                        pendingAudioDelete = null
-                                        uiScope.launch {
-                                            snackbarHostState.showSnackbar(
-                                                "Android n’a pas autorisé la demande de suppression."
-                                            )
-                                        }
-                                    } catch (error: IllegalArgumentException) {
-                                        pendingAudioDelete = null
-                                        uiScope.launch {
-                                            snackbarHostState.showSnackbar(
-                                                "Android n’a pas reconnu ce fichier audio."
-                                            )
-                                        }
-                                    } catch (error: ActivityNotFoundException) {
-                                        pendingAudioDelete = null
-                                        uiScope.launch {
-                                            snackbarHostState.showSnackbar(
-                                                "Android n’a pas pu ouvrir la confirmation de suppression."
-                                            )
-                                        }
-                                    } catch (error: IllegalStateException) {
-                                        pendingAudioDelete = null
-                                        uiScope.launch {
-                                            snackbarHostState.showSnackbar(
-                                                error.message ?: "KINTANA n’a pas pu ouvrir la confirmation Android."
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        },
+                        onDeleteSong = requestDeleteSong,
                         onOpenSettings = ouvrirTiroirProfil,
                         profilePhotoUri = profilePhotoUri
                     )
@@ -978,6 +1006,9 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
                         onDonneesMobilesChange = { viewModel.setDonneesMobilesAutorisees(it) },
                         decouverteEnLigneActif = decouverteEnLigneActif,
                         onDecouverteEnLigneChange = { viewModel.setDecouverteEnLigneActif(it) },
+                        douteActif = douteActif,
+                        onDouteActifChange = { viewModel.setDouteActif(it) },
+                        onCheckDoubtNow = { viewModel.verifierDouteMaintenant() },
                         onVideoModuleEnabledChange = { viewModel.setVideoModuleEnabled(it) },
                         onSaveGroqKey = { viewModel.enregistrerCleGroq(it) },
                         onDeleteGroqKey = { viewModel.supprimerCleGroq() },
@@ -999,6 +1030,7 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
                     )
                 }
             }
+            }
         }
         }
         }
@@ -1018,7 +1050,7 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
                 modeLecture = modeLecture,
                 modeRepetition = modeRepetition,
                 paroles = lyrics,
-                nombreFile = if (tiragePondereActif) nombreCandidats else queue.size,
+                nombreFile = remainingQueueCount,
                 tiragePondereActif = tiragePondereActif,
                 sleepTimerRemainingSeconds = sleepTimerRemainingSeconds,
                 customCategories = customCategories,
@@ -1231,9 +1263,17 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
                             "Inconnu" -> "Type inconnu"
                             else -> suggestion.releaseGroupType
                         }
-                        val evidence = if (proposition.sourceLabel == "AcoustID") {
-                            "Correspondance par empreinte : ${(suggestion.score * 100).toInt().coerceIn(0, 100)} %"
-                        } else "Fiche catalogue MusicBrainz — proposition IA à confirmer"
+                        val evidence = buildString {
+                            val src = suggestion.source ?: proposition.sourceLabel
+                            if (proposition.sourceLabel == "AcoustID") {
+                                append("Correspondance par empreinte : ${(suggestion.score * 100).toInt().coerceIn(0, 100)} %")
+                            } else {
+                                append("Source : $src")
+                                suggestion.confidence?.takeIf { it.isNotBlank() }?.let {
+                                    append(" · Confiance : $it")
+                                }
+                            }
+                        }
                         TextButton(
                             modifier = Modifier.fillMaxWidth(),
                             onClick = {
@@ -1425,12 +1465,56 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
         )
     }
 
+    doubtProposal?.let { doubt ->
+        AlertDialog(
+            onDismissRequest = { viewModel.ignorerPropositionDoute() },
+            containerColor = KintanaNoirSurface,
+            title = { Text("Permets-moi d’en douter", color = KintanaOr, fontWeight = FontWeight.Bold) },
+            text = {
+                Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        "Source : ${doubt.source} · Confiance : ${doubt.confidence}",
+                        color = KintanaOr,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    if (doubt.proposedTitle != doubt.currentTitle) {
+                        Text("Titre : « ${doubt.currentTitle} » → « ${doubt.proposedTitle} »", color = KintanaBlanc, fontSize = 13.sp)
+                    }
+                    if (doubt.proposedArtist != doubt.currentArtist) {
+                        Text("Artiste : ${doubt.currentArtist} → ${doubt.proposedArtist}", color = KintanaBlanc, fontSize = 13.sp)
+                    }
+                    if (doubt.proposedAlbum != doubt.currentAlbum) {
+                        Text("Album : ${doubt.currentAlbum} → ${doubt.proposedAlbum}", color = KintanaBlanc, fontSize = 13.sp)
+                    }
+                    if (doubt.proposedGenre != doubt.currentGenre) {
+                        Text("Genre : ${doubt.currentGenre} → ${doubt.proposedGenre}", color = KintanaBlanc, fontSize = 13.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { viewModel.accepterPropositionDoute() }) {
+                    Text("Accepter", color = KintanaOr, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel.ignorerPropositionDoute() }) {
+                    Text("Ignorer", color = KintanaGrisTexte)
+                }
+            }
+        )
+    }
+
     if (fileOuverte) {
         QueueBottomSheet(
             file = queue,
             indexCourant = queueIndex,
             libelle = queueLabel,
             tiragePondereActif = tiragePondereActif,
+            modeLecture = modeLecture,
+            modeRepetition = modeRepetition,
+            manualQueueActive = manualQueueActive,
+            remainingCount = remainingQueueCount,
             onDismiss = { fileOuverte = false },
             onSelect = { index ->
                 viewModel.jouerDepuisFile(index)

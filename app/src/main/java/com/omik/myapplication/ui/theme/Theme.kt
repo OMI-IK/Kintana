@@ -1,5 +1,8 @@
 package com.omik.myapplication.ui.theme
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -17,6 +20,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowInsetsControllerCompat
 
 private val KintanaColorSchemeSombre = darkColorScheme(
     primary = PaletteSombre.or,
@@ -83,7 +88,9 @@ private fun KintanaPalette.lerpVers(cible: KintanaPalette, fraction: Float): Kin
     rougeSuppression = lerp(rougeSuppression, cible.rougeSuppression, fraction),
     voile = lerp(voile, cible.voile, fraction),
     estVinyle = cible.estVinyle,
-    estClair = cible.estClair
+    estClair = cible.estClair,
+    clairAlpha = clairAlpha + (cible.clairAlpha - clairAlpha) * fraction,
+    vinyleAlpha = vinyleAlpha + (cible.vinyleAlpha - vinyleAlpha) * fraction
 )
 
 /** Les couleurs Material suivent la même progression que la palette KINTANA. */
@@ -162,6 +169,16 @@ fun KintanaTheme(
     }
     SideEffect { apparenceCourante = apparence }
 
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = view.context.findActivity()?.window ?: return@SideEffect
+            val controller = WindowInsetsControllerCompat(window, view)
+            controller.isAppearanceLightStatusBars = !sombre
+            controller.isAppearanceLightNavigationBars = !sombre
+        }
+    }
+
     CompositionLocalProvider(LocalKintanaPalette provides apparence.palette) {
         MaterialTheme(
             colorScheme = apparence.colorScheme,
@@ -169,4 +186,10 @@ fun KintanaTheme(
             content = content
         )
     }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }

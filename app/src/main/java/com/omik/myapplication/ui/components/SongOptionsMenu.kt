@@ -3,6 +3,7 @@ package com.omik.myapplication.ui.components
 import android.net.Uri
 import android.view.WindowManager
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.LibraryMusic
@@ -27,6 +29,7 @@ import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.RemoveCircleOutline
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material3.DropdownMenu
@@ -52,10 +55,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogWindowProvider
+import com.omik.myapplication.data.lyrics.LyricsRepository
+import com.omik.myapplication.ui.i18n.LocalKintanaStrings
 import com.omik.myapplication.ui.theme.KintanaBlanc
 import com.omik.myapplication.ui.theme.KintanaGrisTexte
+import com.omik.myapplication.ui.theme.KintanaNoirBordure
 import com.omik.myapplication.ui.theme.KintanaNoirSurface
+import com.omik.myapplication.ui.theme.KintanaNoirSurfaceElevee
 import com.omik.myapplication.ui.theme.KintanaOr
+import com.omik.myapplication.ui.theme.KintanaRougeSuppression
 import coil.compose.AsyncImage
 
 /**
@@ -77,7 +85,8 @@ fun SongOptionsMenu(
     onSetRingtone: (() -> Unit)? = null,
     onVoirAlbum: (() -> Unit)? = null,
     onVoirArtiste: (() -> Unit)? = null,
-    onRetirerPlaylist: (() -> Unit)? = null
+    onRetirerPlaylist: (() -> Unit)? = null,
+    onDeleteSong: (() -> Unit)? = null
 ) {
     DropdownMenu(
         expanded = expanded,
@@ -116,6 +125,15 @@ fun SongOptionsMenu(
                 action,
                 onDismiss,
                 couleur = KintanaGrisTexte
+            )
+        }
+        onDeleteSong?.let { action ->
+            OptionMenu(
+                "Supprimer la chanson",
+                Icons.Default.DeleteForever,
+                action,
+                onDismiss,
+                couleur = KintanaRougeSuppression
             )
         }
     }
@@ -405,6 +423,8 @@ fun LyricsEditDialog(
     onSave: (String) -> Unit
 ) {
     var contenu by remember(contenuInitial) { mutableStateOf(contenuInitial) }
+    val strings = LocalKintanaStrings.current
+    val estLrc = remember(contenu) { LyricsRepository.contientHorodatagesLrc(contenu) }
 
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onDismiss,
@@ -424,6 +444,35 @@ fun LyricsEditDialog(
                     color = KintanaGrisTexte,
                     fontSize = 12.sp
                 )
+                if (contenu.isNotBlank()) {
+                    Spacer(modifier = Modifier.padding(top = 8.dp))
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(if (estLrc) KintanaOr.copy(alpha = 0.16f) else KintanaNoirSurfaceElevee)
+                            .border(
+                                width = 1.dp,
+                                color = if (estLrc) KintanaOr.copy(alpha = 0.7f) else KintanaNoirBordure,
+                                shape = RoundedCornerShape(50)
+                            )
+                            .padding(horizontal = 9.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = if (estLrc) Icons.Default.Schedule else Icons.Default.Description,
+                            contentDescription = null,
+                            tint = if (estLrc) KintanaOr else KintanaGrisTexte,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = if (estLrc) strings.lyricsEditSyncedDetected else strings.lyricsEditPlainDetected,
+                            color = if (estLrc) KintanaOr else KintanaBlanc.copy(alpha = 0.85f),
+                            fontSize = 11.sp,
+                            fontWeight = if (estLrc) FontWeight.Bold else FontWeight.Medium
+                        )
+                    }
+                }
                 androidx.compose.material3.OutlinedTextField(
                     value = contenu,
                     onValueChange = { contenu = it },

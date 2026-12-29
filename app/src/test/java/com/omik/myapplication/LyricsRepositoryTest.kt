@@ -50,4 +50,14 @@ class LyricsRepositoryTest {
         assertEquals(LyricsUiState.Vide, LyricsRepository.analyser("   ", LyricsUiState.Source.FICHIER))
         assertEquals(LyricsUiState.Vide, LyricsRepository.analyser("[00:10.00]", LyricsUiState.Source.FICHIER))
     }
+
+    @Test
+    fun detecteCorrectementLaPresenceDHorodatagesLrc() {
+        assertTrue(LyricsRepository.contientHorodatagesLrc("[00:12.50]Première ligne"))
+        assertTrue(LyricsRepository.contientHorodatagesLrc("Intro\n[01:05]Refrain"))
+        assertFalse(LyricsRepository.contientHorodatagesLrc("[00:10.00]"))
+        assertFalse(LyricsRepository.contientHorodatagesLrc("Paroles en texte brut sans timing"))
+        assertFalse(LyricsRepository.contientHorodatagesLrc(null))
+        assertFalse(LyricsRepository.contientHorodatagesLrc("   "))
+    }
 }

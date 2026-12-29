@@ -1,6 +1,9 @@
 package com.omik.myapplication.ui
 
-/** Textes et compteurs de présentation; ne change ni l'ordre ni le contenu de la file. */
+import com.omik.myapplication.data.model.ModeLecture
+import com.omik.myapplication.data.model.ModeRepetition
+
+/** Textes et compteurs de présentation de la liste de lecture. */
 data class QueuePresentation(
     val title: String,
     val detail: String,
@@ -13,27 +16,71 @@ data class QueuePresentation(
             sourceLabel: String,
             songCount: Int,
             currentIndex: Int,
-            weightedDraw: Boolean
+            weightedDraw: Boolean,
+            modeLecture: ModeLecture = if (weightedDraw) ModeLecture.SELON_MES_NOTES else ModeLecture.DANS_LORDRE,
+            modeRepetition: ModeRepetition = ModeRepetition.DESACTIVEE,
+            manualQueue: Boolean = false,
+            remainingCount: Int? = null
         ): QueuePresentation {
-            val count = candidateCount(songCount, currentIndex, weightedDraw)
-            if (!weightedDraw) {
-                return QueuePresentation(
-                    title = sourceLabel.ifBlank { "File d'attente" },
-                    detail = "$songCount morceau(x) dans la file",
-                    source = null,
-                    candidateCount = count,
-                    actionLabel = null
-                )
+            val safeSource = sourceLabel.ifBlank { "Bibliothèque" }
+            val safeTotal = songCount.coerceAtLeast(0)
+            val remaining = (remainingCount ?: computeRemainingCount(
+                songCount = safeTotal,
+                currentIndex = currentIndex,
+                weightedDraw = weightedDraw,
+                repeatQueue = modeRepetition == ModeRepetition.REPETER_FILE
+            )).coerceIn(0, safeTotal)
+
+            val modeDescription = when {
+                manualQueue -> "File personnalisée"
+                modeRepetition == ModeRepetition.REPETER_MORCEAU ->
+                    "Répéter le morceau à partir de : $safeSource"
+                modeRepetition == ModeRepetition.REPETER_FILE ->
+                    "Lecture en boucle à partir de : $safeSource"
+                modeLecture == ModeLecture.SELON_MES_NOTES ->
+                    "Lecture aléatoire intelligente à partir de : $safeSource"
+                modeLecture == ModeLecture.ALEATOIRE ->
+                    "Lecture aléatoire à partir de : $safeSource"
+                else ->
+                    "Lecture dans l'ordre à partir de : $safeSource"
             }
 
-            val plural = if (count == 1) "candidat" else "candidats"
+            val countText = when {
+                safeTotal == 0 -> null
+                modeRepetition == ModeRepetition.REPETER_FILE ->
+                    "$safeTotal titre(s) · en boucle"
+                remaining == 0 ->
+                    "Dernier titre de la liste"
+                remaining == 1 ->
+                    "1 titre restant"
+                else ->
+                    "$remaining titres restants"
+            }
+
             return QueuePresentation(
-                title = "Candidats du tirage pondéré",
-                detail = "$count $plural dans la source · touchez « Choisir » pour en lancer un",
-                source = "Source : ${sourceLabel.ifBlank { "File d'attente" }}",
-                candidateCount = count,
-                actionLabel = "Choisir"
+                title = "Liste de lecture",
+                detail = modeDescription,
+                source = countText,
+                candidateCount = remaining,
+                actionLabel = if (weightedDraw) "Choisir" else null
             )
+        }
+
+        fun computeRemainingCount(
+            songCount: Int,
+            currentIndex: Int,
+            weightedDraw: Boolean,
+            repeatQueue: Boolean = false
+        ): Int {
+            val safeCount = songCount.coerceAtLeast(0)
+            if (safeCount <= 0) return 0
+            if (repeatQueue) return safeCount
+            if (currentIndex !in 0 until safeCount) return safeCount
+            return if (weightedDraw) {
+                (safeCount - 1).coerceAtLeast(0)
+            } else {
+                (safeCount - currentIndex - 1).coerceAtLeast(0)
+            }
         }
 
         fun candidateCount(songCount: Int, currentIndex: Int, weightedDraw: Boolean): Int {

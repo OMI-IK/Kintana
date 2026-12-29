@@ -82,6 +82,8 @@ import com.omik.myapplication.data.model.Video
 import com.omik.myapplication.data.video.VideoProgress
 import com.omik.myapplication.data.video.videoProgressFraction
 import com.omik.myapplication.ui.components.FastScrollLazyColumn as LazyColumn
+import com.omik.myapplication.ui.components.LocalKintanaBottomPadding
+import com.omik.myapplication.ui.components.computeListBottomPadding
 import com.omik.myapplication.ui.theme.KintanaBlanc
 import com.omik.myapplication.ui.theme.KintanaFondEcran
 import com.omik.myapplication.ui.theme.KintanaGrisTexte
@@ -292,8 +294,9 @@ fun EcranVideo(
             Spacer(Modifier.height(8.dp))
         }
 
+        val bottomListPadding = computeListBottomPadding(LocalKintanaBottomPadding.current)
         if (viewMode == MediaViewMode.GRILLE) {
-            LazyVerticalGrid(columns = GridCells.Fixed(2), modifier = Modifier.weight(1f), contentPadding = PaddingValues(bottom = 90.dp), horizontalArrangement = Arrangement.spacedBy(9.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            LazyVerticalGrid(columns = GridCells.Fixed(2), modifier = Modifier.weight(1f), contentPadding = PaddingValues(bottom = bottomListPadding), horizontalArrangement = Arrangement.spacedBy(9.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 if (filteredVideos.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { EmptyVideos(videos.isEmpty()) }
                 videoGroups.forEach { (folder, groupVideos) ->
                     if (groupByFolder) item(span = { GridItemSpan(maxLineSpan) }, key = "folder:$folder") {
@@ -303,13 +306,15 @@ fun EcranVideo(
                 }
             }
         } else {
-            LazyColumn(modifier = Modifier.weight(1f)) {
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(bottom = bottomListPadding)
+            ) {
                 if (filteredVideos.isEmpty()) item { EmptyVideos(videos.isEmpty()) }
                 videoGroups.forEach { (folder, groupVideos) ->
                     if (groupByFolder) item(key = "folder:$folder") { Text("${folder.substringAfterLast('/')} · ${groupVideos.size}", color = KintanaOr, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 3.dp)) }
                     items(groupVideos, key = { it.id }) { video -> VideoRow(video, progressById[video.id]?.positionMs ?: 0L, { onVideoClick(video, !incognito) }, { selectedMenuVideo = video }) }
                 }
-                item { Spacer(Modifier.height(90.dp)) }
             }
         }
 

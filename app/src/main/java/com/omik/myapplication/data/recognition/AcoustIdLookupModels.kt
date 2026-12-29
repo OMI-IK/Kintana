@@ -11,7 +11,11 @@ data class AcoustIdSuggestion(
     val sourceUrl: String? = null,
     val releaseGroupMbid: String? = null,
     /** Genre trouvé dans un catalogue après vérification, ou null si inconnu. */
-    val genre: String? = null
+    val genre: String? = null,
+    /** Niveau de confiance affiché pour les propositions IA/web : Sûr, Probable ou Incertain. */
+    val confidence: String? = null,
+    /** Source détaillée (ex. domaine web ou catalogue). */
+    val source: String? = null
 )
 
 /** Typed outcome: transport/service errors are values; coroutine cancellation still propagates. */

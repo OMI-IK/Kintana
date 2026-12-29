@@ -190,4 +190,52 @@ object OnlineSuggestionFilter {
         .filter { it.dedupKey !in localKeys }
         .distinctBy { it.dedupKey }
         .take(limit)
+
+    fun encodeJson(suggestions: List<OnlineSuggestion>): String {
+        val array = JSONArray()
+        suggestions.forEach { s ->
+            array.put(
+                JSONObject()
+                    .put("title", s.title)
+                    .put("artist", s.artist)
+                    .put("album", s.album ?: JSONObject.NULL)
+                    .put("genre", s.genre ?: JSONObject.NULL)
+                    .put("previewUrl", s.previewUrl ?: JSONObject.NULL)
+                    .put("artworkUrl", s.artworkUrl ?: JSONObject.NULL)
+                    .put("pageUrl", s.pageUrl ?: JSONObject.NULL)
+                    .put("sourceLabel", s.sourceLabel)
+                    .put("reason", s.reason ?: JSONObject.NULL)
+            )
+        }
+        return array.toString()
+    }
+
+    fun decodeJson(json: String?): List<OnlineSuggestion> {
+        if (json.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val array = JSONArray(json)
+            buildList {
+                for (i in 0 until array.length()) {
+                    val obj = array.optJSONObject(i) ?: continue
+                    val title = obj.optString("title").trim()
+                    val artist = obj.optString("artist").trim()
+                    if (title.isBlank() || artist.isBlank()) continue
+                    fun opt(name: String): String? = if (obj.isNull(name)) null else obj.optString(name).trim().takeIf { it.isNotBlank() }
+                    add(
+                        OnlineSuggestion(
+                            title = title,
+                            artist = artist,
+                            album = opt("album"),
+                            genre = opt("genre"),
+                            previewUrl = opt("previewUrl"),
+                            artworkUrl = opt("artworkUrl"),
+                            pageUrl = opt("pageUrl"),
+                            sourceLabel = opt("sourceLabel") ?: "En ligne",
+                            reason = opt("reason")
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
 }

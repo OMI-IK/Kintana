@@ -111,6 +111,10 @@ class PreferencesKintana(context: Context) {
     private val _decouverteEnLigneActif = MutableStateFlow(prefs.getBoolean(CLE_DECOUVERTE_EN_LIGNE, false))
     val decouverteEnLigneActif: StateFlow<Boolean> = _decouverteEnLigneActif.asStateFlow()
 
+    // « Permets-moi d'en douter » : vérification quotidienne des métadonnées et titres par IA.
+    private val _douteActif = MutableStateFlow(prefs.getBoolean(CLE_DOUTE_ACTIF, true))
+    val douteActif: StateFlow<Boolean> = _douteActif.asStateFlow()
+
     // L'utilisation des données mobiles est un choix explicite, local à cet appareil et exclu des sauvegardes.
     private val _donneesMobilesAutorisees = MutableStateFlow(networkPrefs.getBoolean(CLE_DONNEES_MOBILES_AUTORISEES, false))
     val donneesMobilesAutorisees: StateFlow<Boolean> = _donneesMobilesAutorisees.asStateFlow()
@@ -263,6 +267,53 @@ class PreferencesKintana(context: Context) {
     fun setDecouverteEnLigneActif(actif: Boolean) {
         prefs.edit().putBoolean(CLE_DECOUVERTE_EN_LIGNE, actif).apply()
         _decouverteEnLigneActif.value = actif
+    }
+
+    fun setDouteActif(actif: Boolean) {
+        prefs.edit().putBoolean(CLE_DOUTE_ACTIF, actif).apply()
+        _douteActif.value = actif
+    }
+
+    fun getOnlineSuggestionsCache(): String? =
+        prefs.getString(CLE_ONLINE_SUGGESTIONS_JSON, null)?.takeIf { it.isNotBlank() }
+
+    fun saveOnlineSuggestionsCache(json: String, dayKey: String) {
+        prefs.edit()
+            .putString(CLE_ONLINE_SUGGESTIONS_JSON, json)
+            .putString(CLE_ONLINE_SUGGESTIONS_DAY, dayKey)
+            .apply()
+    }
+
+    fun getOnlineSuggestionsDay(): String? =
+        prefs.getString(CLE_ONLINE_SUGGESTIONS_DAY, null)
+
+    fun getCommunityRecIdsCache(): List<Long> = prefs.getString(CLE_COMMUNITY_REC_IDS, null)
+        ?.split(',')?.mapNotNull(String::toLongOrNull)?.distinct().orEmpty()
+
+    fun saveCommunityRecIdsCache(ids: List<Long>, dayKey: String) {
+        prefs.edit()
+            .putString(CLE_COMMUNITY_REC_IDS, ids.distinct().joinToString(","))
+            .putString(CLE_COMMUNITY_REC_DAY, dayKey)
+            .apply()
+    }
+
+    fun getCommunityRecDay(): String? =
+        prefs.getString(CLE_COMMUNITY_REC_DAY, null)
+
+    fun getDoubtVerifiedSongIds(): Set<Long> = prefs.getString(CLE_DOUTE_VERIFIED_IDS, null)
+        ?.split(',')?.mapNotNull(String::toLongOrNull)?.toSet().orEmpty()
+
+    fun markDoubtSongVerified(songId: Long) {
+        if (songId < 0L) return
+        val updated = getDoubtVerifiedSongIds() + songId
+        prefs.edit().putString(CLE_DOUTE_VERIFIED_IDS, updated.joinToString(",")).apply()
+    }
+
+    fun getDoubtLastRunDay(): String? =
+        prefs.getString(CLE_DOUTE_LAST_DAY, null)
+
+    fun setDoubtLastRunDay(dayKey: String) {
+        prefs.edit().putString(CLE_DOUTE_LAST_DAY, dayKey).apply()
     }
 
     fun setDonneesMobilesAutorisees(autorisees: Boolean) {
@@ -442,6 +493,13 @@ class PreferencesKintana(context: Context) {
         private const val CLE_GEMINI_AUDIO_ACTIF = "gemini_audio_actif"
         private const val CLE_DONNEES_MOBILES_AUTORISEES = "donnees_mobiles_autorisees"
         private const val CLE_DECOUVERTE_EN_LIGNE = "decouverte_en_ligne_actif"
+        private const val CLE_ONLINE_SUGGESTIONS_JSON = "online_suggestions_cache_json"
+        private const val CLE_ONLINE_SUGGESTIONS_DAY = "online_suggestions_cache_day"
+        private const val CLE_COMMUNITY_REC_IDS = "community_rec_cache_ids"
+        private const val CLE_COMMUNITY_REC_DAY = "community_rec_cache_day"
+        private const val CLE_DOUTE_ACTIF = "doubt_metadata_enabled"
+        private const val CLE_DOUTE_VERIFIED_IDS = "doubt_verified_song_ids"
+        private const val CLE_DOUTE_LAST_DAY = "doubt_last_run_day"
         private const val CLE_FILE_IDS = "playback_queue_song_ids"
         private const val CLE_FILE_INDEX = "playback_queue_current_index"
         private const val CLE_FILE_LABEL = "playback_queue_label"

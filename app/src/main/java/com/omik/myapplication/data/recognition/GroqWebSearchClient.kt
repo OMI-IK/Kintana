@@ -20,7 +20,18 @@ data class WebMetadataGuess(
     val title: String? = null,
     val artist: String? = null,
     val album: String? = null,
-    val genre: String? = null
+    val genre: String? = null,
+    /** Source de la proposition (ex. "Groq web", "YouTube", "Wikipedia", etc.). */
+    val source: String = "Recherche web Groq",
+    /** Niveau de confiance : "Sûr", "Probable" ou "Incertain". */
+    val confidence: String = "Incertain"
+)
+
+/** Proposition de paroles issue d'une recherche web Groq (chansons peu connues / malgaches). */
+data class WebLyricsGuess(
+    val lyrics: String,
+    val source: String = "Recherche web Groq",
+    val confidence: String = "Incertain"
 )
 
 /**
@@ -57,16 +68,66 @@ class GroqWebSearchClient(
         personalApiKey: String?
     ): WebMetadataGuess? = withContext(Dispatchers.IO) {
         val prompt = """
-            Un fichier musical local a ces informations possiblement incomplètes :
+            Un fichier musical local a ces informations possiblement incomplètes, mal orthographiées ou peu connues (y compris chansons malgaches, africaines ou indépendantes) :
             titre="${title.take(160)}", artiste="${artist.take(120)}", album="${album.take(160)}".
-            Cherche sur le web l'enregistrement réel correspondant (aide-toi du titre, de l'artiste,
-            de l'album et des paroles si le titre les contient). Réponds UNIQUEMENT avec un objet JSON
-            {"title": "...", "artist": "...", "album": "...", "genre": "..."} en utilisant null
-            quand un champ reste inconnu. Genre : un seul genre principal court (ex. "Afrobeat", "Rock", "Variété française").
-            N'invente rien : si tu n'es pas sûr, mets null. Aucun commentaire.
+            Cherche activement sur le web (YouTube, Facebook, Wikipedia, Genius, Deezer, blogs musicaux malgaches, etc.) l'enregistrement correspondant.
+            Tu DOIS toujours faire une meilleure proposition, même si tu n'es pas totalement certain.
+            Réponds UNIQUEMENT avec un objet JSON :
+            {"title": "...", "artist": "...", "album": "...", "genre": "...", "source": "...", "confidence": "sur|probable|incertain"}.
+            - "genre" : un seul genre principal court (ex. "Salegy", "Tsapiky", "Afrobeat", "Rock", "Variété malgache").
+            - "source" : nom du site ou catalogue où l'info a été trouvée (ex. "YouTube", "Wikipedia", "Recherche web Groq").
+            - "confidence" : "sur" si confirmé par plusieurs sources fiables, "probable" si correspondance forte, "incertain" si c'est une hypothèse.
+            Aucun commentaire hors du JSON.
         """.trimIndent()
         val text = askWeb(prompt, personalApiKey) ?: return@withContext null
         parseMetadataGuess(text)
+    }
+
+    /**
+     * « Permets-moi d'en douter » : remet en question le titre, l'artiste, l'album
+     * et le genre d'une chanson déjà enregistrée dans la bibliothèque.
+     */
+    suspend fun doubtMetadata(
+        title: String,
+        artist: String,
+        album: String,
+        genre: String,
+        personalApiKey: String?
+    ): WebMetadataGuess? = withContext(Dispatchers.IO) {
+        val prompt = """
+            Tu es un vérificateur critique de métadonnées musicales (mode « Permets-moi d'en douter »).
+            Examine cette chanson, y compris si c'est une chanson malgache, africaine ou peu connue :
+            titre="${title.take(160)}", artiste="${artist.take(120)}", album="${album.take(160)}", genre="${genre.take(80)}".
+            Vérifie sur le web si le TITRE, l'ARTISTE, l'ALBUM ou le GENRE semblent erronés, inversés, mal orthographiés, pollués (ex. "(Official Video)", "mp3", nom de chaîne YouTube) ou incomplets.
+            Propose TOUJOURS la meilleure correction probable (ou la version propre et exacte).
+            Réponds UNIQUEMENT avec un objet JSON :
+            {"title": "...", "artist": "...", "album": "...", "genre": "...", "source": "...", "confidence": "sur|probable|incertain"}.
+            Aucun commentaire hors du JSON.
+        """.trimIndent()
+        val text = askWeb(prompt, personalApiKey) ?: return@withContext null
+        parseMetadataGuess(text)
+    }
+
+    /**
+     * Recherche web de paroles en secours de LRCLIB, en particulier pour les
+     * chansons peu connues et malgaches.
+     */
+    suspend fun searchLyrics(
+        title: String,
+        artist: String,
+        album: String,
+        personalApiKey: String?
+    ): WebLyricsGuess? = withContext(Dispatchers.IO) {
+        val prompt = """
+            Cherche sur le web les paroles de la chanson suivante (y compris chansons malgaches, africaines ou peu connues) :
+            titre="${title.take(160)}", artiste="${artist.take(120)}", album="${album.take(160)}".
+            Si tu trouves un texte ou des extraits plausibles, propose-les avec leur source et ton niveau de confiance.
+            Réponds UNIQUEMENT avec un objet JSON :
+            {"lyrics": "...", "source": "...", "confidence": "sur|probable|incertain"}.
+            Aucun commentaire hors du JSON.
+        """.trimIndent()
+        val text = askWeb(prompt, personalApiKey) ?: return@withContext null
+        parseLyricsGuess(text)
     }
 
     private suspend fun askWeb(prompt: String, personalApiKey: String?): String? {
@@ -176,9 +237,31 @@ class GroqWebSearchClient(
                 title = field("title"),
                 artist = field("artist"),
                 album = field("album"),
-                genre = field("genre")
+                genre = field("genre"),
+                source = field("source") ?: "Recherche web Groq",
+                confidence = normalizeConfidence(field("confidence"))
             )
             guess.takeIf { it.title != null || it.artist != null || it.album != null || it.genre != null }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun parseLyricsGuess(text: String): WebLyricsGuess? {
+        val first = text.indexOf('{')
+        val last = text.lastIndexOf('}')
+        if (first < 0 || last <= first) return null
+        return try {
+            val obj = JSONObject(text.substring(first, last + 1))
+            val lyrics = if (obj.isNull("lyrics")) null else useful(obj.optString("lyrics"))
+            lyrics ?: return null
+            val source = if (obj.isNull("source")) null else useful(obj.optString("source"))
+            val confidence = if (obj.isNull("confidence")) null else useful(obj.optString("confidence"))
+            WebLyricsGuess(
+                lyrics = lyrics,
+                source = source ?: "Recherche web Groq",
+                confidence = normalizeConfidence(confidence)
+            )
         } catch (_: Exception) {
             null
         }
@@ -188,8 +271,14 @@ class GroqWebSearchClient(
         it.isNotEmpty() && !it.equals("null", ignoreCase = true) && !it.equals("unknown", ignoreCase = true)
     }
 
-    private companion object {
-        const val WEB_MODEL = "openai/gpt-oss-120b"
-        const val MAX_RESPONSE_BYTES = 512 * 1024
+    companion object {
+        private const val WEB_MODEL = "openai/gpt-oss-120b"
+        private const val MAX_RESPONSE_BYTES = 512 * 1024
+
+        fun normalizeConfidence(raw: String?): String = when (raw?.trim()?.lowercase()) {
+            "sur", "sûr", "high", "certain", "fort", "forte", "élevé", "eleve" -> "Sûr"
+            "probable", "medium", "moyen", "moyenne", "likely" -> "Probable"
+            else -> "Incertain"
+        }
     }
 }

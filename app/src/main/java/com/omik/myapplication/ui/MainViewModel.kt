@@ -124,6 +124,27 @@ data class PropositionIdentification(
     val explication: String = "Correspondance par empreinte audio."
 )
 
+/** Proposition de la fonctionnalité « Permets-moi d'en douter » (peut corriger aussi le titre). */
+data class DoubtProposal(
+    val songId: Long,
+    val currentTitle: String,
+    val currentArtist: String,
+    val currentAlbum: String,
+    val currentGenre: String,
+    val proposedTitle: String,
+    val proposedArtist: String,
+    val proposedAlbum: String,
+    val proposedGenre: String,
+    val source: String,
+    val confidence: String
+) {
+    val hasChanges: Boolean
+        get() = proposedTitle.trim() != currentTitle.trim() ||
+            proposedArtist.trim() != currentArtist.trim() ||
+            proposedAlbum.trim() != currentAlbum.trim() ||
+            proposedGenre.trim() != currentGenre.trim()
+}
+
 data class IdentifiedMetadataTagWrite(
     val songId: Long,
     val title: String,
@@ -185,6 +206,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _propositionIdentification = MutableStateFlow<PropositionIdentification?>(null)
     val propositionIdentification = _propositionIdentification.asStateFlow()
 
+    // « Permets-moi d'en douter » : vérification quotidienne critique des titres et métadonnées
+    val douteActif = preferences.douteActif
+    private val _doubtProposal = MutableStateFlow<DoubtProposal?>(null)
+    val doubtProposal = _doubtProposal.asStateFlow()
+    @Volatile private var doubtCheckRunning = false
+
     // Actualisation manuelle (pull-to-refresh) et détection de nouveautés
     private val _bibliothequeEnActualisation = MutableStateFlow(false)
     val bibliothequeEnActualisation = _bibliothequeEnActualisation.asStateFlow()
@@ -192,8 +219,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val nouveauxIds = _nouveauxIds.asStateFlow()
     @Volatile private var actualisationEnCours = false
 
-    // Découverte en ligne (suggestions + extraits de 30 s)
-    private val _suggestionsEnLigne = MutableStateFlow<List<OnlineSuggestion>>(emptyList())
+    // Découverte en ligne (suggestions + extraits de 30 s) — persistées et renouvelées chaque jour
+    private val _suggestionsEnLigne = MutableStateFlow<List<OnlineSuggestion>>(
+        OnlineSuggestionFilter.decodeJson(preferences.getOnlineSuggestionsCache())
+    )
     val suggestionsEnLigne = _suggestionsEnLigne.asStateFlow()
     private val _suggestionsEnLigneChargement = MutableStateFlow(false)
     val suggestionsEnLigneChargement = _suggestionsEnLigneChargement.asStateFlow()
@@ -232,8 +261,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** Appelé par MainActivity quand la session Firebase change (uid null = déconnecté). */
     fun setCloudUid(uid: String?) {
         cloudUid = uid
-        if (uid == null) _recommandationsCommunaute.value = emptyList()
-        else if (preferences.cloudSyncActif.value) synchroniserCloud()
+        if (uid != null && preferences.cloudSyncActif.value) synchroniserCloud()
     }
 
     fun synchroniserCloud() {
@@ -248,8 +276,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val result = firestoreSync.sync(uid, _songs.value, preferences.partageCommunauteActif.value)
                 if (result.ok) {
                     preferences.setDerniereSynchroMs(System.currentTimeMillis())
-                    _recommandationsCommunaute.value =
-                        firestoreSync.recommandationsCommunautaires(uid, _songs.value)
+                    val recs = firestoreSync.recommandationsCommunautaires(uid, _songs.value)
+                    if (recs.isNotEmpty()) {
+                        _recommandationsCommunaute.value = recs
+                        preferences.saveCommunityRecIdsCache(recs.map { it.id }, currentDayKey())
+                    }
                     rechargerBibliotheque()
                 }
                 publierMessageSynchro(result.message)
@@ -388,6 +419,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val queueLabel = _queueLabel.asStateFlow()
     private val _manualQueueActive = MutableStateFlow(false)
     val manualQueueActive = _manualQueueActive.asStateFlow()
+
+    /** IDs déjà lus dans le cycle courant (permet au compteur intelligent de décroître comme Spotify). */
+    private val _playedIdsInCycle = MutableStateFlow<Set<Long>>(emptySet())
+    val playedIdsInCycle = _playedIdsInCycle.asStateFlow()
+
+    val remainingQueueCount: StateFlow<Int> by lazy {
+        combine(_queue, _queueIndex, _modeLecture, _modeRepetition, _playedIdsInCycle) { q, idx, mode, rep, played ->
+            when {
+                q.isEmpty() -> 0
+                rep == ModeRepetition.REPETER_FILE -> q.size
+                mode == ModeLecture.SELON_MES_NOTES && !_manualQueueActive.value ->
+                    QueuePlayback.remainingUnplayed(q, played).size
+                else -> QueuePresentation.computeRemainingCount(q.size, idx, weightedDraw = false, repeatQueue = false)
+            }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+    }
 
     // Paroles
     private val _lyrics = MutableStateFlow<LyricsUiState>(LyricsUiState.Vide)
@@ -609,6 +656,50 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _reseauAutorise.value = false
         }
         observerIdentification()
+        observerRenouvellementQuotidien()
+    }
+
+    private fun currentDayKey(): String =
+        java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT).format(java.util.Date())
+
+    /**
+     * Renouvelle automatiquement une fois par jour (si Internet disponible) :
+     * - les découvertes en ligne et suggestions famille (sans jamais les vider) ;
+     * - la vérification « Permets-moi d'en douter » (en priorisant les titres ajoutés récemment).
+     */
+    private fun observerRenouvellementQuotidien() {
+        viewModelScope.launch {
+            combine(
+                reseauAutorise,
+                _songs.map { it.size }.distinctUntilChanged(),
+                combine(_groqKeyConfigured, _groqAccountSignedIn) { cle, signed ->
+                    cle || (groqProxyConfigured && signed)
+                },
+                decouverteEnLigneActif
+            ) { reseau, count, groqReady, decouverte ->
+                Triple(reseau && count > 0, groqReady, decouverte)
+            }.collectLatest { (ready, groqReady, decouverte) ->
+                if (!ready) return@collectLatest
+                val today = currentDayKey()
+                if (decouverte && preferences.getOnlineSuggestionsDay() != today) {
+                    withTimeoutOrNull(90_000L) { actualiserSuggestionsEnLigneInterne() }
+                }
+                val uid = cloudUid
+                if (uid != null && preferences.cloudSyncActif.value && preferences.getCommunityRecDay() != today) {
+                    val recs = runCatching {
+                        firestoreSync.recommandationsCommunautaires(uid, _songs.value)
+                    }.getOrDefault(emptyList())
+                    if (recs.isNotEmpty()) {
+                        _recommandationsCommunaute.value = recs
+                        preferences.saveCommunityRecIdsCache(recs.map { it.id }, today)
+                    }
+                }
+                if (preferences.douteActif.value && groqReady && preferences.getDoubtLastRunDay() != today) {
+                    delay(4_000L)
+                    verifierDouteMaintenant(song = null, automatic = true)
+                }
+            }
+        }
     }
 
     private fun actualiserReseauAutorise() {
@@ -896,51 +987,94 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
 
-                    if (!geminiAudioActif.value || !geminiKeyConfigured.value || id in recherchesGeminiTerminees) return@collectLatest
-                    if (!geminiAnalyzer.hasAllowedNetwork() || _currentSong.value?.id != id) return@collectLatest
-                    val key = withContext(Dispatchers.IO) { geminiVault.read() } ?: return@collectLatest
-                    val uri = song.contentUri ?: return@collectLatest
-                    val mime = getApplication<Application>().contentResolver.getType(uri)
-                        ?: song.path?.let(::mimeDepuisNom)
-                    when (val analyse = geminiAnalyzer.analyze(uri, mime, key)) {
-                        is GeminiAudioResult.Failure -> Unit
-                        is GeminiAudioResult.Success -> {
-                            recherchesGeminiTerminees.add(id)
-                            currentCoroutineContext().ensureActive()
-                            if (!geminiAudioActif.value || _currentSong.value?.id != id || !geminiAnalyzer.hasAllowedNetwork()) return@collectLatest
-                            when (val catalogue = musicBrainz.lookup(analyse.guess)) {
-                                is MusicBrainzResult.Failure -> Unit
-                                is MusicBrainzResult.Success -> {
-                                    val candidats = enrichirGenre(catalogue.matches.mapNotNull { match ->
-                                        val titre = if (manquants.title) match.title else "Inconnu"
-                                        val artiste = if (manquants.artist) match.artist else "Inconnu"
-                                        val album = if (manquants.album) match.album else "Inconnu"
-                                        if (titre == "Inconnu" && artiste == "Inconnu" && album == "Inconnu") null
-                                        else AcoustIdSuggestion(
-                                            title = titre,
-                                            artist = artiste,
-                                            releaseGroup = album,
-                                            releaseGroupType = match.releaseType,
-                                            score = 0.0,
-                                            sourceUrl = match.url,
-                                            releaseGroupMbid = match.releaseGroupMbid
-                                        )
-                                    }, song)
-                                    .filter {
-                                        it.title != "Inconnu" || it.artist != "Inconnu" ||
-                                            it.releaseGroup != "Inconnu" || !it.genre.isNullOrBlank()
-                                    }
-                                    if (candidats.isNotEmpty() && _currentSong.value?.id == id && geminiAudioActif.value) {
-                                        _propositionIdentification.value = PropositionIdentification(
-                                            id,
-                                            song.title,
-                                            candidats,
-                                            sourceLabel = "Gemini + MusicBrainz",
-                                            explication = "Gemini a proposé une identification à partir de l’audio; MusicBrainz a fourni ces fiches de catalogue. Vérifiez avant d’appliquer."
-                                        )
+                    if (geminiAudioActif.value && geminiKeyConfigured.value && id !in recherchesGeminiTerminees &&
+                        geminiAnalyzer.hasAllowedNetwork() && _currentSong.value?.id == id
+                    ) {
+                        val key = withContext(Dispatchers.IO) { geminiVault.read() }
+                        val uri = song.contentUri
+                        if (key != null && uri != null) {
+                            val mime = getApplication<Application>().contentResolver.getType(uri)
+                                ?: song.path?.let(::mimeDepuisNom)
+                            when (val analyse = geminiAnalyzer.analyze(uri, mime, key)) {
+                                is GeminiAudioResult.Failure -> Unit
+                                is GeminiAudioResult.Success -> {
+                                    recherchesGeminiTerminees.add(id)
+                                    currentCoroutineContext().ensureActive()
+                                    if (geminiAudioActif.value && _currentSong.value?.id == id && geminiAnalyzer.hasAllowedNetwork()) {
+                                        when (val catalogue = musicBrainz.lookup(analyse.guess)) {
+                                            is MusicBrainzResult.Failure -> Unit
+                                            is MusicBrainzResult.Success -> {
+                                                val candidats = enrichirGenre(catalogue.matches.mapNotNull { match ->
+                                                    val titre = if (manquants.title) match.title else "Inconnu"
+                                                    val artiste = if (manquants.artist) match.artist else "Inconnu"
+                                                    val album = if (manquants.album) match.album else "Inconnu"
+                                                    if (titre == "Inconnu" && artiste == "Inconnu" && album == "Inconnu") null
+                                                    else AcoustIdSuggestion(
+                                                        title = titre,
+                                                        artist = artiste,
+                                                        releaseGroup = album,
+                                                        releaseGroupType = match.releaseType,
+                                                        score = 0.0,
+                                                        sourceUrl = match.url,
+                                                        releaseGroupMbid = match.releaseGroupMbid,
+                                                        confidence = "Probable",
+                                                        source = "Gemini + MusicBrainz"
+                                                    )
+                                                }, song)
+                                                .filter {
+                                                    it.title != "Inconnu" || it.artist != "Inconnu" ||
+                                                        it.releaseGroup != "Inconnu" || !it.genre.isNullOrBlank()
+                                                }
+                                                if (candidats.isNotEmpty() && _currentSong.value?.id == id && geminiAudioActif.value) {
+                                                    _propositionIdentification.value = PropositionIdentification(
+                                                        id,
+                                                        song.title,
+                                                        candidats,
+                                                        sourceLabel = "Gemini + MusicBrainz",
+                                                        explication = "Gemini a proposé une identification à partir de l’audio; MusicBrainz a fourni ces fiches de catalogue. Vérifiez avant d’appliquer."
+                                                    )
+                                                    return@collectLatest
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
+                        }
+                    }
+
+                    // Dernier recours pour chansons peu connues (notamment malgaches) :
+                    // recherche web LLM Groq qui propose toujours une hypothèse avec source et confiance.
+                    val groqWebReady = groqKeyConfigured.value || (groqProxyConfigured && _groqAccountSignedIn.value)
+                    if (groqWebReady && groqWeb.hasAllowedNetwork() &&
+                        id !in preferences.getDoubtVerifiedSongIds() && _currentSong.value?.id == id
+                    ) {
+                        val cle = if (groqKeyConfigured.value) withContext(Dispatchers.IO) { groqVault.read() } else null
+                        val guess = runCatching {
+                            groqWeb.suggestMetadata(song.title, song.artist, song.album, cle)
+                        }.getOrNull()
+                        if (guess != null && _currentSong.value?.id == id) {
+                            val suggestion = AcoustIdSuggestion(
+                                title = guess.title ?: song.title,
+                                artist = guess.artist ?: song.artist,
+                                releaseGroup = guess.album ?: song.album,
+                                releaseGroupType = "Inconnu",
+                                score = when (guess.confidence) {
+                                    "Sûr" -> 0.9
+                                    "Probable" -> 0.65
+                                    else -> 0.35
+                                },
+                                genre = guess.genre,
+                                confidence = guess.confidence,
+                                source = guess.source
+                            )
+                            _propositionIdentification.value = PropositionIdentification(
+                                songId = id,
+                                titreActuel = song.title,
+                                suggestions = listOf(suggestion),
+                                sourceLabel = guess.source,
+                                explication = "Recherche web IA (chansons peu connues / malgaches) · Confiance : ${guess.confidence}. Vérifiez avant d’appliquer."
+                            )
                         }
                     }
                 } catch (cancelled: CancellationException) {
@@ -1119,7 +1253,124 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun ignorerPropositionIdentification() { _propositionIdentification.value = null }
+    fun ignorerPropositionIdentification() {
+        _propositionIdentification.value?.let { preferences.markDoubtSongVerified(it.songId) }
+        _propositionIdentification.value = null
+    }
+
+    fun setDouteActif(actif: Boolean) {
+        preferences.setDouteActif(actif)
+    }
+
+    /**
+     * « Permets-moi d'en douter » : sélectionne en priorité les chansons nouvellement ajoutées
+     * non encore vérifiées, interroge le LLM avec recherche web et propose une correction
+     * complète (titre, artiste, album, genre) accompagnée de sa source et confiance.
+     */
+    fun verifierDouteMaintenant(song: Song? = null, automatic: Boolean = false) {
+        if (doubtCheckRunning) return
+        val groqReady = groqKeyConfigured.value || (groqProxyConfigured && _groqAccountSignedIn.value)
+        if (!groqReady) {
+            if (!automatic) _uiMessages.tryEmit("Connectez le Compte KINTANA ou ajoutez une clé Groq pour activer « Permets-moi d'en douter ».")
+            return
+        }
+        if (!groqWeb.hasAllowedNetwork()) {
+            if (!automatic) _uiMessages.tryEmit("Aucun réseau autorisé disponible pour la vérification.")
+            return
+        }
+        val target = song ?: run {
+            val verified = preferences.getDoubtVerifiedSongIds()
+            val newIds = _nouveauxIds.value
+            val unverified = _songs.value.filter { it.id !in verified }
+            unverified.firstOrNull { it.id in newIds }
+                ?: unverified.maxByOrNull { it.id }
+        }
+        if (target == null) {
+            if (!automatic) _uiMessages.tryEmit("Toutes les chansons de la bibliothèque ont déjà été vérifiées.")
+            return
+        }
+        doubtCheckRunning = true
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val cle = if (groqKeyConfigured.value) groqVault.read() else null
+                val guess = groqWeb.doubtMetadata(
+                    title = target.title,
+                    artist = target.artist,
+                    album = target.album,
+                    genre = target.genre,
+                    personalApiKey = cle
+                )
+                preferences.setDoubtLastRunDay(currentDayKey())
+                if (guess != null) {
+                    val proposal = DoubtProposal(
+                        songId = target.id,
+                        currentTitle = target.title,
+                        currentArtist = target.artist,
+                        currentAlbum = target.album,
+                        currentGenre = target.genre,
+                        proposedTitle = guess.title?.takeIf { it.isNotBlank() } ?: target.title,
+                        proposedArtist = guess.artist?.takeIf { it.isNotBlank() } ?: target.artist,
+                        proposedAlbum = guess.album?.takeIf { it.isNotBlank() } ?: target.album,
+                        proposedGenre = guess.genre?.takeIf { it.isNotBlank() } ?: target.genre,
+                        source = guess.source,
+                        confidence = guess.confidence
+                    )
+                    if (proposal.hasChanges) {
+                        _doubtProposal.value = proposal
+                    } else {
+                        preferences.markDoubtSongVerified(target.id)
+                        if (!automatic) {
+                            _uiMessages.tryEmit("« ${target.title} » vérifiée (${guess.source} · confiance : ${guess.confidence}) — aucune correction nécessaire.")
+                        }
+                    }
+                } else {
+                    if (!automatic) _uiMessages.tryEmit("Vérification web indisponible pour « ${target.title} ». Réessaie plus tard.")
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (!automatic) _uiMessages.tryEmit("Erreur lors de la vérification de « ${target.title} ».")
+            } finally {
+                doubtCheckRunning = false
+            }
+        }
+    }
+
+    fun ignorerPropositionDoute() {
+        _doubtProposal.value?.let { preferences.markDoubtSongVerified(it.songId) }
+        _doubtProposal.value = null
+    }
+
+    fun accepterPropositionDoute() {
+        val proposal = _doubtProposal.value ?: return
+        _doubtProposal.value = null
+        preferences.markDoubtSongVerified(proposal.songId)
+        viewModelScope.launch {
+            val ancien = db.getAllMetadataOverrides()[proposal.songId]
+            db.setMetadataOverride(
+                songId = proposal.songId,
+                title = proposal.proposedTitle.trim(),
+                artist = proposal.proposedArtist.trim(),
+                album = proposal.proposedAlbum.trim(),
+                genre = proposal.proposedGenre.trim(),
+                coverPath = ancien?.coverPath
+            )
+            val transformer: (Song) -> Song = {
+                if (it.id == proposal.songId) it.copy(
+                    title = proposal.proposedTitle.trim(),
+                    titleManuallyEdited = true,
+                    artist = proposal.proposedArtist.trim(),
+                    album = proposal.proposedAlbum.trim(),
+                    genre = proposal.proposedGenre.trim()
+                ) else it
+            }
+            _songs.value = _songs.value.map(transformer)
+            _queue.value = _queue.value.map(transformer)
+            _songsPlaylistSelectionnee.value = _songsPlaylistSelectionnee.value.map(transformer)
+            _currentSong.value = _currentSong.value?.let(transformer)
+            _uiMessages.tryEmit("Correction appliquée pour « ${proposal.proposedTitle.trim()} » (${proposal.source} · ${proposal.confidence}).")
+        }
+    }
 
     fun appliquerPropositionIdentification(
         index: Int,
@@ -1478,6 +1729,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             ) nouvellesChansons + chansonEnCours else nouvellesChansons
             val chansonsTriees = sortSongs(chansonsAvecLectureEnCours, preferences.musicSortOrder.value)
             _songs.value = chansonsTriees
+            if (_recommandationsCommunaute.value.isEmpty()) {
+                val cachedIds = preferences.getCommunityRecIdsCache()
+                if (cachedIds.isNotEmpty()) {
+                    val byId = chansonsTriees.associateBy { it.id }
+                    val restored = cachedIds.mapNotNull(byId::get)
+                    if (restored.isNotEmpty()) _recommandationsCommunaute.value = restored
+                }
+            }
             if (chansonEnCours != null && _currentSong.value?.id == chansonEnCours.id) {
                 _currentSong.value = chansonEnCours
             }
@@ -1524,7 +1783,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         preferences.setDecouverteEnLigneActif(actif)
         if (!actif) {
             suggestionsEnLigneJob?.cancel()
-            _suggestionsEnLigne.value = emptyList()
             arreterExtrait()
         } else if (onlineCatalog.hasAllowedNetwork()) {
             viewModelScope.launch { actualiserSuggestionsEnLigneInterne() }
@@ -1572,8 +1830,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             // Extrait disponible d'abord, puis déduplication stricte avec le local.
+            // Une fois placées sur l'accueil, les découvertes ne sont jamais vidées si le réseau échoue.
             val triees = trouvees.sortedByDescending { it.previewUrl != null }
-            _suggestionsEnLigne.value = OnlineSuggestionFilter.filter(triees, localKeys, limit = 12)
+            val filtrees = OnlineSuggestionFilter.filter(triees, localKeys, limit = 12)
+            if (filtrees.isNotEmpty()) {
+                _suggestionsEnLigne.value = filtrees
+                preferences.saveOnlineSuggestionsCache(
+                    OnlineSuggestionFilter.encodeJson(filtrees),
+                    currentDayKey()
+                )
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
@@ -1705,6 +1971,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _queue.value = ordonnee
         _queueIndex.value = nouveauDepart
         _queueLabel.value = libelle
+        _playedIdsInCycle.value = setOf(ordonnee[nouveauDepart].id)
         demanderControleFileUI()
         lecteurMorceau(ordonnee[nouveauDepart])
     }
@@ -1976,6 +2243,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             ModeLecture.SELON_MES_NOTES -> {
                 val pool = file.ifEmpty { _songs.value }.distinctBy { it.id }
                 if (pool.isEmpty()) return
+                val played = _playedIdsInCycle.value + courante.id
+                val unplayed = QueuePlayback.remainingUnplayed(pool, played)
+                if (unplayed.isEmpty()) {
+                    // Toutes les chansons de la liste ont été lues sans boucle : on arrête.
+                    _playedIdsInCycle.value = played
+                    if (auto) _isPlaying.value = false
+                    return
+                }
                 val modeDemande = _modeLecture.value
                 val occurrence = transitionGuard.currentMediaId
                 val revision = revisionFile
@@ -1984,7 +2259,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val suivante = withContext(Dispatchers.IO) {
                         orchestrateur.choisirSuivante(
                             mode = modeDemande,
-                            bibliotheque = pool,
+                            bibliotheque = unplayed,
                             chansonCourante = courante,
                             fileEnCours = file,
                             k = preferences.ponderationNotes.value.toDouble(),
@@ -1997,11 +2272,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         _modeLecture.value != modeDemande
                     ) return@launch
 
-                    if (suivante.id == courante.id && pool.size == 1) {
-                        lecteurMorceau(courante)
-                        return@launch
-                    }
-
                     val etat = QueuePlayback.placeNext(
                         QueuePlaybackState(_queue.value, _queueIndex.value),
                         suivante,
@@ -2009,6 +2279,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                     _queue.value = etat.songs
                     _queueIndex.value = etat.currentIndex
+                    _playedIdsInCycle.value = played + suivante.id
                     lecteurMorceau(suivante)
                 }
             }
@@ -2221,9 +2492,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _queue.value = emptyList()
             _queueIndex.value = -1
             _manualQueueActive.value = false
+            _playedIdsInCycle.value = emptySet()
         } else {
             _queue.value = listOf(courante)
             _queueIndex.value = 0
+            _playedIdsInCycle.value = setOf(courante.id)
         }
     }
 
@@ -2231,6 +2504,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val file = _queue.value
         if (index !in file.indices) return
         _queueIndex.value = index
+        _playedIdsInCycle.value = _playedIdsInCycle.value + file[index].id
         lecteurMorceau(file[index])
     }
 
@@ -2537,20 +2811,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             _uiMessages.tryEmit("LRCLIB n’a pas trouvé de paroles exploitables pour ce morceau.")
                         }
                     }
-                    RemoteLyricsLookup.NotFound -> {
+                    RemoteLyricsLookup.NotFound,
+                    RemoteLyricsLookup.Failed -> {
+                        val groqReady = groqKeyConfigured.value || (groqProxyConfigured && _groqAccountSignedIn.value)
+                        val webGuess = if (groqReady && groqWeb.hasAllowedNetwork()) {
+                            val cle = if (groqKeyConfigured.value) withContext(Dispatchers.IO) { groqVault.read() } else null
+                            runCatching { groqWeb.searchLyrics(song.title, song.artist, song.album, cle) }.getOrNull()
+                        } else null
+                        if (webGuess != null) {
+                            val etat = LyricsRepository.analyser(webGuess.lyrics, LyricsUiState.Source.EN_LIGNE)
+                            if (etat != LyricsUiState.Vide) {
+                                _rawLyrics.value = webGuess.lyrics
+                                _lyrics.value = etat
+                                _uiMessages.tryEmit("Paroles proposées (${webGuess.source} · confiance : ${webGuess.confidence}) — vérifiez avant d’enregistrer.")
+                                return@withContext
+                            }
+                        }
                         _rawLyrics.value = contenuPrecedent
                         _lyrics.value = etatPrecedent
-                        _uiMessages.tryEmit("Aucune correspondance fiable de paroles trouvée en ligne.")
+                        _uiMessages.tryEmit(
+                            if (resultat == RemoteLyricsLookup.NotFound) {
+                                "Aucune correspondance fiable de paroles trouvée en ligne."
+                            } else {
+                                "La recherche de paroles en ligne a échoué. Vérifie ta connexion puis réessaie."
+                            }
+                        )
                     }
                     RemoteLyricsLookup.RateLimited -> {
                         _rawLyrics.value = contenuPrecedent
                         _lyrics.value = etatPrecedent
                         _uiMessages.tryEmit("La recherche de paroles est temporairement limitée. Réessaie plus tard.")
-                    }
-                    RemoteLyricsLookup.Failed -> {
-                        _rawLyrics.value = contenuPrecedent
-                        _lyrics.value = etatPrecedent
-                        _uiMessages.tryEmit("La recherche de paroles en ligne a échoué. Vérifie ta connexion puis réessaie.")
                     }
                 }
             }

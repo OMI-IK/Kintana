@@ -14,6 +14,17 @@ import java.io.File
  */
 object LyricsRepository {
 
+    private val LRC_TIMESTAMP_REGEX = Regex("""\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?]""")
+
+    /** Indique si le contenu contient au moins un horodatage LRC exploitable. */
+    fun contientHorodatagesLrc(contenu: String?): Boolean {
+        if (contenu.isNullOrBlank()) return false
+        return contenu.lineSequence().any { brute ->
+            LRC_TIMESTAMP_REGEX.containsMatchIn(brute) &&
+                LRC_TIMESTAMP_REGEX.replace(brute, "").trim().isNotEmpty()
+        }
+    }
+
     fun chargerContenuFichier(song: Song): String? {
         val chemin = song.path ?: return null
         return try {
@@ -46,7 +57,7 @@ object LyricsRepository {
     fun analyser(contenu: String?, source: LyricsUiState.Source): LyricsUiState {
         if (contenu.isNullOrBlank()) return LyricsUiState.Vide
 
-        val regex = Regex("""\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?]""")
+        val regex = LRC_TIMESTAMP_REGEX
         val lignes = mutableListOf<LyricsLine>()
         var synchronisees = false
 

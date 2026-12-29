@@ -18,8 +18,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -30,12 +33,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.automirrored.filled.CompareArrows
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.SkipNext
@@ -96,6 +101,8 @@ import com.omik.myapplication.ui.components.SongArtwork
 import com.omik.myapplication.ui.components.SongOptionsMenu
 import com.omik.myapplication.ui.components.ContentClassificationDialog
 import com.omik.myapplication.ui.components.FastScrollLazyColumn as LazyColumn
+import com.omik.myapplication.ui.i18n.KintanaStrings
+import com.omik.myapplication.ui.i18n.LocalKintanaStrings
 import com.omik.myapplication.ui.theme.KintanaAtmosphere
 import com.omik.myapplication.ui.theme.KintanaBlanc
 import com.omik.myapplication.ui.theme.KintanaFondEcran
@@ -202,7 +209,12 @@ fun EcranEnCours(
 
     Box(modifier = modifier.fillMaxSize().background(KintanaNoirFond)) {
         KintanaAtmosphere(Modifier.fillMaxSize())
-        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+        ) {
         // Écrans compacts (ZTE Blade A35 : 320 dp de large) : marges réduites pour
         // que la rangée de commandes du bas garde des boutons lisibles. Le seuil
         // couvre aussi les écrans de 360 à 379 dp, où six commandes pleine taille
@@ -603,6 +615,7 @@ fun EcranEnCours(
             hostState = snackbarHostState,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
                 .padding(bottom = 28.dp)
         )
         if (sleepTimerDialogOpen) {
@@ -805,22 +818,56 @@ private fun PanneauParoles(
                     }
                 }
 
+                val strings = LocalKintanaStrings.current
+                val badge = lyricsBadgeInfo(paroles.synchronisees, paroles.source, strings)
+                val badgeAccent = when {
+                    paroles.synchronisees && paroles.source == LyricsUiState.Source.EN_LIGNE -> Color(0xFF3A9FB6)
+                    paroles.synchronisees -> KintanaOr
+                    else -> KintanaGrisTexte
+                }
+                val badgeFond = if (paroles.synchronisees) {
+                    badgeAccent.copy(alpha = 0.16f)
+                } else {
+                    KintanaNoirSurfaceElevee
+                }
+                val badgeBordure = if (paroles.synchronisees) {
+                    badgeAccent.copy(alpha = 0.7f)
+                } else {
+                    KintanaNoirBordure
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = when {
-                            paroles.source == LyricsUiState.Source.EN_LIGNE && paroles.synchronisees -> "Synchro · LRCLIB"
-                            paroles.source == LyricsUiState.Source.EN_LIGNE -> "LRCLIB · en ligne"
-                            paroles.synchronisees -> "Paroles synchronisées"
-                            else -> "Paroles"
-                        },
-                        color = KintanaOr,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.weight(1f)
-                    )
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(badgeFond)
+                            .border(1.dp, badgeBordure, RoundedCornerShape(50))
+                            .padding(horizontal = 9.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = when {
+                                paroles.synchronisees -> Icons.Default.Schedule
+                                paroles.source == LyricsUiState.Source.EN_LIGNE -> Icons.Default.Cloud
+                                else -> Icons.Default.Description
+                            },
+                            contentDescription = null,
+                            tint = badgeAccent,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = badge.label,
+                            color = if (paroles.synchronisees) badgeAccent else KintanaBlanc.copy(alpha = 0.85f),
+                            fontSize = 11.sp,
+                            fontWeight = if (paroles.synchronisees) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1
+                        )
+                    }
+                    Spacer(modifier = Modifier.weight(1f))
                     if (paroles.source == LyricsUiState.Source.EN_LIGNE) {
                         TextButton(onClick = onEnregistrerEnLigne) {
                             Text("Enregistrer", color = KintanaOr, fontSize = 11.sp)
@@ -834,6 +881,8 @@ private fun PanneauParoles(
                         }
                     }
                 }
+
+                Spacer(modifier = Modifier.height(4.dp))
 
                 LazyColumn(
                     state = listState,
@@ -851,7 +900,17 @@ private fun PanneauParoles(
                             textAlign = TextAlign.Center,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 5.dp)
+                                .padding(vertical = 3.dp, horizontal = 4.dp)
+                                .then(
+                                    if (actif) {
+                                        Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(KintanaOr.copy(alpha = 0.14f))
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
                         )
                     }
                 }
@@ -859,6 +918,27 @@ private fun PanneauParoles(
         }
     }
 }
+
+internal data class LyricsBadgeInfo(
+    val label: String,
+    val isSynced: Boolean
+)
+
+internal fun lyricsBadgeInfo(
+    synchronisees: Boolean,
+    source: LyricsUiState.Source,
+    strings: KintanaStrings
+): LyricsBadgeInfo = LyricsBadgeInfo(
+    label = when {
+        synchronisees && source == LyricsUiState.Source.FICHIER -> strings.lyricsSyncedLrcFile
+        synchronisees && source == LyricsUiState.Source.EN_LIGNE -> strings.lyricsSyncedOnline
+        synchronisees -> strings.lyricsSyncedManual
+        source == LyricsUiState.Source.FICHIER -> strings.lyricsPlainTxtFile
+        source == LyricsUiState.Source.EN_LIGNE -> strings.lyricsPlainOnline
+        else -> strings.lyricsPlainManual
+    },
+    isSynced = synchronisees
+)
 
 private fun formatDuree(ms: Long): String {
     val totalSeconds = (ms / 1000).coerceAtLeast(0)
