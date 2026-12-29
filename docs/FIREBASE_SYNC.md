@@ -7,7 +7,7 @@ claim `famille: true` posé sur chaque compte famille (3 comptes), résolution d
 GitHub `GOOGLE_SERVICES_JSON_BASE64` mis à jour, règles Firestore testées (emulateur, 10/10 PASS) puis
 déployées via l'éditeur console ; clé de service temporaire révoquée. Reste sans action de ma part :
 test de réception réelle des e-mails de vérification sur les adresses famille (les 3 comptes sont
-actuellement `email_verified: false`) — chaque titulaire clique son lien depuis l'app
+étaient actuellement `email_verified: false` ; `lahiniriko10@gmail.com` a été vérifié ensuite) — chaque titulaire clique son lien depuis l'app
 (voir « Accords demandées » en fin de document).
 
 ## Ce qui a changé dans l'app
@@ -114,6 +114,6 @@ Projet `kintana-c2d21`, forfait Spark (Cloud Functions/Blaze **non** requis par 
 - [x] Pose des claims `famille` et déploiement des règles (test à deux comptes d'abord, puis émulateur ; déploiement fait).
 - [x] Résolution du conflit OAuth Google (option a : client externe autorisé ; aucune suppression de client/app d'un autre projet).
 - [x] Mise à jour du nouveau `google-services.json` (déposé dans `app/`, ignoré par Git) et du secret GitHub `GOOGLE_SERVICES_JSON_BASE64`.
-- [ ] Test de réception réelle des e-mails de vérification sur les adresses famille (les 3 comptes restent `email_verified: false` jusqu'à ce test).
+- [ ] Test de réception réelle des e-mails de vérification sur les adresses famille : `lahiniriko10@gmail.com` vérifié (confirmé par le titulaire, 2026-12-29) ; `djahvrinatolotriavo@gmail.com` et `michelenatolotriavo@gmail.com` restaient non vérifiés à cette date.
 - [x] Révocation de la clé de service Admin SDK temporaire (supprimée dans Google Cloud, vérifiée après rechargement).
 - [ ] Aucun paiement (pas de Blaze dans cette version), aucune installation sur le ZTE sans accord.
