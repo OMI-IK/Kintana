@@ -64,7 +64,7 @@ Contrôle du drawable de secours de la notification dans un APK minifié :
 python3 scripts/verify_release_notification_fallback.py app/build/outputs/apk/release/app-release.apk
 ```
 
-Les valeurs de version déclarées actuellement dans `app/build.gradle.kts` sont `versionName = "1.4.24"` et `versionCode = 10424` ; la dernière release taguée est **`v1.4.24`** (`versionCode = 10424`, déduit automatiquement par `.github/workflows/release.yml` via la formule `major×10000 + minor×100 + patch`).
+Les valeurs de version déclarées actuellement dans `app/build.gradle.kts` sont `versionName = "1.4.25"` et `versionCode = 10425` ; la dernière release taguée est **`v1.4.25`** (`versionCode = 10425`, déduit automatiquement par `.github/workflows/release.yml` via la formule `major×10000 + minor×100 + patch`).
 
 ## Publication GitHub et mises à jour intégrées
 
@@ -98,6 +98,7 @@ Le workflow dure environ 7 minutes (build natif Chromaprint + R8 compris). En ca
 
 | Version | Date | Tag | `versionCode` | Release |
 |---|---|---|---|---|
+| 1.4.25 | 2026-12-30 | `v1.4.25` | 10425 | [KINTANA 1.4.25](https://github.com/OMI-IK/Kintana/releases/tag/v1.4.25) |
 | 1.4.24 | 2026-12-30 | `v1.4.24` | 10424 | [KINTANA 1.4.24](https://github.com/OMI-IK/Kintana/releases/tag/v1.4.24) |
 | 1.4.23 | 2026-12-29 | `v1.4.23` | 10423 | [KINTANA 1.4.23](https://github.com/OMI-IK/Kintana/releases/tag/v1.4.23) |
 | 1.4.22 | 2026-12-29 | `v1.4.22` (`f668d30`) | 10422 | [KINTANA 1.4.22](https://github.com/OMI-IK/Kintana/releases/tag/v1.4.22) |

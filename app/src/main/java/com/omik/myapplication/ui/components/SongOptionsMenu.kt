@@ -4,6 +4,9 @@ import android.net.Uri
 import android.view.WindowManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -56,6 +59,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogWindowProvider
 import com.omik.myapplication.data.lyrics.LyricsRepository
+import com.omik.myapplication.data.metadata.MetadataNormalization
+import com.omik.myapplication.data.metadata.ReleaseType
 import com.omik.myapplication.ui.i18n.LocalKintanaStrings
 import com.omik.myapplication.ui.theme.KintanaBlanc
 import com.omik.myapplication.ui.theme.KintanaGrisTexte
@@ -78,6 +83,7 @@ fun SongOptionsMenu(
     onAjouterPlaylist: () -> Unit,
     onModifierMetadonnees: () -> Unit,
     onParoles: (() -> Unit)?,
+    onDouter: (() -> Unit)? = null,
     onEqualizer: (() -> Unit)? = null,
     onClasser: (() -> Unit)? = null,
     onMinuteurSommeil: (() -> Unit)? = null,
@@ -99,6 +105,9 @@ fun SongOptionsMenu(
         OptionMenu("Modifier les métadonnées", Icons.Default.Edit, onModifierMetadonnees, onDismiss)
         onParoles?.let { action ->
             OptionMenu("Paroles", Icons.Default.Description, action, onDismiss)
+        }
+        onDouter?.let { action ->
+            OptionMenu("Permets-moi d’en douter", Icons.Default.Album, action, onDismiss)
         }
         onEqualizer?.let { action ->
             OptionMenu("Égaliseur", Icons.Default.Equalizer, action, onDismiss)
@@ -180,14 +189,18 @@ fun MetadataEditDialog(
     existingArtworkUri: Uri? = null,
     selectedArtworkUri: Uri? = null,
     onPickArtwork: () -> Unit = {},
+    existingGenres: List<String> = emptyList(),
+    existingArtists: List<String> = emptyList(),
+    releaseTypeInitial: ReleaseType? = null,
     onDismiss: () -> Unit,
-    onSave: (String, String, String, String, Uri?) -> Unit,
+    onSave: (String, String, String, String, Uri?, ReleaseType?) -> Unit,
     onReset: (() -> Unit)? = null
 ) {
     var titre by remember(titreInitial) { mutableStateOf(titreInitial) }
     var artiste by remember(artisteInitial) { mutableStateOf(artisteInitial) }
     var album by remember(albumInitial) { mutableStateOf(albumInitial) }
     var genre by remember(genreInitial) { mutableStateOf(genreInitial) }
+    var typeSortie by remember(releaseTypeInitial) { mutableStateOf(releaseTypeInitial) }
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val dismissDialog: () -> Unit = {
@@ -247,8 +260,32 @@ fun MetadataEditDialog(
                 }
                 ChampMetadonnee("Titre", titre) { titre = it }
                 ChampMetadonnee("Artiste", artiste) { artiste = it }
+                SuggestionsMetadonnees(
+                    suggestions = MetadataNormalization.artistSuggestions(artiste, existingArtists)
+                ) { artiste = it }
                 ChampMetadonnee("Album", album) { album = it }
                 ChampMetadonnee("Genre", genre) { genre = it }
+                SuggestionsMetadonnees(
+                    suggestions = MetadataNormalization.genreSuggestions(genre, existingGenres)
+                ) { genre = it }
+                Text(
+                    text = "Type de sortie",
+                    color = KintanaGrisTexte,
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(top = 10.dp)
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    listOf(null to "Non précisé", ReleaseType.SINGLE to "Single", ReleaseType.ALBUM to "Album").forEach { (value, label) ->
+                        TextButton(onClick = { typeSortie = value }) {
+                            Text(
+                                text = label,
+                                color = if (typeSortie == value) KintanaOr else KintanaGrisTexte,
+                                fontWeight = if (typeSortie == value) FontWeight.Bold else FontWeight.Normal,
+                                fontSize = 13.sp
+                            )
+                        }
+                    }
+                }
                 if (onReset != null) {
                     androidx.compose.material3.TextButton(
                         onClick = {
@@ -266,7 +303,7 @@ fun MetadataEditDialog(
                 onClick = {
                     focusManager.clearFocus(force = true)
                     keyboardController?.hide()
-                    onSave(titre, artiste, album, genre, selectedArtworkUri)
+                    onSave(titre, artiste, album, genre, selectedArtworkUri, typeSortie)
                     onDismiss()
                 }
             ) {
@@ -297,6 +334,33 @@ private fun StabilizeMetadataDialogIme() {
             // Keep the centered dialog in place while the keyboard is appearing.
             dialogWindow.setSoftInputMode(stableSoftInputMode)
             onDispose { dialogWindow.setSoftInputMode(originalSoftInputMode) }
+        }
+    }
+}
+
+/** Suggestions cliquables sous un champ : une écriture déjà connue ne se ressaisit pas à la main. */
+@Composable
+private fun SuggestionsMetadonnees(suggestions: List<String>, onSelect: (String) -> Unit) {
+    if (suggestions.isEmpty()) return
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        suggestions.forEach { suggestion ->
+            Text(
+                text = suggestion,
+                color = KintanaOr,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(KintanaNoirSurfaceElevee)
+                    .border(1.dp, KintanaNoirBordure, RoundedCornerShape(50))
+                    .clickable { onSelect(suggestion) }
+                    .padding(horizontal = 10.dp, vertical = 5.dp)
+            )
         }
     }
 }

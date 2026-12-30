@@ -1,6 +1,7 @@
 package com.omik.myapplication.data.model
 
 import android.net.Uri
+import com.omik.myapplication.data.metadata.ReleaseType
 
 /**
  * Modèle de données représentant une chanson locale.
@@ -25,6 +26,8 @@ data class Song(
     val artist: String,
     val album: String,
     val genre: String = "Genre inconnu",
+    /** Single ou Album, indépendant du nom d'album : un single peut appartenir à un album. */
+    val releaseType: ReleaseType? = null,
     val durationMs: Long,
     val contentUri: Uri? = null,
     val albumArtUri: Uri? = null,

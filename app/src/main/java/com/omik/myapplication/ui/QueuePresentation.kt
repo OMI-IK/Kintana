@@ -50,9 +50,9 @@ data class QueuePresentation(
                 modeRepetition == ModeRepetition.REPETER_FILE ->
                     "$safeTotal titre(s) · en boucle"
                 remaining == 0 ->
-                    "Dernier titre de la liste"
+                    "Aucun titre restant"
                 remaining == 1 ->
-                    "1 titre restant"
+                    "Dernier titre de la liste"
                 else ->
                     "$remaining titres restants"
             }
@@ -77,9 +77,10 @@ data class QueuePresentation(
             if (repeatQueue) return safeCount
             if (currentIndex !in 0 until safeCount) return safeCount
             return if (weightedDraw) {
-                (safeCount - 1).coerceAtLeast(0)
+                // Le compteur inclut la chanson en cours : il ne baisse qu'après sa fin.
+                safeCount
             } else {
-                (safeCount - currentIndex - 1).coerceAtLeast(0)
+                (safeCount - currentIndex).coerceAtLeast(0)
             }
         }
 

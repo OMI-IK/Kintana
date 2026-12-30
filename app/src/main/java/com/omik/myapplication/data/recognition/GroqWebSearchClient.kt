@@ -21,6 +21,8 @@ data class WebMetadataGuess(
     val artist: String? = null,
     val album: String? = null,
     val genre: String? = null,
+    /** "single" ou "album" si le LLM le détecte ; indépendant du nom d'album (un single peut être dans un album). */
+    val releaseType: String? = null,
     /** Source de la proposition (ex. "Groq web", "YouTube", "Wikipedia", etc.). */
     val source: String = "Recherche web Groq",
     /** Niveau de confiance : "Sûr", "Probable" ou "Incertain". */
@@ -73,7 +75,8 @@ class GroqWebSearchClient(
             Cherche activement sur le web (YouTube, Facebook, Wikipedia, Genius, Deezer, blogs musicaux malgaches, etc.) l'enregistrement correspondant.
             Tu DOIS toujours faire une meilleure proposition, même si tu n'es pas totalement certain.
             Réponds UNIQUEMENT avec un objet JSON :
-            {"title": "...", "artist": "...", "album": "...", "genre": "...", "source": "...", "confidence": "sur|probable|incertain"}.
+            {"title": "...", "artist": "...", "album": "...", "genre": "...", "releaseType": "single|album", "source": "...", "confidence": "sur|probable|incertain"}.
+            "releaseType" : "single" si la chanson est sortie en single, "album" sinon ; il peut coexister avec un nom d'album.
             - "genre" : un seul genre principal court (ex. "Salegy", "Tsapiky", "Afrobeat", "Rock", "Variété malgache").
             - "source" : nom du site ou catalogue où l'info a été trouvée (ex. "YouTube", "Wikipedia", "Recherche web Groq").
             - "confidence" : "sur" si confirmé par plusieurs sources fiables, "probable" si correspondance forte, "incertain" si c'est une hypothèse.
@@ -101,7 +104,8 @@ class GroqWebSearchClient(
             Vérifie sur le web si le TITRE, l'ARTISTE, l'ALBUM ou le GENRE semblent erronés, inversés, mal orthographiés, pollués (ex. "(Official Video)", "mp3", nom de chaîne YouTube) ou incomplets.
             Propose TOUJOURS la meilleure correction probable (ou la version propre et exacte).
             Réponds UNIQUEMENT avec un objet JSON :
-            {"title": "...", "artist": "...", "album": "...", "genre": "...", "source": "...", "confidence": "sur|probable|incertain"}.
+            {"title": "...", "artist": "...", "album": "...", "genre": "...", "releaseType": "single|album", "source": "...", "confidence": "sur|probable|incertain"}.
+            "releaseType" : "single" si la chanson est sortie en single, "album" sinon ; il peut coexister avec un nom d'album.
             Aucun commentaire hors du JSON.
         """.trimIndent()
         val text = askWeb(prompt, personalApiKey) ?: return@withContext null
@@ -238,6 +242,7 @@ class GroqWebSearchClient(
                 artist = field("artist"),
                 album = field("album"),
                 genre = field("genre"),
+                releaseType = field("releaseType")?.lowercase()?.takeIf { it == "single" || it == "album" },
                 source = field("source") ?: "Recherche web Groq",
                 confidence = normalizeConfidence(field("confidence"))
             )

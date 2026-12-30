@@ -102,9 +102,10 @@ class MediaStoreScanner(private val context: Context) {
                         Song(
                             id = id,
                             title = title,
-                            artist = artist,
+                            artist = com.omik.myapplication.data.metadata.MetadataNormalization.normalizeArtist(artist, songs.map { it.artist }),
                             album = album,
-                            genre = genre,
+                            genre = com.omik.myapplication.data.metadata.MetadataNormalization.normalizeGenre(genre, emptyList()),
+                            releaseType = override?.releaseType,
                             durationMs = duration,
                             contentUri = contentUri,
                             albumArtUri = albumArtUri,

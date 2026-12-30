@@ -53,8 +53,8 @@ android {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
         }
         // Build17 is the source baseline; this candidate must be able to update it.
-        versionCode = versionCodeOverride ?: 10424
-        versionName = versionNameOverride ?: "1.4.24"
+        versionCode = versionCodeOverride ?: 10425
+        versionName = versionNameOverride ?: "1.4.25"
 
         buildConfigField("String", "GROQ_PROXY_URL", "\"${groqProxyUrl.trim()}\"")
 

@@ -1,22 +1,32 @@
 {
-  "version": "1.4.24",
-  "title": "Nouveautés KINTANA 1.4.24",
-  "subtitle": "Synchronisation hors ligne fiable, notes immédiates et interface plus robuste.",
+  "version": "1.4.25",
+  "title": "Nouveautés KINTANA 1.4.25",
+  "subtitle": "Nouveau logo, file de lecture repensée, Studio complet et métadonnées mieux rangées.",
   "items": [
     {
-      "emoji": "📶",
-      "title": "Synchronisation hors ligne fiabilisée",
-      "text": "Sans réseau autorisé, la synchronisation s’arrête proprement avec un message clair au lieu de rester bloquée sur « Synchronisation en cours ». Dès qu’une connexion est disponible, vous pouvez relancer la sauvegarde depuis Réglages."
-    },
-    {
-      "emoji": "⭐",
-      "title": "Notes mises à jour instantanément",
-      "text": "Toucher une étoile met désormais l’interface à jour immédiatement, même hors ligne ou avec une connexion lente ; l’envoi vers Firestore se fait ensuite sans bloquer l’écran."
+      "emoji": "🎨",
+      "title": "Nouveau logo KINTANA",
+      "text": "L'application et le bouton de lecture aléatoire de Musique affichent désormais le nouveau logo bleu nuit et cyan, avec son bouton lecture doré."
     },
     {
       "emoji": "🎵",
-      "title": "Mini-lecteur plus sûr",
-      "text": "Le mini-lecteur et sa notation sont sécurisés lorsque le morceau courant change ou s’arrête."
+      "title": "File de lecture et écran En cours",
+      "text": "Le compteur inclut la chanson en cours et reste juste en boucle ; le menu ⋮ de l'écran En cours propose « Permets-moi d'en douter »."
+    },
+    {
+      "emoji": "🎙️",
+      "title": "Studio et paroles",
+      "text": "Un quatrième onglet Studio réunit notes, étoiles, paroles, historique et outils. Les paroles défilent avec la ligne active centrée et un aperçu synchronisé est disponible dans Lecture."
+    },
+    {
+      "emoji": "✨",
+      "title": "Métadonnées et LLM simplifiés",
+      "text": "Genres, artistes et collaborations sont normalisés, Single et Album sont remplis séparément, et une seule clé LLM suffit avec un fournisseur reconnu automatiquement."
+    },
+    {
+      "emoji": "🧭",
+      "title": "Navigation et réglages",
+      "text": "La barre verticale de Musique descend jusqu'à la barre de lecture en cours, et les réglages tiennent en un nom de fonction et une phrase courte."
     }
   ]
 }

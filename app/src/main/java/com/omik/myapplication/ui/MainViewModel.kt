@@ -3,7 +3,9 @@ package com.omik.myapplication.ui
 import android.app.Application
 import android.app.Activity
 import android.content.ComponentName
+import android.content.ContentValues
 import android.content.Context
+import android.provider.MediaStore
 import android.content.Intent
 import android.content.ServiceConnection
 import android.os.Build
@@ -35,7 +37,10 @@ import com.omik.myapplication.data.lyrics.RemoteLyricsRepository
 import com.omik.myapplication.data.network.NetworkAccessPolicy
 import com.omik.myapplication.data.metadata.AudioFileRenamer
 import com.omik.myapplication.data.metadata.AudioTagWriter
+import com.omik.myapplication.data.metadata.MetadataNormalization
+import com.omik.myapplication.data.metadata.ReleaseType
 import com.omik.myapplication.data.metadata.MediaStoreWritePermission
+import com.omik.myapplication.data.media.AudioExtractor
 import com.omik.myapplication.data.metadata.RingtoneInstaller
 import com.omik.myapplication.data.model.LyricsUiState
 import com.omik.myapplication.data.model.MediaSortOrder
@@ -64,6 +69,10 @@ import com.omik.myapplication.data.recognition.GroqAudioAnalyzer
 import com.omik.myapplication.data.recognition.GroqAudioResult
 import com.omik.myapplication.data.recognition.GroqKeyVault
 import com.omik.myapplication.data.recognition.GroqRouting
+import com.omik.myapplication.data.recognition.LlmKeyVault
+import com.omik.myapplication.data.recognition.LlmProvider
+import com.omik.myapplication.data.recognition.LlmRouter
+import com.omik.myapplication.data.recognition.WebMetadataGuess
 import com.omik.myapplication.data.recognition.LocalChromaprintFingerprinter
 import com.omik.myapplication.data.recognition.MetadataQuality
 import com.omik.myapplication.data.recognition.CoverArtArchiveClient
@@ -138,14 +147,18 @@ data class DoubtProposal(
     val source: String,
     val confidence: String,
     val currentArtworkUri: Uri? = null,
-    val proposedArtworkUrl: String? = null
+    val proposedArtworkUrl: String? = null,
+    /** Type détecté par le LLM (single/album), indépendant de l'album : les deux peuvent coexister. */
+    val proposedReleaseType: ReleaseType? = null,
+    val currentReleaseType: ReleaseType? = null
 ) {
     val hasChanges: Boolean
         get() = proposedTitle.trim() != currentTitle.trim() ||
             proposedArtist.trim() != currentArtist.trim() ||
             proposedAlbum.trim() != currentAlbum.trim() ||
             proposedGenre.trim() != currentGenre.trim() ||
-            !proposedArtworkUrl.isNullOrBlank()
+            !proposedArtworkUrl.isNullOrBlank() ||
+            (proposedReleaseType != null && proposedReleaseType != currentReleaseType)
 }
 
 data class IdentifiedMetadataTagWrite(
@@ -193,6 +206,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val groqKeyConfigured = _groqKeyConfigured.asStateFlow()
     private val _geminiKeyConfigured = MutableStateFlow(geminiVault.hasKey())
     val geminiKeyConfigured = _geminiKeyConfigured.asStateFlow()
+
+    private val llmVault = LlmKeyVault(application)
+    private val _llmProvider = MutableStateFlow(llmVault.provider())
+    val llmProvider = _llmProvider.asStateFlow()
+    private val _llmKeyConfigured = MutableStateFlow(llmVault.hasKey())
+    val llmKeyConfigured = _llmKeyConfigured.asStateFlow()
     private val connectivity = application.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
     private val _reseauAutorise = MutableStateFlow(networkPolicy.hasAllowedNetwork())
     private val reseauAutorise = _reseauAutorise.asStateFlow()
@@ -444,15 +463,37 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val playedIdsInCycle = _playedIdsInCycle.asStateFlow()
 
     val remainingQueueCount: StateFlow<Int> by lazy {
-        combine(_queue, _queueIndex, _modeLecture, _modeRepetition, _playedIdsInCycle) { q, idx, mode, rep, played ->
+        combine(_queue, _queueIndex, _modeRepetition, _playedIdsInCycle, _manualQueueActive) { q, idx, rep, played, _ ->
             when {
                 q.isEmpty() -> 0
-                rep == ModeRepetition.REPETER_FILE -> q.size
-                mode == ModeLecture.SELON_MES_NOTES && !_manualQueueActive.value ->
-                    QueuePlayback.remainingUnplayed(q, played).size
-                else -> QueuePresentation.computeRemainingCount(q.size, idx, weightedDraw = false, repeatQueue = false)
+                // Boucles : le cycle complet reste affiché, rien n'est consommé.
+                rep == ModeRepetition.REPETER_FILE || rep == ModeRepetition.REPETER_MORCEAU ->
+                    q.distinctBy { it.id }.size
+                played.isEmpty() ->
+                    if (idx in q.indices) q.size - idx else q.size
+                else -> {
+                    // Chansons non encore consommées + chanson en cours (déjà marquée) :
+                    // 91 au départ, 90 une fois la première chanson terminée.
+                    val unplayed = q.distinctBy { it.id }.count { it.id !in played }
+                    val courante = q.getOrNull(idx)
+                    val avecCourante = unplayed + if (courante != null && courante.id in played) 1 else 0
+                    avecCourante.coerceIn(0, q.size)
+                }
             }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+    }
+
+    /**
+     * Point unique de consommation du cycle : appelé à chaque démarrage effectif
+     * d'une chanson (lecture normale, crossfade commité, synchronisation depuis
+     * le service détaché). En boucle sur un morceau, rien n'est consommé.
+     */
+    private fun marquerDansCycle(song: Song) {
+        if (_modeRepetition.value == ModeRepetition.REPETER_MORCEAU) return
+        if (_queue.value.none { it.id == song.id }) return
+        if (song.id !in _playedIdsInCycle.value) {
+            _playedIdsInCycle.value = _playedIdsInCycle.value + song.id
+        }
     }
 
     // Paroles
@@ -908,6 +949,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 try {
                     if (trigger.acoustIdActif && id !in recherchesTerminees) {
                         try {
+                            _uiMessages.tryEmit("Identification acoustique en cours…")
                             val empreinte = LocalChromaprintFingerprinter(getApplication()).fingerprint(song)
                             currentCoroutineContext().ensureActive()
                             if (!identificationAuto.value || !acoustId.hasAllowedNetwork() || _currentSong.value?.id != id) return@collectLatest
@@ -937,6 +979,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                                 (manquants.genre && !it.genre.isNullOrBlank())
                                         }
                                     if (suggestions.isNotEmpty() && _currentSong.value?.id == id && identificationAuto.value) {
+                                        val meilleurScore = (suggestions.first().score * 100).toInt()
+                                        _uiMessages.tryEmit("Titre identifié — confiance $meilleurScore %.")
                                         _propositionIdentification.value = PropositionIdentification(id, song.title, suggestions)
                                         return@collectLatest
                                     }
@@ -1089,6 +1133,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 confidence = guess.confidence,
                                 source = guess.source
                             )
+                            _uiMessages.tryEmit("Titre identifié — confiance : ${guess.confidence}.")
                             _propositionIdentification.value = PropositionIdentification(
                                 songId = id,
                                 titreActuel = song.title,
@@ -1274,6 +1319,82 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Clé API unique : le fournisseur est reconnu au préfixe, la clé est validée
+     * chez ce seul fournisseur, puis conservée chiffrée. Pour Groq et Google, la
+     * clé alimente aussi les coffres historiques afin que l'analyse audio
+     * spécialisée (Whisper/Gemini) continue de fonctionner.
+     */
+    fun enregistrerCleLlm(cle: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val provider = LlmRouter.detectProvider(cle)
+            if (provider == null) {
+                _uiMessages.tryEmit("Clé non reconnue : collez une clé OpenRouter, Groq, Claude, Google ou OpenAI.")
+                return@launch
+            }
+            if (!LlmRouter.validateKey(provider, cle.trim())) {
+                _uiMessages.tryEmit("Clé ${provider.label} refusée par le fournisseur.")
+                return@launch
+            }
+            val saved = llmVault.save(provider, cle)
+            if (provider == LlmProvider.GROQ) {
+                groqVault.save(cle)
+                _groqKeyConfigured.value = groqVault.hasKey()
+            }
+            if (provider == LlmProvider.GOOGLE) {
+                geminiVault.save(cle)
+                _geminiKeyConfigured.value = geminiVault.hasKey()
+            }
+            withContext(Dispatchers.Main) {
+                _llmProvider.value = provider
+                _llmKeyConfigured.value = saved && llmVault.hasKey()
+                _uiMessages.tryEmit(
+                    if (_llmKeyConfigured.value) "Clé ${provider.label} enregistrée sur cet appareil."
+                    else "Impossible de protéger la clé avec le Keystore Android."
+                )
+            }
+        }
+    }
+
+    fun supprimerCleLlm() {
+        viewModelScope.launch(Dispatchers.IO) {
+            llmVault.delete()
+            withContext(Dispatchers.Main) {
+                _llmProvider.value = null
+                _llmKeyConfigured.value = false
+                _uiMessages.tryEmit("Clé API supprimée de cet appareil.")
+            }
+        }
+    }
+
+    private suspend fun douteViaRouteur(target: Song): WebMetadataGuess? {
+        val provider = _llmProvider.value?.takeIf { it.openAiCompatible } ?: return null
+        val key = llmVault.read() ?: return null
+        val prompt = """
+            Tu es un vérificateur critique de métadonnées musicales (mode « Permets-moi d'en douter »).
+            Examine cette chanson, y compris si c'est une chanson malgache, africaine ou peu connue :
+            titre="${target.title.take(160)}", artiste="${target.artist.take(120)}", album="${target.album.take(160)}", genre="${target.genre.take(80)}".
+            Vérifie si le TITRE, l'ARTISTE, l'ALBUM ou le GENRE semblent erronés ou incomplets.
+            Propose TOUJOURS la meilleure correction probable (ou la version propre et exacte).
+            Réponds UNIQUEMENT avec un objet JSON :
+            {"title": "...", "artist": "...", "album": "...", "genre": "...", "releaseType": "single|album", "source": "...", "confidence": "sur|probable|incertain"}.
+            "releaseType" : "single" si la chanson est sortie en single, "album" sinon ; il peut coexister avec un album.
+            Aucun commentaire hors du JSON.
+        """.trimIndent()
+        val text = LlmRouter.chatText(provider, key, prompt, needsWebSearch = provider == LlmProvider.OPENROUTER) ?: return null
+        val fields = LlmRouter.parseMetadataFields(text)
+        if (fields.isEmpty()) return null
+        return WebMetadataGuess(
+            title = fields["title"],
+            artist = fields["artist"],
+            album = fields["album"],
+            genre = fields["genre"],
+            releaseType = fields["releaseType"]?.lowercase()?.takeIf { it == "single" || it == "album" },
+            source = fields["source"] ?: provider.label,
+            confidence = fields["confidence"]?.replaceFirstChar { it.uppercase() } ?: "Incertain"
+        )
+    }
+
     fun ignorerPropositionIdentification() {
         _propositionIdentification.value?.let { preferences.markDoubtSongVerified(it.songId) }
         _propositionIdentification.value = null
@@ -1291,8 +1412,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun verifierDouteMaintenant(song: Song? = null, automatic: Boolean = false) {
         if (doubtCheckRunning) return
         val groqReady = groqKeyConfigured.value || (groqProxyConfigured && _groqAccountSignedIn.value)
-        if (!groqReady) {
-            if (!automatic) _uiMessages.tryEmit("Connectez le Compte KINTANA ou ajoutez une clé Groq pour activer « Permets-moi d'en douter ».")
+        val routeurPret = _llmKeyConfigured.value &&
+            _llmProvider.value?.openAiCompatible == true && _llmProvider.value != LlmProvider.GROQ
+        if (!groqReady && !routeurPret) {
+            if (!automatic) _uiMessages.tryEmit("Connectez le Compte KINTANA ou ajoutez une clé API pour activer « Permets-moi d'en douter ».")
             return
         }
         if (!groqWeb.hasAllowedNetwork()) {
@@ -1314,7 +1437,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val cle = if (groqKeyConfigured.value) groqVault.read() else null
-                val guess = groqWeb.doubtMetadata(
+                val guess = if (routeurPret) douteViaRouteur(target) else groqWeb.doubtMetadata(
                     title = target.title,
                     artist = target.artist,
                     album = target.album,
@@ -1346,14 +1469,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         source = guess.source,
                         confidence = guess.confidence,
                         currentArtworkUri = target.albumArtUri,
-                        proposedArtworkUrl = proposedArtworkUrl
+                        proposedArtworkUrl = proposedArtworkUrl,
+                        proposedReleaseType = when (guess.releaseType) {
+                            "single" -> ReleaseType.SINGLE
+                            "album" -> ReleaseType.ALBUM
+                            else -> null
+                        },
+                        currentReleaseType = target.releaseType
                     )
                     if (proposal.hasChanges) {
                         _doubtProposal.value = proposal
                     } else {
                         preferences.markDoubtSongVerified(target.id)
                         if (!automatic) {
-                            _uiMessages.tryEmit("« ${target.title} » vérifiée (${guess.source} · confiance : ${guess.confidence}) — aucune correction nécessaire.")
+                            _uiMessages.tryEmit("« ${target.title} » vérifiée — confiance : ${guess.confidence}.")
                         }
                     }
                 } else {
@@ -1385,9 +1514,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 .firstOrNull { it.id == proposal.songId }
             val ancien = db.getAllMetadataOverrides()[proposal.songId]
             val nouveauTitre = proposal.proposedTitle.trim()
-            val nouvelArtiste = proposal.proposedArtist.trim()
+            val nouvelArtiste = MetadataNormalization.normalizeArtist(proposal.proposedArtist, _songs.value.map { it.artist })
             val nouvelAlbum = proposal.proposedAlbum.trim()
-            val nouveauGenre = proposal.proposedGenre.trim()
+            val nouveauGenre = MetadataNormalization.normalizeGenre(proposal.proposedGenre, _songs.value.map { it.genre })
+            val nouveauType = proposal.proposedReleaseType ?: ancien?.releaseType
 
             // 1. Sauvegarde locale immédiate + mise à jour instantanée de l'UI.
             db.setMetadataOverride(
@@ -1396,7 +1526,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 artist = nouvelArtiste,
                 album = nouvelAlbum,
                 genre = nouveauGenre,
-                coverPath = ancien?.coverPath
+                coverPath = ancien?.coverPath,
+                releaseType = nouveauType
             )
             val transformer: (Song) -> Song = {
                 if (it.id == proposal.songId) it.copy(
@@ -1404,7 +1535,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     titleManuallyEdited = nouveauTitre != proposal.currentTitle.trim() || it.titleManuallyEdited,
                     artist = nouvelArtiste,
                     album = nouvelAlbum,
-                    genre = nouveauGenre
+                    genre = nouveauGenre,
+                    releaseType = nouveauType
                 ) else it
             }
             _songs.value = _songs.value.map(transformer)
@@ -1427,7 +1559,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         artist = nouvelArtiste,
                         album = nouvelAlbum,
                         genre = nouveauGenre,
-                        coverPath = savedCoverPath
+                        coverPath = savedCoverPath,
+                        releaseType = nouveauType
                     )
                     val coverUri = Uri.fromFile(File(savedCoverPath))
                     val coverTransformer: (Song) -> Song = {
@@ -2162,16 +2295,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val choisie = liste[depart]
             listOf(choisie) + liste.filterNot { it.id == choisie.id }.shuffled()
         } else liste
-        val nouveauDepart = if (_modeLecture.value == ModeLecture.ALEATOIRE) 0 else depart
+        val departAjuste = if (_modeLecture.value == ModeLecture.ALEATOIRE) 0 else depart
+        // En boucle, le cycle commence à la chanson choisie : les précédentes sont hors cycle.
+        val boucle = _modeRepetition.value == ModeRepetition.REPETER_FILE
+        val fileFinale = if (boucle) ordonnee.drop(departAjuste) else ordonnee
+        val indexFinal = if (boucle) 0 else departAjuste
 
         invaliderReservationFile()
         _manualQueueActive.value = false
-        _queue.value = ordonnee
-        _queueIndex.value = nouveauDepart
+        _queue.value = fileFinale
+        _queueIndex.value = indexFinal
         _queueLabel.value = libelle
-        _playedIdsInCycle.value = setOf(ordonnee[nouveauDepart].id)
+        _playedIdsInCycle.value = when {
+            boucle || _modeLecture.value == ModeLecture.SELON_MES_NOTES ->
+                setOf(fileFinale[indexFinal].id)
+            else -> fileFinale.take(indexFinal + 1).map { it.id }.toSet()
+        }
         demanderControleFileUI()
-        lecteurMorceau(ordonnee[nouveauDepart])
+        lecteurMorceau(fileFinale[indexFinal])
     }
 
     private fun demanderControleFileUI() {
@@ -2230,7 +2371,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (_songs.value.none { it.id == chanson.id }) {
             _songs.value = _songs.value + chanson
         }
-        if (queueRestored && playbackService?.detachedQueueActive != true) {
+        if (queueRestored) {
             val indexDansFile = _queue.value.indexOfLast { it.id == chanson.id }
             if (indexDansFile < 0) {
                 if (ajouterPisteAbsenteALaFile) {
@@ -2243,6 +2384,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _queueIndex.value = indexDansFile
             }
         }
+        marquerDansCycle(chanson)
         _durationMs.value = ctrl.duration.takeIf { it > 0 } ?: chanson.durationMs
         _currentPositionMs.value = ctrl.currentPosition.coerceAtLeast(0)
         _isPlaying.value = ctrl.isPlaying
@@ -2266,6 +2408,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         sauvegarderPositionVideo()
 
         _currentSong.value = song
+        marquerDansCycle(song)
         ecoute50Comptabilisee = false
         chansonFinaliseeId = null
         _isPlaying.value = startPlayback
@@ -2416,6 +2559,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         if (repeterFile) {
             val prochainIndex = QueuePlayback.nextIndex(file.size, index, repeatQueue = true) ?: return
+            if (prochainIndex == 0 && index != 0) _playedIdsInCycle.value = emptySet()
             _queueIndex.value = prochainIndex
             lecteurMorceau(file[prochainIndex])
             return
@@ -2592,8 +2736,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setModeRepetition(mode: ModeRepetition) {
         repetitionChoisieAvantConnexion = true
-        if (_modeRepetition.value != mode) {
+        val ancien = _modeRepetition.value
+        if (ancien != mode) {
             invaliderReservationFile()
+            val index = _queueIndex.value
+            when (mode) {
+                ModeRepetition.REPETER_FILE -> {
+                    // La chanson en cours devient la première du cycle bouclé ;
+                    // les précédentes sortent du cycle (elles restent jouables via Précédent en boucle).
+                    if (index in _queue.value.indices && index > 0) {
+                        _queue.value = _queue.value.drop(index)
+                        _queueIndex.value = 0
+                    }
+                    _currentSong.value?.let { _playedIdsInCycle.value = setOf(it.id) }
+                }
+                ModeRepetition.DESACTIVEE -> {
+                    if (ancien == ModeRepetition.REPETER_FILE && index > 0) {
+                        // En quittant la boucle, les chansons du cycle déjà jouées sont consommées.
+                        _playedIdsInCycle.value = _playedIdsInCycle.value +
+                            _queue.value.take(index).map { it.id }
+                    }
+                }
+                ModeRepetition.REPETER_MORCEAU -> Unit // Rien n'est consommé tant que cette chanson boucle.
+            }
         }
         _modeRepetition.value = mode
     }
@@ -2833,26 +2998,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         allowMediaStoreWrite: Boolean = false,
         writeAudioTags: Boolean = true,
         onLocalSave: (() -> Unit)? = null,
-        renameFileToTitle: Boolean = false
+        renameFileToTitle: Boolean = false,
+        releaseType: ReleaseType? = null,
+        releaseTypeModifie: Boolean = false
     ) {
         viewModelScope.launch(Dispatchers.IO) {
             val ancienneSurcharge = db.getAllMetadataOverrides()[songId]
+            // Normalisation : une seule écriture par genre et par artiste dans toute la bibliothèque.
+            val artisteNormalise = MetadataNormalization.normalizeArtist(artiste, _songs.value.map { it.artist })
+            val genreNormalise = MetadataNormalization.normalizeGenre(genre, _songs.value.map { it.genre })
+            val typeSortieEffectif = if (releaseTypeModifie) releaseType else ancienneSurcharge?.releaseType
             val nouveauCheminPochette = artworkUri?.let { copierPochettePrivee(songId, it) }
             val cheminPochette = nouveauCheminPochette ?: ancienneSurcharge?.coverPath
             db.setMetadataOverride(
                 songId = songId,
                 title = titre.trim().takeIf { it.isNotEmpty() },
-                artist = artiste.trim().takeIf { it.isNotEmpty() },
+                artist = artisteNormalise.takeIf { it.isNotEmpty() },
                 album = album.trim().takeIf { it.isNotEmpty() },
-                genre = genre.trim().takeIf { it.isNotEmpty() },
-                coverPath = cheminPochette
+                genre = genreNormalise.takeIf { it.isNotEmpty() },
+                coverPath = cheminPochette,
+                releaseType = typeSortieEffectif
             )
             val chansonSource = (_songs.value + _queue.value + listOfNotNull(_currentSong.value))
                 .firstOrNull { it.id == songId }
             val titreEffectif = titre.trim().ifBlank { chansonSource?.title.orEmpty() }
-            val artisteEffectif = artiste.trim().ifBlank { chansonSource?.artist.orEmpty() }
+            val artisteEffectif = artisteNormalise.ifBlank { chansonSource?.artist.orEmpty() }
             val albumEffectif = album.trim().ifBlank { chansonSource?.album.orEmpty() }
-            val genreEffectif = genre.trim().ifBlank { chansonSource?.genre.orEmpty() }
+            val genreEffectif = genreNormalise.ifBlank { chansonSource?.genre.orEmpty() }
             val fichierSource = chansonSource?.path?.let(::File)
             val titrePhysiqueChange = renameFileToTitle ||
                 (chansonSource != null && titre.trim().isNotEmpty() && titre.trim() != chansonSource.title.trim())
@@ -2860,11 +3032,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (it.id == songId) {
                     it.copy(
                         title = titre.trim().ifEmpty { it.title },
-                        artist = artiste.trim().ifEmpty { it.artist },
+                        artist = artisteNormalise.ifEmpty { it.artist },
                         titleManuallyEdited = titre.trim().isNotEmpty() || it.titleManuallyEdited,
-                        artistManuallyEdited = artiste.trim().isNotEmpty() || it.artistManuallyEdited,
+                        artistManuallyEdited = artisteNormalise.isNotEmpty() || it.artistManuallyEdited,
                         album = album.trim().ifEmpty { it.album },
-                        genre = genre.trim().ifEmpty { it.genre },
+                        genre = genreNormalise.ifEmpty { it.genre },
+                        releaseType = typeSortieEffectif,
                         coverPath = cheminPochette,
                         albumArtUri = cheminPochette?.let { chemin -> Uri.fromFile(File(chemin)) } ?: it.albumArtUri
                     )
@@ -2953,6 +3126,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         } catch (_: Exception) {
             temporaire.delete()
             null
+        }
+    }
+
+    /** Studio → Outils : extrait l'audio d'une vidéo (conteneur .m4a, sans réencodage) vers Musique/KINTANA. */
+    fun convertirVideoEnAudio(video: Video) {
+        viewModelScope.launch(Dispatchers.IO) {
+            _uiMessages.tryEmit("Extraction de l’audio de « ${video.title} »…")
+            val app = getApplication<Application>()
+            val nomPropre = video.title.trim().replace(Regex("[\\\\/:*?\"<>|]"), "_").ifBlank { "audio" }
+            val temporaire = File(app.cacheDir, "converted-$nomPropre.m4a").apply { parentFile?.mkdirs() }
+            val ok = AudioExtractor.extractToM4a(app, video.contentUri, temporaire)
+            if (!ok) {
+                _uiMessages.tryEmit("Extraction impossible : aucune piste audio lisible.")
+                return@launch
+            }
+            val values = ContentValues().apply {
+                put(MediaStore.Audio.Media.DISPLAY_NAME, "$nomPropre.m4a")
+                put(MediaStore.Audio.Media.MIME_TYPE, "audio/mp4")
+                put(MediaStore.Audio.Media.TITLE, video.title)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    put(MediaStore.Audio.Media.RELATIVE_PATH, "Music/KINTANA")
+                }
+            }
+            val uri = app.contentResolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
+            val copie = uri != null && app.contentResolver.openOutputStream(uri)?.use { out ->
+                temporaire.inputStream().use { input -> input.copyTo(out) }
+                true
+            } == true
+            temporaire.delete()
+            _uiMessages.tryEmit(
+                if (copie) "Audio extrait : « $nomPropre » (Musique/KINTANA)."
+                else "Extraction terminée mais copie impossible dans Musique/KINTANA."
+            )
+            if (copie) rechargerBibliotheque()
         }
     }
 
@@ -3646,9 +3853,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         val ancienne = _currentSong.value
         ancienne?.let(::finaliserChanson)
+        val ancienIndex = _queueIndex.value
         val etat = QueuePlayback.placeNext(QueuePlaybackState(_queue.value, _queueIndex.value), suivante, ancienne?.id)
         _queue.value = etat.songs
         _queueIndex.value = etat.currentIndex
+        if (_modeRepetition.value == ModeRepetition.REPETER_FILE && etat.currentIndex == 0 && ancienIndex != 0) {
+            _playedIdsInCycle.value = emptySet()
+        }
+        marquerDansCycle(suivante)
         crossfadePreparationJob?.cancel()
         crossfadePreparationJob = null
         crossfadeFadeJob?.cancel()

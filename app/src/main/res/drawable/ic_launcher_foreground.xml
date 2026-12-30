@@ -1,4 +1,96 @@
 <?xml version="1.0" encoding="utf-8"?>
-<bitmap xmlns:android="http://schemas.android.com/apk/res/android"
-    android:src="@drawable/kintana_launcher_art"
-    android:gravity="fill" />
+<!-- Avant-plan de l'icône adaptative : logo KINTANA centré dans la zone sûre. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <group
+        android:scaleX="0.076"
+        android:scaleY="0.076"
+        android:translateX="16"
+        android:translateY="16">
+
+        <path
+            android:fillColor="#03091F"
+            android:pathData="M500,500m-422,0a422,422 0,1 1,844 0a422,422 0,1 1,-844 0" />
+
+        <path android:pathData="M500,500m-370,0a370,370 0,1 1,740 0a370,370 0,1 1,-740 0">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:endX="870"
+                    android:endY="870"
+                    android:startX="130"
+                    android:startY="130"
+                    android:type="linear">
+                    <item android:color="#FF00E9EC" android:offset="0" />
+                    <item android:color="#FF00D8ED" android:offset="0.56" />
+                    <item android:color="#FF00B8EF" android:offset="1" />
+                </gradient>
+            </aapt:attr>
+        </path>
+
+        <path
+            android:fillColor="#00000000"
+            android:pathData="M500,500m-365,0a365,365 0,1 1,730 0a365,365 0,1 1,-730 0"
+            android:strokeAlpha="0.9"
+            android:strokeWidth="5">
+            <aapt:attr name="android:strokeColor">
+                <gradient
+                    android:endX="865"
+                    android:endY="865"
+                    android:startX="135"
+                    android:startY="135"
+                    android:type="linear">
+                    <item android:color="#FF8FFFF5" android:offset="0" />
+                    <item android:color="#FF39E6F3" android:offset="0.5" />
+                    <item android:color="#FF00BDE8" android:offset="1" />
+                </gradient>
+            </aapt:attr>
+        </path>
+
+        <path
+            android:fillColor="#03091F"
+            android:pathData="M500,500m-305,0a305,305 0,1 1,610 0a305,305 0,1 1,-610 0" />
+
+        <path
+            android:fillColor="#00000000"
+            android:pathData="M500,500m-247,0a247,247 0,1 1,494 0a247,247 0,1 1,-494 0"
+            android:strokeAlpha="0.82"
+            android:strokeColor="#0875BD"
+            android:strokeWidth="7" />
+        <path
+            android:fillColor="#00000000"
+            android:pathData="M500,500m-187,0a187,187 0,1 1,374 0a187,187 0,1 1,-374 0"
+            android:strokeAlpha="0.78"
+            android:strokeColor="#11618F"
+            android:strokeWidth="7" />
+
+        <path android:pathData="M500,500m-129,0a129,129 0,1 1,258 0a129,129 0,1 1,-258 0">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:endX="582.56"
+                    android:endY="629"
+                    android:startX="417.44"
+                    android:startY="371"
+                    android:type="linear">
+                    <item android:color="#FFFFE523" android:offset="0" />
+                    <item android:color="#FFFFC900" android:offset="0.55" />
+                    <item android:color="#FFFF9E00" android:offset="1" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <path
+            android:fillColor="#00000000"
+            android:pathData="M500,500m-126,0a126,126 0,1 1,252 0a126,126 0,1 1,-252 0"
+            android:strokeAlpha="0.9"
+            android:strokeColor="#FFFFE954"
+            android:strokeWidth="4" />
+
+        <path
+            android:fillColor="#03091F"
+            android:pathData="M467,438 Q467,425 479,432 L578,489 Q594,499 578,510 L479,568 Q467,575 467,562 Z" />
+    </group>
+</vector>

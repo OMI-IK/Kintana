@@ -155,7 +155,8 @@ private data class PendingMetadataEdit(
     val artist: String,
     val album: String,
     val genre: String,
-    val renameFileToTitle: Boolean = false
+    val renameFileToTitle: Boolean = false,
+    val releaseType: com.omik.myapplication.data.metadata.ReleaseType? = null
 )
 
 private data class StatistiquesBibliotheque(
@@ -491,6 +492,8 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
     val nouveauxIds by viewModel.nouveauxIds.collectAsState()
     val groqKeyConfigured by viewModel.groqKeyConfigured.collectAsState()
     val geminiKeyConfigured by viewModel.geminiKeyConfigured.collectAsState()
+    val llmKeyConfigured by viewModel.llmKeyConfigured.collectAsState()
+    val llmProvider by viewModel.llmProvider.collectAsState()
     LaunchedEffect(accountState.account?.uid) {
         viewModel.setGroqAccountSignedIn(accountState.account != null)
         viewModel.setCloudUid(accountState.account?.uid)
@@ -604,7 +607,9 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
                     album = it.album,
                     genre = it.genre,
                     allowMediaStoreWrite = true,
-                    renameFileToTitle = it.renameFileToTitle
+                    renameFileToTitle = it.renameFileToTitle,
+                    releaseType = it.releaseType,
+                    releaseTypeModifie = true
                 )
             } else {
                 uiScope.launch {
@@ -977,7 +982,11 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
                         },
                         onDeleteSong = requestDeleteSong,
                         onOpenSettings = ouvrirTiroirProfil,
-                        profilePhotoUri = profilePhotoUri
+                        profilePhotoUri = profilePhotoUri,
+                        videos = videos,
+                        onVideoClick = { onOpenVideo(it, VideoOpenMode.RESTART, true) },
+                        onEditLyrics = { ouvrirEditionParoles(it) },
+                        onConvertVideo = { viewModel.convertirVideoEnAudio(it) }
                     )
 
                     else -> EcranParametres(
@@ -1022,6 +1031,10 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
                         onDeleteGroqKey = { viewModel.supprimerCleGroq() },
                         onSaveGeminiKey = { viewModel.enregistrerCleGemini(it) },
                         onDeleteGeminiKey = { viewModel.supprimerCleGemini() },
+                        llmKeyConfigured = llmKeyConfigured,
+                        llmProviderLabel = llmProvider?.label,
+                        onSaveLlmKey = { viewModel.enregistrerCleLlm(it) },
+                        onDeleteLlmKey = { viewModel.supprimerCleLlm() },
                         onRefresh = { viewModel.rechargerBibliotheque() },
                         onBackClick = { viewModel.fermerParametres() },
                         compteKintanaEmail = accountState.account?.email,
@@ -1082,6 +1095,7 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
                     onAjouterPlaylist = { songPourPlaylist = it },
                     onModifierMetadonnees = { songMetadonnees = it },
                     onModifierParoles = { ouvrirEditionParoles(it) },
+                    onDouter = { viewModel.verifierDouteMaintenant(it) },
                     onChercherParolesEnLigne = { viewModel.chercherParolesEnLigne(it) },
                     onEnregistrerParolesEnLigne = { viewModel.enregistrerParolesEnLigne(it.id) },
                     onSetSleepTimer = { viewModel.demarrerMinuteurSommeil(it) },
@@ -1352,13 +1366,17 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
             genreInitial = song.genre,
             existingArtworkUri = song.albumArtUri,
             selectedArtworkUri = pochetteSelectionnee,
+            existingGenres = songs.map { it.genre }.distinct(),
+            existingArtists = songs.map { it.artist }.distinct(),
+            releaseTypeInitial = song.releaseType,
             onPickArtwork = {
                 photoPicker.launch(
                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                 )
             },
             onDismiss = { songMetadonnees = null },
-            onSave = { titre, artiste, album, genre, artworkUri ->
+            onSave = { titre, artiste, album, genre, artworkUri, releaseType ->
+                val typeSortie = releaseType
                 val mediaUri = song.contentUri?.takeIf {
                     it.scheme == "content" && it.authority == "media"
                 }
@@ -1368,7 +1386,8 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
                     artist = artiste,
                     album = album,
                     genre = genre,
-                    renameFileToTitle = titre.trim().isNotEmpty() && titre.trim() != song.title.trim()
+                    renameFileToTitle = titre.trim().isNotEmpty() && titre.trim() != song.title.trim(),
+                    releaseType = typeSortie
                 )
                 val mustRequestPermission = MediaStoreWritePermission.isRequired(
                     Build.VERSION.SDK_INT,
@@ -1391,6 +1410,8 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
                         genre = genre,
                         artworkUri = artworkUri,
                         writeAudioTags = false,
+                        releaseType = typeSortie,
+                        releaseTypeModifie = true,
                         onLocalSave = {
                             val launched = runCatching {
                                 mediaStoreWriteLauncher.launch(IntentSenderRequest.Builder(writeRequest.intentSender).build())
@@ -1403,13 +1424,15 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
                                     artiste,
                                     album,
                                     genre,
-                                    renameFileToTitle = payload.renameFileToTitle
+                                    renameFileToTitle = payload.renameFileToTitle,
+                                    releaseType = typeSortie,
+                                    releaseTypeModifie = true
                                 )
                             }
                         }
                     )
                 } else {
-                    viewModel.modifierMetadonnees(song.id, titre, artiste, album, genre, artworkUri)
+                    viewModel.modifierMetadonnees(song.id, titre, artiste, album, genre, artworkUri, releaseType = typeSortie, releaseTypeModifie = true)
                 }
             },
             onReset = { viewModel.reinitialiserMetadonnees(song.id) }

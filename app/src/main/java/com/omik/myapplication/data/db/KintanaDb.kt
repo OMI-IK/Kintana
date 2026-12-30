@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import com.omik.myapplication.data.metadata.ReleaseType
 import com.omik.myapplication.data.model.Playlist
 import com.omik.myapplication.data.model.ContentClassification
 import com.omik.myapplication.data.model.ContentType
@@ -25,7 +26,8 @@ class KintanaDb private constructor(context: Context) :
         val artist: String? = null,
         val album: String? = null,
         val genre: String? = null,
-        val coverPath: String? = null
+        val coverPath: String? = null,
+        val releaseType: ReleaseType? = null
     )
 
     /** Note locale et date de sa dernière modification. */
@@ -36,7 +38,7 @@ class KintanaDb private constructor(context: Context) :
 
     companion object {
         private const val DB_NAME = "kintana_player.db"
-        private const val DB_VERSION = 5
+        private const val DB_VERSION = 6
 
         @Volatile
         private var instance: KintanaDb? = null
@@ -128,6 +130,9 @@ class KintanaDb private constructor(context: Context) :
         if (oldVersion < 5) {
             creerTablesCategoriesPersonnalisees(db)
         }
+        if (oldVersion < 6) {
+            db.execSQL("ALTER TABLE metadata_overrides ADD COLUMN release_type TEXT")
+        }
     }
 
     private fun creerTableClassifications(db: SQLiteDatabase) {
@@ -167,7 +172,7 @@ class KintanaDb private constructor(context: Context) :
     }
 
     private fun creerTablesSupplementaires(db: SQLiteDatabase) {
-        db.execSQL("CREATE TABLE IF NOT EXISTS metadata_overrides (song_id INTEGER PRIMARY KEY, title TEXT, artist TEXT, album TEXT, genre TEXT, cover_path TEXT, updated_at INTEGER NOT NULL)")
+        db.execSQL("CREATE TABLE IF NOT EXISTS metadata_overrides (song_id INTEGER PRIMARY KEY, title TEXT, artist TEXT, album TEXT, genre TEXT, cover_path TEXT, release_type TEXT, updated_at INTEGER NOT NULL)")
         db.execSQL("CREATE TABLE IF NOT EXISTS lyrics (song_id INTEGER PRIMARY KEY, content TEXT NOT NULL, updated_at INTEGER NOT NULL)")
     }
 
@@ -608,14 +613,15 @@ class KintanaDb private constructor(context: Context) :
     suspend fun getAllMetadataOverrides(): Map<Long, MetadataOverride> = withContext(Dispatchers.IO) {
         val map = mutableMapOf<Long, MetadataOverride>()
         val db = readableDatabase
-        db.rawQuery("SELECT song_id, title, artist, album, genre, cover_path FROM metadata_overrides", null).use { cursor ->
+        db.rawQuery("SELECT song_id, title, artist, album, genre, cover_path, release_type FROM metadata_overrides", null).use { cursor ->
             while (cursor.moveToNext()) {
                 map[cursor.getLong(0)] = MetadataOverride(
                     title = cursor.getStringOrNull(1),
                     artist = cursor.getStringOrNull(2),
                     album = cursor.getStringOrNull(3),
                     genre = cursor.getStringOrNull(4),
-                    coverPath = cursor.getStringOrNull(5)
+                    coverPath = cursor.getStringOrNull(5),
+                    releaseType = ReleaseType.fromStorage(cursor.getStringOrNull(6))
                 )
             }
         }
@@ -628,8 +634,13 @@ class KintanaDb private constructor(context: Context) :
         artist: String?,
         album: String?,
         genre: String?,
-        coverPath: String? = null
+        coverPath: String? = null,
+        releaseType: ReleaseType? = null
     ): Unit = withContext(Dispatchers.IO) {
+        // Un appelant qui ne précise pas le type conserve celui déjà enregistré.
+        val typeEffectif = releaseType ?: readableDatabase.rawQuery(
+            "SELECT release_type FROM metadata_overrides WHERE song_id = ?", arrayOf(songId.toString())
+        ).use { cursor -> if (cursor.moveToFirst()) ReleaseType.fromStorage(cursor.getStringOrNull(0)) else null }
         val cv = ContentValues().apply {
             put("song_id", songId)
             put("title", title)
@@ -637,6 +648,7 @@ class KintanaDb private constructor(context: Context) :
             put("album", album)
             put("genre", genre)
             put("cover_path", coverPath)
+            put("release_type", typeEffectif?.name)
             put("updated_at", System.currentTimeMillis())
         }
         writableDatabase.insertWithOnConflict(
@@ -665,13 +677,14 @@ class KintanaDb private constructor(context: Context) :
 
     suspend fun getAllOverrideRecords(): List<OverrideRecord> = withContext(Dispatchers.IO) {
         val records = mutableListOf<OverrideRecord>()
-        readableDatabase.rawQuery("SELECT song_id, title, artist, album, genre, cover_path, updated_at FROM metadata_overrides", null).use { cursor ->
+        readableDatabase.rawQuery("SELECT song_id, title, artist, album, genre, cover_path, release_type, updated_at FROM metadata_overrides", null).use { cursor ->
             while (cursor.moveToNext()) {
                 records += OverrideRecord(cursor.getLong(0), MetadataOverride(
                     title = cursor.getStringOrNull(1), artist = cursor.getStringOrNull(2),
                     album = cursor.getStringOrNull(3), genre = cursor.getStringOrNull(4),
-                    coverPath = cursor.getStringOrNull(5)
-                ), cursor.getLong(6))
+                    coverPath = cursor.getStringOrNull(5),
+                    releaseType = ReleaseType.fromStorage(cursor.getStringOrNull(6))
+                ), cursor.getLong(7))
             }
         }
         records

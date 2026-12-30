@@ -67,15 +67,17 @@ fun FastScrollLazyColumn(
             val trackColor = KintanaGrisTexte.copy(alpha = 0.38f)
             val thumbColor = KintanaOr
             val topPadding = contentPadding.calculateTopPadding()
-            val bottomPadding = contentPadding.calculateBottomPadding()
+            // La piste descend jusqu'au bas réel de l'écran (derrière le mini-lecteur),
+            // sans être raccourcie par la marge de dégagement du bouton aléatoire.
+            val bottomInsetDp = 8.dp
             Canvas(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .fillMaxHeight()
                     .width(26.dp)
-                    .pointerInput(state, lastFirstVisibleIndex, topPadding, bottomPadding) {
+                    .pointerInput(state, lastFirstVisibleIndex, topPadding) {
                         val topInset = topPadding.toPx() + 8.dp.toPx()
-                        val bottomInset = bottomPadding.toPx() + 8.dp.toPx()
+                        val bottomInset = bottomInsetDp.toPx()
                         fun itemAt(y: Float): Int {
                             val trackHeight = (size.height - topInset - bottomInset).coerceAtLeast(1f)
                             val ratio = ((y - topInset) / trackHeight).coerceIn(0f, 1f)
@@ -96,7 +98,7 @@ fun FastScrollLazyColumn(
                     }
             ) {
                 val topInset = topPadding.toPx() + 8.dp.toPx()
-                val bottomInset = bottomPadding.toPx() + 8.dp.toPx()
+                val bottomInset = bottomInsetDp.toPx()
                 val trackHeight = (size.height - topInset - bottomInset).coerceAtLeast(1f)
                 val thumbHeight = (trackHeight * visibleItems / totalItems.coerceAtLeast(1))
                     .coerceIn(32.dp.toPx().coerceAtMost(trackHeight), trackHeight)

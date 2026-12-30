@@ -38,8 +38,8 @@ class QueuePresentationTest {
         )
         assertEquals("Liste de lecture", random.title)
         assertEquals("Lecture aléatoire à partir de : Favoris", random.detail)
-        assertEquals(10, random.candidateCount)
-        assertEquals("10 titres restants", random.source)
+        assertEquals(11, random.candidateCount)
+        assertEquals("11 titres restants", random.source)
 
         val orderedEnd = QueuePresentation.from(
             sourceLabel = "Album",
@@ -51,7 +51,7 @@ class QueuePresentationTest {
         )
         assertEquals("Liste de lecture", orderedEnd.title)
         assertEquals("Lecture dans l'ordre à partir de : Album", orderedEnd.detail)
-        assertEquals(0, orderedEnd.candidateCount)
+        assertEquals(1, orderedEnd.candidateCount)
         assertEquals("Dernier titre de la liste", orderedEnd.source)
     }
 
@@ -87,7 +87,7 @@ class QueuePresentationTest {
             manualQueue = true
         )
         assertEquals("File personnalisée", manual.detail)
-        assertEquals(2, manual.candidateCount)
+        assertEquals(3, manual.candidateCount)
     }
 
     @Test

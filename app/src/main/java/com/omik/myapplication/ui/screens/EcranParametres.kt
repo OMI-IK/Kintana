@@ -34,6 +34,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextButton
 import androidx.compose.animation.animateColorAsState
@@ -118,6 +119,10 @@ fun EcranParametres(
     onDeleteGroqKey: () -> Unit,
     onSaveGeminiKey: (String) -> Unit,
     onDeleteGeminiKey: () -> Unit,
+    llmKeyConfigured: Boolean = false,
+    llmProviderLabel: String? = null,
+    onSaveLlmKey: (String) -> Unit = {},
+    onDeleteLlmKey: () -> Unit = {},
     onRefresh: () -> Unit,
     onBackClick: () -> Unit,
     compteKintanaEmail: String? = null,
@@ -151,6 +156,8 @@ fun EcranParametres(
     var dialogCleGroq by remember { mutableStateOf(false) }
     var cleGroqSaisie by remember { mutableStateOf("") }
     var confirmerSuppressionCleGemini by remember { mutableStateOf(false) }
+    var dialogCleLlm by remember { mutableStateOf(false) }
+    var cleLlmSaisie by remember { mutableStateOf("") }
     var dialogCleGemini by remember { mutableStateOf(false) }
     var cleGeminiSaisie by remember { mutableStateOf("") }
     val scrollState = rememberScrollState()
@@ -244,6 +251,49 @@ fun EcranParametres(
             }
         )
     }
+    if (dialogCleLlm) {
+        AlertDialog(
+            onDismissRequest = {
+                dialogCleLlm = false
+                cleLlmSaisie = ""
+            },
+            title = { Text("Clé API") },
+            text = {
+                Column {
+                    Text(
+                        text = "Collez votre clé : le fournisseur est reconnu automatiquement (OpenRouter, Groq, Claude, Google…), la clé est vérifiée puis conservée chiffrée sur cet appareil.",
+                        color = KintanaGrisTexte,
+                        fontSize = 12.sp
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = cleLlmSaisie,
+                        onValueChange = { cleLlmSaisie = it },
+                        label = { Text("Clé API") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = cleLlmSaisie.isNotBlank(),
+                    onClick = {
+                        onSaveLlmKey(cleLlmSaisie)
+                        cleLlmSaisie = ""
+                        dialogCleLlm = false
+                    }
+                ) { Text("Enregistrer", color = KintanaOr) }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    dialogCleLlm = false
+                    cleLlmSaisie = ""
+                }) { Text("Annuler") }
+            }
+        )
+    }
+
     if (dialogCleGroq) {
         AlertDialog(
             onDismissRequest = {
@@ -627,15 +677,31 @@ fun EcranParametres(
                 fontSize = 11.sp
             )
             Spacer(modifier = Modifier.height(14.dp))
+            Text("Intelligence artificielle (LLM)", color = KintanaBlanc, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = if (llmKeyConfigured) "Clé ${llmProviderLabel ?: ""} active." else "Ajoutez une clé API : fournisseur reconnu automatiquement.",
+                color = KintanaGrisTexte,
+                fontSize = 11.sp
+            )
+            TextButton(onClick = { dialogCleLlm = true }, modifier = Modifier.fillMaxWidth()) {
+                Text(if (llmKeyConfigured) "Remplacer la clé API" else "Ajouter une clé API", color = KintanaOr)
+            }
+            if (llmKeyConfigured) {
+                TextButton(onClick = onDeleteLlmKey, modifier = Modifier.fillMaxWidth()) {
+                    Text("Supprimer la clé API de cet appareil", color = KintanaGrisTexte)
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
             val groqReady = groqKeyConfigured || (groqProxyConfigured && groqAccountSignedIn)
             Text("Groq prioritaire (rapide, facultatif)", color = KintanaBlanc, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = when {
-                    groqKeyConfigured -> "Clé personnelle chiffrée active (appel direct vers Groq, jamais synchronisée)."
-                    groqProxyConfigured && groqAccountSignedIn -> "Proxy KINTANA actif via votre compte connecté (aucune clé à saisir)."
-                    groqProxyConfigured -> "Connectez-vous au Compte KINTANA pour utiliser le proxy Groq, ou saisissez une clé personnelle."
-                    else -> "Ajoutez votre clé GroqCloud pour transcrire et identifier rapidement les morceaux chantés."
+                    groqKeyConfigured -> "Clé Groq active sur cet appareil."
+                    groqProxyConfigured && groqAccountSignedIn -> "Proxy KINTANA actif (aucune clé à saisir)."
+                    groqProxyConfigured -> "Connectez le Compte KINTANA ou ajoutez une clé Groq."
+                    else -> "Transcription et identification rapides des morceaux chantés."
                 },
                 color = KintanaGrisTexte,
                 fontSize = 11.sp
@@ -691,7 +757,7 @@ fun EcranParametres(
             Text("Gemini facultatif (secours)", color = KintanaBlanc, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = if (geminiKeyConfigured) "Une clé personnelle est chiffrée sur cet appareil. Elle n’est jamais synchronisée." else "Ajoutez votre clé personnelle pour activer le secours audio Gemini (ex. instrumentaux).",
+                text = if (geminiKeyConfigured) "Clé Gemini active sur cet appareil." else "Secours audio, par exemple pour les instrumentaux.",
                 color = KintanaGrisTexte,
                 fontSize = 11.sp
             )
@@ -836,6 +902,22 @@ fun EcranParametres(
             Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = strings.aboutLocalDataNote,
+                color = KintanaGrisTexte,
+                fontSize = 11.sp
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "Pour les curieux — IA : une seule clé API suffit (OpenRouter, Groq, Claude, Google, OpenAI). Le fournisseur est reconnu à la clé, puis les modèles sont classés automatiquement (gratuits déclarés d’abord chez OpenRouter, puis les plus capables) et reclassés à chaque appel sur la liste encore disponible : si un modèle disparaît ou ne répond pas, le suivant prend le relais. La transcription audio chantée reste assurée par Whisper chez Groq, et la recherche web n’est demandée qu’aux fournisseurs qui la proposent. La confiance affichée après une identification vient du score AcoustID quand il existe, sinon de l’accord entre sources vérifiables — jamais d’un pourcentage inventé. Aucun détail de fournisseur ni de clé n’apparaît dans les réglages.",
+                color = KintanaGrisTexte,
+                fontSize = 11.sp
+            )
+            Text(
+                text = "File de lecture : le compteur inclut la chanson en cours et baisse à chaque fin. En boucle, le cycle complet reste affiché ; passer en boucle pendant une chanson en fait la première du nouveau cycle.",
+                color = KintanaGrisTexte,
+                fontSize = 11.sp
+            )
+            Text(
+                text = "Licences open source : Chromaprint (AcoustID), voir les notices des bibliothèques embarquées.",
                 color = KintanaGrisTexte,
                 fontSize = 11.sp
             )

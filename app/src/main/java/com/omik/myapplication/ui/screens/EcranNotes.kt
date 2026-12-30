@@ -42,6 +42,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,6 +58,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.omik.myapplication.data.model.HALF_STAR_REVIEW_DELAY_MS
 import com.omik.myapplication.data.model.Song
+import com.omik.myapplication.data.model.Video
+import com.omik.myapplication.ui.components.SongArtwork
 import com.omik.myapplication.data.model.isHalfStarReviewDue
 import com.omik.myapplication.ui.displayArtist
 import com.omik.myapplication.ui.displayTitle
@@ -88,6 +91,10 @@ fun EcranNotes(
     onDeleteSong: (Song) -> Unit,
     onOpenSettings: () -> Unit,
     profilePhotoUri: String? = null,
+    videos: List<Video> = emptyList(),
+    onVideoClick: (Video) -> Unit = {},
+    onEditLyrics: (Song) -> Unit = {},
+    onConvertVideo: (Video) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -108,6 +115,7 @@ fun EcranNotes(
     }
     var afficherDialogueExamen by remember { mutableStateOf(false) }
     var afficherNonNotees by rememberSaveable { mutableStateOf(false) }
+    var sousOngletStudio by rememberSaveable { mutableIntStateOf(0) }
     var filtreDemiEtoiles by rememberSaveable { mutableStateOf<Int?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
@@ -147,6 +155,9 @@ fun EcranNotes(
         }.sortedByDescending { it.rating }
     }
     val nonNotees = remember(songs) { songs.filter { !it.isRated } }
+    val historiqueAudio = remember(songs) {
+        songs.filter { it.lastPlayed > 0L }.sortedByDescending { it.lastPlayed }
+    }
     val repartitionNotes = remember(songs) {
         (10 downTo 1).map { demiEtoiles ->
             demiEtoiles to songs.count { it.demiEtoiles == demiEtoiles }
@@ -169,7 +180,7 @@ fun EcranNotes(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Mes notes",
+                            text = "Studio",
                             fontSize = 28.sp,
                             fontWeight = FontWeight.Bold,
                             color = KintanaBlanc,
@@ -180,6 +191,31 @@ fun EcranNotes(
                             modifier = Modifier.clickable(onClick = onOpenSettings),
                             sizeDp = 44.dp
                         )
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(top = 2.dp, bottom = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf("Notes", "Étoiles", "Paroles", "Historique", "Outils").forEachIndexed { index, label ->
+                            val selected = sousOngletStudio == index
+                            Text(
+                                text = label,
+                                color = if (selected) KintanaNoirFond else KintanaGrisTexte,
+                                fontSize = 12.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                maxLines = 1,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(if (selected) KintanaOr else KintanaNoirSurface)
+                                    .border(1.dp, if (selected) KintanaOr else KintanaNoirBordure, RoundedCornerShape(50))
+                                    .clickable { sousOngletStudio = index }
+                                    .padding(horizontal = 12.dp, vertical = 7.dp)
+                            )
+                        }
                     }
 
                     if (note05Songs.isNotEmpty()) {
@@ -310,6 +346,149 @@ fun EcranNotes(
             },
             content = { bodyModifier ->
                 val bottomListPadding = computeListBottomPadding(LocalKintanaBottomPadding.current)
+                when (sousOngletStudio) {
+                    1 -> {
+                        LazyColumn(
+                            modifier = bodyModifier.background(KintanaFondEcran),
+                            contentPadding = PaddingValues(bottom = bottomListPadding)
+                        ) {
+                            item {
+                                Text(
+                                    text = "Chaque chanson avec son étoile",
+                                    color = KintanaOr, fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                                )
+                            }
+                            items(songs.sortedByDescending { it.rating }, key = { it.id }) { song ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    SongArtwork(uri = song.albumArtUri, modifier = Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)))
+                                    Spacer(Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(song.displayTitle(), color = KintanaBlanc, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(
+                                            listOfNotNull(song.displayArtist(), song.releaseType?.label).joinToString(" · "),
+                                            color = KintanaGrisTexte, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    RatingBar(
+                                        rating = song.rating,
+                                        onRatingChange = { newRating -> changerNoteAvecAnnulation(song, newRating) },
+                                        starSize = 20.dp, activeColor = KintanaOr, inactiveColor = KintanaGrisPiste
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    2 -> {
+                        LazyColumn(
+                            modifier = bodyModifier.background(KintanaFondEcran),
+                            contentPadding = PaddingValues(bottom = bottomListPadding)
+                        ) {
+                            item {
+                                Text(
+                                    text = "Synchronisez ou corrigez les paroles : touchez « Paroles » puis collez le texte ou le format LRC ([mm:ss.xx] ligne).",
+                                    color = KintanaGrisTexte, fontSize = 12.sp,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                                )
+                            }
+                            items(songs.sortedBy { it.displayTitle().lowercase() }, key = { it.id }) { song ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    SongArtwork(uri = song.albumArtUri, modifier = Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)))
+                                    Spacer(Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(song.displayTitle(), color = KintanaBlanc, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(song.displayArtist(), color = KintanaGrisTexte, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    TextButton(onClick = { onEditLyrics(song) }) {
+                                        Text("Paroles", color = KintanaOr, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    3 -> {
+                        LazyColumn(
+                            modifier = bodyModifier.background(KintanaFondEcran),
+                            contentPadding = PaddingValues(bottom = bottomListPadding)
+                        ) {
+                            item {
+                                Text(
+                                    text = "Écoutes récentes (audio)",
+                                    color = KintanaOr, fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                                )
+                            }
+                            if (historiqueAudio.isEmpty()) {
+                                item { Text("Aucune écoute récente.", color = KintanaGrisTexte, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp)) }
+                            }
+                            items(historiqueAudio, key = { it.id }) { song ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().clickable { onSongClick(song) }.padding(horizontal = 16.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    SongArtwork(uri = song.albumArtUri, modifier = Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)))
+                                    Spacer(Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(song.displayTitle(), color = KintanaBlanc, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(song.displayArtist(), color = KintanaGrisTexte, fontSize = 12.sp, maxLines = 1)
+                                    }
+                                    Icon(Icons.Default.PlayArrow, contentDescription = "Relire", tint = KintanaOr, modifier = Modifier.size(20.dp))
+                                }
+                            }
+                            item {
+                                Text(
+                                    text = "Vidéos",
+                                    color = KintanaOr, fontSize = 15.sp, fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                                )
+                            }
+                            if (videos.isEmpty()) {
+                                item { Text("Aucune vidéo.", color = KintanaGrisTexte, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp)) }
+                            }
+                            items(videos, key = { it.id }) { video ->
+                                Text(
+                                    text = video.title,
+                                    color = KintanaBlanc, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.fillMaxWidth().clickable { onVideoClick(video) }.padding(horizontal = 16.dp, vertical = 8.dp)
+                                )
+                            }
+                        }
+                    }
+                    4 -> {
+                        LazyColumn(
+                            modifier = bodyModifier.background(KintanaFondEcran),
+                            contentPadding = PaddingValues(bottom = bottomListPadding)
+                        ) {
+                            item {
+                                Text(
+                                    text = "Convertisseur audio : extrait la piste sonore d’une vidéo vers Musique/KINTANA.",
+                                    color = KintanaGrisTexte, fontSize = 12.sp,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                                )
+                            }
+                            if (videos.isEmpty()) {
+                                item { Text("Aucune vidéo à convertir.", color = KintanaGrisTexte, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp)) }
+                            }
+                            items(videos, key = { it.id }) { video ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(video.title, color = KintanaBlanc, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                    TextButton(onClick = { onConvertVideo(video) }) {
+                                        Text("Convertir", color = KintanaOr, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    else -> {
                 LazyColumn(
                     modifier = bodyModifier.background(KintanaFondEcran),
                     contentPadding = PaddingValues(bottom = bottomListPadding)
@@ -374,6 +553,8 @@ fun EcranNotes(
                                 )
                             }
                         }
+                    }
+                }
                     }
                 }
             }

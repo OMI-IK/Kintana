@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -134,6 +135,7 @@ data class EcranEnCoursActions(
     val onAjouterPlaylist: (Song) -> Unit,
     val onModifierMetadonnees: (Song) -> Unit,
     val onModifierParoles: (Song) -> Unit,
+    val onDouter: (Song) -> Unit = {},
     val onChercherParolesEnLigne: (Song) -> Unit,
     val onEnregistrerParolesEnLigne: (Song) -> Unit,
     val onSetSleepTimer: (Int) -> Unit,
@@ -179,6 +181,7 @@ fun EcranEnCours(
     val onAjouterPlaylist = actions.onAjouterPlaylist
     val onModifierMetadonnees = actions.onModifierMetadonnees
     val onModifierParoles = actions.onModifierParoles
+    val onDouter = actions.onDouter
     val onChercherParolesEnLigne = actions.onChercherParolesEnLigne
     val onEnregistrerParolesEnLigne = actions.onEnregistrerParolesEnLigne
     val onSetSleepTimer = actions.onSetSleepTimer
@@ -196,6 +199,13 @@ fun EcranEnCours(
     var isDragging by remember { mutableStateOf(false) }
     var dragPositionRatio by remember { mutableFloatStateOf(0f) }
     var onglet by remember { mutableIntStateOf(0) } // 0 : Lecture, 1 : Paroles
+    var messageMode by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(messageMode) {
+        if (messageMode != null) {
+            kotlinx.coroutines.delay(1_300L)
+            messageMode = null
+        }
+    }
     var menuOuvert by remember(song.id) { mutableStateOf(false) }
     var sleepTimerDialogOpen by remember { mutableStateOf(false) }
     var customTimerMinutes by remember { mutableStateOf("20") }
@@ -268,6 +278,7 @@ fun EcranEnCours(
                     onAjouterPlaylist = { onAjouterPlaylist(song) },
                     onModifierMetadonnees = { onModifierMetadonnees(song) },
                     onParoles = null,
+                    onDouter = { onDouter(song) },
                     onEqualizer = { equalizerDialogOpen = true },
                     onClasser = { classificationDialogOpen = true },
                     onMinuteurSommeil = { sleepTimerDialogOpen = true },
@@ -358,6 +369,44 @@ fun EcranEnCours(
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Medium
             )
+
+            // Aperçu des paroles synchronisées uniquement : un appui ouvre l'onglet Paroles.
+            val parolesDispo = paroles as? LyricsUiState.Disponible
+            if (parolesDispo != null && parolesDispo.synchronisees && parolesDispo.lignes.isNotEmpty()) {
+                val idxActif = parolesDispo.lignes.indexOfLast { it.timeMs >= 0 && it.timeMs <= currentPositionMs }
+                    .takeIf { it >= 0 } ?: 0
+                Spacer(modifier = Modifier.height(12.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(KintanaNoirSurface)
+                        .border(1.dp, KintanaNoirBordure, RoundedCornerShape(14.dp))
+                        .clickable { onglet = 1 }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    if (idxActif > 0) {
+                        Text(
+                            text = parolesDispo.lignes[idxActif - 1].text,
+                            color = KintanaGrisTexte, fontSize = 12.sp, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center
+                        )
+                    }
+                    Text(
+                        text = parolesDispo.lignes[idxActif].text,
+                        color = KintanaOr, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center
+                    )
+                    if (idxActif < parolesDispo.lignes.lastIndex) {
+                        Text(
+                            text = parolesDispo.lignes[idxActif + 1].text,
+                            color = KintanaGrisTexte, fontSize = 12.sp, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            }
         } else {
             Spacer(modifier = Modifier.height(14.dp))
             PanneauParoles(
@@ -437,12 +486,7 @@ fun EcranEnCours(
                                     onClick = {
                                         val suivant = modeCombine.next()
                                         onPlaybackCycleModeChange(suivant)
-                                        coroutineScope.launch {
-                                            snackbarHostState.showSnackbar(
-                                                suivant.label,
-                                                duration = SnackbarDuration.Short
-                                            )
-                                        }
+                                        messageMode = suivant.label
                                     },
                                     onLongClick = { menuModeOuvert = true }
                                 ),
@@ -499,12 +543,7 @@ fun EcranEnCours(
                                     onClick = {
                                         menuModeOuvert = false
                                         onPlaybackCycleModeChange(option)
-                                        coroutineScope.launch {
-                                            snackbarHostState.showSnackbar(
-                                                option.label,
-                                                duration = SnackbarDuration.Short
-                                            )
-                                        }
+                                        messageMode = option.label
                                     }
                                 )
                             }
@@ -595,20 +634,28 @@ fun EcranEnCours(
                             }
                         }
                     }
-                    Text(
-                        text = if (tiragePondereActif) "Tirage" else "File",
-                        color = if (nombreFile > 0) KintanaOr else KintanaGrisTexte,
-                        fontSize = 9.sp,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.align(Alignment.BottomCenter)
-                    )
+                    // Logo seul, sans le mot « Tirage »/« File » : le compteur suffit.
                 }
             }
         }
 
         Spacer(modifier = Modifier.height(28.dp))
         }
+        }
+
+        messageMode?.let { message ->
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 96.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(KintanaNoirSurfaceElevee)
+                    .border(1.dp, KintanaOr, RoundedCornerShape(50))
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+            ) {
+                Text(text = message, color = KintanaBlanc, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            }
         }
 
         SnackbarHost(
@@ -813,9 +860,9 @@ private fun PanneauParoles(
                 val listState = rememberLazyListState()
 
                 LaunchedEffect(indexCourant) {
-                    if (indexCourant >= 0) {
-                        listState.animateScrollToItem(indexCourant)
-                    }
+                    // La ligne active se place au milieu de la hauteur du cadre :
+                    // les paddings de contenu laissent la place aux lignes passées au-dessus.
+                    listState.animateScrollToItem(indexCourant.coerceAtLeast(0))
                 }
 
                 val strings = LocalKintanaStrings.current
@@ -886,6 +933,7 @@ private fun PanneauParoles(
 
                 LazyColumn(
                     state = listState,
+                    contentPadding = PaddingValues(top = 120.dp, bottom = 120.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)

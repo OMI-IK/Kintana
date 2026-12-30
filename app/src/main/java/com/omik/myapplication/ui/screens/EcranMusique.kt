@@ -411,12 +411,12 @@ fun EcranMusique(
             ) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(
-                    modifier = Modifier.fillMaxWidth().height(56.dp),
+                    modifier = Modifier.fillMaxWidth().height(46.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = "Musique",
-                        fontSize = 30.sp,
+                        fontSize = 28.sp,
                         fontWeight = FontWeight.Bold,
                         color = KintanaBlanc,
                         maxLines = 1,
@@ -428,11 +428,11 @@ fun EcranMusique(
                         sizeDp = 44.dp
                     )
                 }
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(6.dp))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp)
+                        .height(40.dp)
                         .clip(RoundedCornerShape(24.dp))
                         .background(KintanaNoirSurface)
                         .border(1.dp, KintanaNoirBordure, RoundedCornerShape(24.dp))
@@ -472,6 +472,80 @@ fun EcranMusique(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f).clickable { searchOpen = true }
                         )
+                    }
+                    if (sectionSelectionnable && groupe == null && playlistSelectionnee == null) {
+                        IconButton(
+                            onClick = { onViewModeChange(if (viewMode == MediaViewMode.LISTE) MediaViewMode.GRILLE else MediaViewMode.LISTE) },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (viewMode == MediaViewMode.LISTE) Icons.Default.GridView else Icons.Default.ViewList,
+                                contentDescription = if (viewMode == MediaViewMode.LISTE) "Afficher en grille" else "Afficher en liste",
+                                tint = KintanaGrisTexte
+                            )
+                        }
+                    }
+                    if (selectedSubTab != 4 && groupe == null && playlistSelectionnee == null) {
+                        Box {
+                            IconButton(onClick = { menuTriOuvert = true }, modifier = Modifier.size(36.dp)) {
+                                Icon(
+                                    imageVector = Icons.Default.FilterAlt,
+                                    contentDescription = "Tri et filtres",
+                                    tint = if (filtreEtoiles != null) KintanaOr else KintanaGrisTexte
+                                )
+                            }
+                            DropdownMenu(expanded = menuTriOuvert, onDismissRequest = { menuTriOuvert = false }) {
+                                Text("Trier par :", color = KintanaGrisTexte, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                                DropdownMenuItem(
+                                    text = { Text("Récent") },
+                                    trailingIcon = { if (sortOrder == MediaSortOrder.DATE_RECENTE) Icon(Icons.Default.Check, null, tint = KintanaOr) },
+                                    onClick = { onSortOrderChange(MediaSortOrder.DATE_RECENTE); menuTriOuvert = false }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Titre (A-Z)") },
+                                    trailingIcon = { if (sortOrder == MediaSortOrder.NOM_A_Z) Icon(Icons.Default.Check, null, tint = KintanaOr) },
+                                    onClick = { onSortOrderChange(MediaSortOrder.NOM_A_Z); menuTriOuvert = false }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Artiste (A-Z)") },
+                                    trailingIcon = { if (sortOrder == MediaSortOrder.ARTISTE_A_Z) Icon(Icons.Default.Check, null, tint = KintanaOr) },
+                                    onClick = { onSortOrderChange(MediaSortOrder.ARTISTE_A_Z); menuTriOuvert = false }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Durée") },
+                                    trailingIcon = { if (sortOrder == MediaSortOrder.DUREE) Icon(Icons.Default.Check, null, tint = KintanaOr) },
+                                    onClick = { onSortOrderChange(MediaSortOrder.DUREE); menuTriOuvert = false }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Album") },
+                                    trailingIcon = { if (sortOrder == MediaSortOrder.ALBUM) Icon(Icons.Default.Check, null, tint = KintanaOr) },
+                                    onClick = { onSortOrderChange(MediaSortOrder.ALBUM); menuTriOuvert = false }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Titre (Z-A)") },
+                                    trailingIcon = { if (sortOrder == MediaSortOrder.NOM_Z_A) Icon(Icons.Default.Check, null, tint = KintanaOr) },
+                                    onClick = { onSortOrderChange(MediaSortOrder.NOM_Z_A); menuTriOuvert = false }
+                                )
+                                Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp).height(1.dp).background(KintanaNoirBordure))
+                                DropdownMenuItem(
+                                    text = { Text("Filtrer par étoiles…") },
+                                    trailingIcon = { if (filtreEtoiles != null) Icon(Icons.Default.Check, null, tint = KintanaOr) },
+                                    onClick = { menuTriOuvert = false; dialogueFiltreEtoiles = true }
+                                )
+                                if (filtreEtoiles != null) {
+                                    DropdownMenuItem(
+                                        text = { Text("Effacer le filtre d’étoiles") },
+                                        onClick = { filtreEtoiles = null; menuTriOuvert = false }
+                                    )
+                                }
+                                Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp).height(1.dp).background(KintanaNoirBordure))
+                                DropdownMenuItem(
+                                    text = { Text("Actualiser la bibliothèque") },
+                                    trailingIcon = { Icon(Icons.Default.Refresh, null) },
+                                    onClick = { menuTriOuvert = false; onRefresh() }
+                                )
+                            }
+                        }
                     }
                 }
                 Spacer(modifier = Modifier.height(6.dp))
@@ -515,9 +589,9 @@ fun EcranMusique(
                     // Sur écran compact (≤ 360 dp), réduire les onglets pour que « Genres »
                     // reste visible sans devoir faire défiler la rangée.
                     val ongletsCompact = maxWidth < 380.dp
-                    val margeOnglet = if (ongletsCompact) 6.dp else 12.dp
-                    val tailleOnglet = if (ongletsCompact) 12.sp else 14.sp
-                    val tailleAction = if (ongletsCompact) 36.dp else 40.dp
+                    val margeOnglet = if (ongletsCompact) 5.dp else 10.dp
+                    val tailleOnglet = if (ongletsCompact) 11.sp else 13.sp
+                    val tailleAction = 36.dp
                     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Row(
                         modifier = Modifier.weight(1f).horizontalScroll(rememberScrollState()).heightIn(min = 44.dp),
@@ -601,80 +675,6 @@ fun EcranMusique(
                         .background(Color.Transparent)
                 )
             }
-                    }
-                    if (sectionSelectionnable && groupe == null && playlistSelectionnee == null) {
-                        IconButton(
-                            onClick = { onViewModeChange(if (viewMode == MediaViewMode.LISTE) MediaViewMode.GRILLE else MediaViewMode.LISTE) },
-                            modifier = Modifier.size(tailleAction)
-                        ) {
-                            Icon(
-                                imageVector = if (viewMode == MediaViewMode.LISTE) Icons.Default.GridView else Icons.Default.ViewList,
-                                contentDescription = if (viewMode == MediaViewMode.LISTE) "Afficher en grille" else "Afficher en liste",
-                                tint = KintanaGrisTexte
-                            )
-                        }
-                    }
-                    if (selectedSubTab != 4 && groupe == null && playlistSelectionnee == null) {
-                        Box {
-                            IconButton(onClick = { menuTriOuvert = true }, modifier = Modifier.size(tailleAction)) {
-                                Icon(
-                                    imageVector = Icons.Default.FilterAlt,
-                                    contentDescription = "Tri et filtres",
-                                    tint = if (filtreEtoiles != null) KintanaOr else KintanaGrisTexte
-                                )
-                            }
-                            DropdownMenu(expanded = menuTriOuvert, onDismissRequest = { menuTriOuvert = false }) {
-                                Text("Trier par :", color = KintanaGrisTexte, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-                                DropdownMenuItem(
-                                    text = { Text("Récent") },
-                                    trailingIcon = { if (sortOrder == MediaSortOrder.DATE_RECENTE) Icon(Icons.Default.Check, null, tint = KintanaOr) },
-                                    onClick = { onSortOrderChange(MediaSortOrder.DATE_RECENTE); menuTriOuvert = false }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Titre (A-Z)") },
-                                    trailingIcon = { if (sortOrder == MediaSortOrder.NOM_A_Z) Icon(Icons.Default.Check, null, tint = KintanaOr) },
-                                    onClick = { onSortOrderChange(MediaSortOrder.NOM_A_Z); menuTriOuvert = false }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Artiste (A-Z)") },
-                                    trailingIcon = { if (sortOrder == MediaSortOrder.ARTISTE_A_Z) Icon(Icons.Default.Check, null, tint = KintanaOr) },
-                                    onClick = { onSortOrderChange(MediaSortOrder.ARTISTE_A_Z); menuTriOuvert = false }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Durée") },
-                                    trailingIcon = { if (sortOrder == MediaSortOrder.DUREE) Icon(Icons.Default.Check, null, tint = KintanaOr) },
-                                    onClick = { onSortOrderChange(MediaSortOrder.DUREE); menuTriOuvert = false }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Album") },
-                                    trailingIcon = { if (sortOrder == MediaSortOrder.ALBUM) Icon(Icons.Default.Check, null, tint = KintanaOr) },
-                                    onClick = { onSortOrderChange(MediaSortOrder.ALBUM); menuTriOuvert = false }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Titre (Z-A)") },
-                                    trailingIcon = { if (sortOrder == MediaSortOrder.NOM_Z_A) Icon(Icons.Default.Check, null, tint = KintanaOr) },
-                                    onClick = { onSortOrderChange(MediaSortOrder.NOM_Z_A); menuTriOuvert = false }
-                                )
-                                Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp).height(1.dp).background(KintanaNoirBordure))
-                                DropdownMenuItem(
-                                    text = { Text("Filtrer par étoiles…") },
-                                    trailingIcon = { if (filtreEtoiles != null) Icon(Icons.Default.Check, null, tint = KintanaOr) },
-                                    onClick = { menuTriOuvert = false; dialogueFiltreEtoiles = true }
-                                )
-                                if (filtreEtoiles != null) {
-                                    DropdownMenuItem(
-                                        text = { Text("Effacer le filtre d’étoiles") },
-                                        onClick = { filtreEtoiles = null; menuTriOuvert = false }
-                                    )
-                                }
-                                Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp).height(1.dp).background(KintanaNoirBordure))
-                                DropdownMenuItem(
-                                    text = { Text("Actualiser la bibliothèque") },
-                                    trailingIcon = { Icon(Icons.Default.Refresh, null) },
-                                    onClick = { menuTriOuvert = false; onRefresh() }
-                                )
-                            }
-                        }
                     }
                 }
                 }

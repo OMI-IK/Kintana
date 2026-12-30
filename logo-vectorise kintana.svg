@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000" role="img" aria-labelledby="title desc">
+  <title id="title">Logo bouton lecture circulaire</title>
+  <desc id="desc">Emblème circulaire bleu nuit et cyan avec un bouton lecture jaune au centre.</desc>
+  <defs>
+    <linearGradient id="cyanRing" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#00e9ec"/>
+      <stop offset="0.56" stop-color="#00d8ed"/>
+      <stop offset="1" stop-color="#00b8ef"/>
+    </linearGradient>
+    <linearGradient id="goldButton" x1="0.18" y1="0" x2="0.82" y2="1">
+      <stop offset="0" stop-color="#ffe523"/>
+      <stop offset="0.55" stop-color="#ffc900"/>
+      <stop offset="1" stop-color="#ff9e00"/>
+    </linearGradient>
+    <linearGradient id="edgeGlow" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#8ffff5"/>
+      <stop offset="0.5" stop-color="#39e6f3"/>
+      <stop offset="1" stop-color="#00bde8"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Outer midnight disc -->
+  <circle cx="500" cy="500" r="422" fill="#03091f"/>
+  <!-- Broad luminous cyan ring -->
+  <circle cx="500" cy="500" r="370" fill="url(#cyanRing)"/>
+  <circle cx="500" cy="500" r="365" fill="none" stroke="url(#edgeGlow)" stroke-width="5" opacity="0.9"/>
+  <circle cx="500" cy="500" r="305" fill="#03091f"/>
+
+  <!-- Fine concentric blue rings -->
+  <circle cx="500" cy="500" r="247" fill="none" stroke="#0875bd" stroke-width="7" opacity="0.82"/>
+  <circle cx="500" cy="500" r="187" fill="none" stroke="#11618f" stroke-width="7" opacity="0.78"/>
+
+  <!-- Play button -->
+  <circle cx="500" cy="500" r="129" fill="url(#goldButton)"/>
+  <circle cx="500" cy="500" r="126" fill="none" stroke="#ffe954" stroke-width="4" opacity="0.9"/>
+  <path d="M 467 438
+           Q 467 425 479 432
+           L 578 489
+           Q 594 499 578 510
+           L 479 568
+           Q 467 575 467 562 Z"
+        fill="#03091f"/>
+</svg>
