@@ -793,7 +793,8 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
                 Column(
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    if (currentSong != null && !isNowPlayingExpanded) {
+                    val chansonMiniLecteur = currentSong
+                    if (chansonMiniLecteur != null && !isNowPlayingExpanded) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -808,10 +809,10 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
                                 .padding(horizontal = 16.dp, vertical = 6.dp)
                         ) {
                             MiniPlayerBar(
-                                song = currentSong!!,
+                                song = chansonMiniLecteur,
                                 isPlaying = isPlaying,
                                 onPlayPauseClick = { viewModel.togglePlayPause() },
-                                onRatingChange = { rating -> viewModel.setRating(currentSong!!.id, rating) },
+                                onRatingChange = { rating -> viewModel.setRating(chansonMiniLecteur.id, rating) },
                                 onClick = { viewModel.setNowPlayingExpanded(true) }
                             )
                         }

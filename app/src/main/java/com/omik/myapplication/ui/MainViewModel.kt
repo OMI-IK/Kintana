@@ -166,6 +166,8 @@ private data class IdentifiedMetadataWriteOutcome(
     val renameRequested: Boolean = false
 )
 
+private const val SYNC_TIMEOUT_MS = 90_000L
+
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -272,14 +274,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             publierMessageSynchro("Connectez le compte KINTANA pour synchroniser.")
             return
         }
+        // Hors ligne, les écritures Firestore resteraient en attente indéfiniment
+        // (bouton bloqué sur « Synchronisation en cours » et relances réseau en boucle).
+        if (!networkPolicy.hasAllowedNetwork()) {
+            _messageSynchro.value = "Hors ligne : la synchronisation se fera dès qu’une connexion réseau autorisée sera disponible. Les données locales restent intactes."
+            return
+        }
         if (_synchronisationEnCours.value) return
         _synchronisationEnCours.value = true
         viewModelScope.launch {
             try {
-                val result = firestoreSync.sync(uid, _songs.value, preferences.partageCommunauteActif.value)
+                val result = withTimeoutOrNull(SYNC_TIMEOUT_MS) {
+                    firestoreSync.sync(uid, _songs.value, preferences.partageCommunauteActif.value)
+                }
+                if (result == null) {
+                    publierMessageSynchro("La synchronisation n’a pas abouti à temps. Vérifiez la connexion puis réessayez. Les données locales restent intactes.")
+                    return@launch
+                }
                 if (result.ok) {
                     preferences.setDerniereSynchroMs(System.currentTimeMillis())
-                    val recs = firestoreSync.recommandationsCommunautaires(uid, _songs.value)
+                    val recs = withTimeoutOrNull(SYNC_TIMEOUT_MS) {
+                        firestoreSync.recommandationsCommunautaires(uid, _songs.value)
+                    }.orEmpty()
                     if (recs.isNotEmpty()) {
                         _recommandationsCommunaute.value = recs
                         preferences.saveCommunityRecIdsCache(recs.map { it.id }, currentDayKey())
@@ -689,9 +705,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 val uid = cloudUid
                 if (uid != null && preferences.cloudSyncActif.value && preferences.getCommunityRecDay() != today) {
-                    val recs = runCatching {
-                        firestoreSync.recommandationsCommunautaires(uid, _songs.value)
-                    }.getOrDefault(emptyList())
+                    val recs = withTimeoutOrNull(SYNC_TIMEOUT_MS) {
+                        runCatching {
+                            firestoreSync.recommandationsCommunautaires(uid, _songs.value)
+                        }.getOrDefault(emptyList())
+                    }.orEmpty()
                     if (recs.isNotEmpty()) {
                         _recommandationsCommunaute.value = recs
                         preferences.saveCommunityRecIdsCache(recs.map { it.id }, today)
@@ -2528,17 +2546,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch(Dispatchers.IO) {
             db.setRating(songId, rating, timestampMs)
+            // Mise à jour immédiate de l'interface, sans attendre le réseau.
+            withContext(Dispatchers.Main) { appliquerNoteEnMemoire(songId, rating, timestampMs) }
             // Synchro immédiate de la note si le cloud est activé (échec silencieux : la synchro complète rattrapera).
             val uid = cloudUid
-            if (uid != null && preferences.cloudSyncActif.value) {
+            if (uid != null && preferences.cloudSyncActif.value && networkPolicy.hasAllowedNetwork()) {
                 val song = _songs.value.firstOrNull { it.id == songId }
                 if (song != null) {
                     runCatching {
-                        firestoreSync.pushRating(uid, song, rating, timestampMs, preferences.partageCommunauteActif.value)
+                        withTimeoutOrNull(20_000L) {
+                            firestoreSync.pushRating(uid, song, rating, timestampMs, preferences.partageCommunauteActif.value)
+                        }
                     }
                 }
             }
-            withContext(Dispatchers.Main) { appliquerNoteEnMemoire(songId, rating, timestampMs) }
         }
     }
 

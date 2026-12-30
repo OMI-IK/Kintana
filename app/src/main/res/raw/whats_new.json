@@ -1,27 +1,22 @@
 {
-  "version": "1.4.20",
-  "title": "Nouveautés KINTANA 1.4.20",
-  "subtitle": "Compte KINTANA, sauvegarde Firestore facultative et assistant de démarrage unique.",
+  "version": "1.4.24",
+  "title": "Nouveautés KINTANA 1.4.24",
+  "subtitle": "Synchronisation hors ligne fiable, notes immédiates et interface plus robuste.",
   "items": [
     {
-      "emoji": "👋",
-      "title": "Assistant de démarrage",
-      "text": "Un écran unique explique le compte KINTANA, les données envoyées à Firestore si vous activez la synchronisation, et les accords à donner. Il s’affiche une seule fois après cette mise à jour ; vous pouvez le revoir dans Réglages."
+      "emoji": "📶",
+      "title": "Synchronisation hors ligne fiabilisée",
+      "text": "Sans réseau autorisé, la synchronisation s’arrête proprement avec un message clair au lieu de rester bloquée sur « Synchronisation en cours ». Dès qu’une connexion est disponible, vous pouvez relancer la sauvegarde depuis Réglages."
     },
     {
-      "emoji": "☁️",
-      "title": "Sauvegarde Firestore facultative",
-      "text": "Google Drive est retiré. Avec un compte KINTANA et votre accord, vos notes, écoutes, playlists, paroles, métadonnées corrigées, catégories et préférences sont sauvegardées dans Firestore et restaurées sur vos autres appareils. Sans compte, tout reste local et fonctionne hors ligne."
+      "emoji": "⭐",
+      "title": "Notes mises à jour instantanément",
+      "text": "Toucher une étoile met désormais l’interface à jour immédiatement, même hors ligne ou avec une connexion lente ; l’envoi vers Firestore se fait ensuite sans bloquer l’écran."
     },
     {
-      "emoji": "🎧",
-      "title": "Aimé par la famille",
-      "text": "Si vous acceptez de partager uniquement vos notes et les titres/artistes, KINTANA calcule sur l’appareil des recommandations communes et les affiche sur l’accueil. Ni e-mails ni paroles ne sont partagés."
-    },
-    {
-      "emoji": "✉️",
-      "title": "Vérification d’e-mail corrigée",
-      "text": "L’envoi du lien de vérification est confirmé ou son erreur affichée, avec bouton « Renvoyer ». Après le clic sur le lien, « Actualiser le compte » recharge le profil et le jeton."
+      "emoji": "🎵",
+      "title": "Mini-lecteur plus sûr",
+      "text": "Le mini-lecteur et sa notation sont sécurisés lorsque le morceau courant change ou s’arrête."
     }
   ]
 }
