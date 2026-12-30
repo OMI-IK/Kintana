@@ -1,27 +1,17 @@
 {
-  "version": "1.4.26",
-  "title": "Nouveautés KINTANA 1.4.26",
-  "subtitle": "Vrai convertisseur MP3, synchro des paroles pas à pas et historique audio/vidéo réel.",
+  "version": "1.4.27",
+  "title": "Nouveautés KINTANA 1.4.27",
+  "subtitle": "Correctifs d'interface sur la synchro des paroles et le Studio.",
   "items": [
     {
-      "emoji": "🎵",
-      "title": "Convertisseur MP3 (LAME)",
-      "text": "Studio → Outils convertit désormais l'audio d'une vidéo en vrai fichier .mp3 (192 kbit/s, tags ID3) grâce à l'encodeur LAME embarqué (jump3r, LGPL), enregistré dans Musique/KINTANA."
-    },
-    {
       "emoji": "🎙️",
-      "title": "Synchro des paroles pas à pas",
-      "text": "L'éditeur de paroles propose un mode « Synchro pas à pas » : écoutez le morceau et horodatez chaque ligne au bon moment, avec lecture/pause, recul et sélection de ligne. La sauvegarde produit un LRC relu par le lecteur."
+      "title": "Synchro pas à pas corrigée",
+      "text": "Le bouton « Horodater » est désormais toujours visible au-dessus de la liste des lignes, et le panneau de synchronisation défile proprement sur les petits écrans : plus aucun contrôle coupé ou superposé."
     },
     {
       "emoji": "🕘",
-      "title": "Historique de lecture réel",
-      "text": "L'onglet Historique de Studio réunit les écoutes audio et les vidéos réellement regardées, datées, avec reprise et barre de progression ; touchez un élément pour le relire."
-    },
-    {
-      "emoji": "📄",
-      "title": "Licences open source",
-      "text": "À propos → Licences open source détaille Chromaprint et jump3r (auteurs, copyright, liens vers le code source, texte intégral LGPL 2.1) et explique comment remplacer les bibliothèques."
+      "title": "Studio : en-tête nettoyé",
+      "text": "Les filtres de notation (« Toutes », « Non notés », « Répartition des notes ») n'apparaissent plus dans l'en-tête des onglets Paroles, Historique et Outils."
     }
   ]
 }

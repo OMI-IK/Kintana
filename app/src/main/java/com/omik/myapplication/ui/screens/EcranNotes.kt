@@ -279,6 +279,7 @@ fun EcranNotes(
                         }
                     }
 
+                    if (sousOngletStudio == 0) {
                     if (note05Songs.isNotEmpty()) {
                         Row(
                             modifier = Modifier
@@ -402,6 +403,7 @@ fun EcranNotes(
                                 )
                             }
                         }
+                    }
                     }
                 }
             },

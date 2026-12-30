@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -19,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Description
@@ -200,7 +202,13 @@ fun LyricsEditDialog(
                             .padding(top = 8.dp)
                     )
                 } else {
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 420.dp)
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        Spacer(modifier = Modifier.height(10.dp))
                     if (lignes.isEmpty()) {
                         Text(
                             text = "Ajoutez d'abord le texte des paroles dans « Texte / LRC », puis revenez ici pour horodater chaque ligne pendant l'écoute.",
@@ -290,11 +298,32 @@ fun LyricsEditDialog(
                             )
                         }
 
+                        Button(
+                            onClick = { horodater(selectedIndex, avanceAuto) },
+                            enabled = estChansonCourante && ligneCourante != null,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = KintanaOr,
+                                contentColor = KintanaNoirFond
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.Schedule, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Horodater à ${formatTempsParoles(positionMs)}",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+
                         LazyColumn(
                             state = listState,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(168.dp)
+                                .height(150.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(KintanaNoirFond)
                                 .border(1.dp, KintanaNoirBordure, RoundedCornerShape(12.dp)),
@@ -357,26 +386,6 @@ fun LyricsEditDialog(
                         }
                         Spacer(modifier = Modifier.height(6.dp))
 
-                        Button(
-                            onClick = { horodater(selectedIndex, avanceAuto) },
-                            enabled = estChansonCourante && ligneCourante != null,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = KintanaOr,
-                                contentColor = KintanaNoirFond
-                            ),
-                            shape = RoundedCornerShape(14.dp),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Icon(Icons.Default.Schedule, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "Horodater à ${formatTempsParoles(positionMs)}",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp
-                            )
-                        }
-
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
@@ -418,6 +427,7 @@ fun LyricsEditDialog(
                             textAlign = TextAlign.Start,
                             modifier = Modifier.padding(top = 2.dp)
                         )
+                    }
                     }
                 }
             }
