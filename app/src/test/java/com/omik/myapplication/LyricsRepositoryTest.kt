@@ -1,6 +1,7 @@
 package com.omik.myapplication
 
 import com.omik.myapplication.data.lyrics.LyricsRepository
+import com.omik.myapplication.data.model.LyricsLine
 import com.omik.myapplication.data.model.LyricsUiState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -59,5 +60,50 @@ class LyricsRepositoryTest {
         assertFalse(LyricsRepository.contientHorodatagesLrc("Paroles en texte brut sans timing"))
         assertFalse(LyricsRepository.contientHorodatagesLrc(null))
         assertFalse(LyricsRepository.contientHorodatagesLrc("   "))
+    }
+
+    @Test
+    fun lignesEditionIgnoreLesMetadonneesEtConserveLOrdre() {
+        val contenu = """
+            [ar:Artiste]
+            [ti:Titre]
+            [00:02.00]Première ligne
+            Ligne sans temps
+            [01:05.25]Dernière ligne
+        """.trimIndent()
+
+        val lignes = LyricsRepository.lignesEdition(contenu)
+
+        assertEquals(listOf("Première ligne", "Ligne sans temps", "Dernière ligne"), lignes.map { it.text })
+        assertEquals(listOf(2_000L, -1L, 65_250L), lignes.map { it.timeMs })
+        assertTrue(LyricsRepository.lignesEdition(null).isEmpty())
+    }
+
+    @Test
+    fun formaterLrcEcritLesHorodatagesEtLaisseLeTexteBrut() {
+        val lignes = listOf(
+            LyricsLine(timeMs = 2_000L, text = "Première ligne"),
+            LyricsLine(timeMs = -1L, text = "Sans temps"),
+            LyricsLine(timeMs = 65_250L, text = "Dernière ligne"),
+            LyricsLine(timeMs = 70_000L, text = "   ")
+        )
+
+        val lrc = LyricsRepository.formaterLrc(lignes)
+
+        assertEquals(
+            "[00:02.00] Première ligne\nSans temps\n[01:05.25] Dernière ligne",
+            lrc
+        )
+        val relu = LyricsRepository.analyser(lrc, LyricsUiState.Source.MANUELLE) as LyricsUiState.Disponible
+        assertTrue(relu.synchronisees)
+        assertEquals(listOf("Sans temps", "Première ligne", "Dernière ligne"), relu.lignes.map { it.text })
+    }
+
+    @Test
+    fun formaterTempsLrcArronditALaCentisecondeInferieure() {
+        assertEquals("00:00.00", LyricsRepository.formaterTempsLrc(0L))
+        assertEquals("00:02.99", LyricsRepository.formaterTempsLrc(2_999L))
+        assertEquals("01:05.25", LyricsRepository.formaterTempsLrc(65_250L))
+        assertEquals("00:00.00", LyricsRepository.formaterTempsLrc(-500L))
     }
 }

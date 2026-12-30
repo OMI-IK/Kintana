@@ -26,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -59,6 +60,8 @@ import androidx.compose.ui.unit.sp
 import com.omik.myapplication.data.model.HALF_STAR_REVIEW_DELAY_MS
 import com.omik.myapplication.data.model.Song
 import com.omik.myapplication.data.model.Video
+import com.omik.myapplication.data.video.VideoProgress
+import com.omik.myapplication.data.video.videoProgressFraction
 import com.omik.myapplication.ui.components.SongArtwork
 import com.omik.myapplication.data.model.isHalfStarReviewDue
 import com.omik.myapplication.ui.displayArtist
@@ -78,9 +81,47 @@ import com.omik.myapplication.ui.theme.KintanaNoirSurface
 import com.omik.myapplication.ui.theme.KintanaNoirSurfaceElevee
 import com.omik.myapplication.ui.theme.KintanaOr
 import com.omik.myapplication.ui.theme.KintanaRougeSuppression
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+private sealed interface EntreeHistorique {
+    val horodatage: Long
+    val titre: String
+    data class Audio(val song: Song, override val horodatage: Long) : EntreeHistorique {
+        override val titre: String get() = song.displayTitle()
+    }
+    data class VideoEntree(
+        val video: Video,
+        override val horodatage: Long,
+        val progression: VideoProgress?
+    ) : EntreeHistorique {
+        override val titre: String get() = video.title
+    }
+}
+
+private fun formatHistoriqueDate(horodatage: Long): String {
+    if (horodatage <= 0L) return "date inconnue"
+    val maintenant = Calendar.getInstance()
+    val moment = Calendar.getInstance().apply { timeInMillis = horodatage }
+    val memeJour = maintenant.get(Calendar.YEAR) == moment.get(Calendar.YEAR) &&
+        maintenant.get(Calendar.DAY_OF_YEAR) == moment.get(Calendar.DAY_OF_YEAR)
+    val memeAnnee = maintenant.get(Calendar.YEAR) == moment.get(Calendar.YEAR)
+    return when {
+        memeJour -> "aujourd'hui " + SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(horodatage))
+        memeAnnee -> SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(Date(horodatage))
+        else -> SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()).format(Date(horodatage))
+    }
+}
+
+private fun formatHistoriqueDuree(ms: Long): String {
+    val total = (ms / 1000L).coerceAtLeast(0L)
+    return String.format(Locale.US, "%d:%02d", total / 60L, total % 60L)
+}
 
 @Composable
 fun EcranNotes(
@@ -92,6 +133,9 @@ fun EcranNotes(
     onOpenSettings: () -> Unit,
     profilePhotoUri: String? = null,
     videos: List<Video> = emptyList(),
+    recentVideoIds: List<Long> = emptyList(),
+    videoOpenedAt: Map<Long, Long> = emptyMap(),
+    videoResumes: List<VideoProgress> = emptyList(),
     onVideoClick: (Video) -> Unit = {},
     onEditLyrics: (Song) -> Unit = {},
     onConvertVideo: (Video) -> Unit = {},
@@ -157,6 +201,23 @@ fun EcranNotes(
     val nonNotees = remember(songs) { songs.filter { !it.isRated } }
     val historiqueAudio = remember(songs) {
         songs.filter { it.lastPlayed > 0L }.sortedByDescending { it.lastPlayed }
+    }
+    val entreesHistorique = remember(songs, videos, recentVideoIds, videoOpenedAt, videoResumes) {
+        val progressionParVideo = videoResumes.associateBy { it.videoId }
+        val videosParId = videos.associateBy { it.id }
+        val videosLues = recentVideoIds.mapNotNull { id ->
+            val video = videosParId[id] ?: return@mapNotNull null
+            val progression = progressionParVideo[id]
+            val date = videoOpenedAt[id]?.takeIf { it > 0L }
+                ?: progression?.updatedAt?.takeIf { it > 0L }
+                ?: 0L
+            EntreeHistorique.VideoEntree(video, date, progression)
+        }
+        val audio = songs.filter { it.lastPlayed > 0L }
+            .map { EntreeHistorique.Audio(it, it.lastPlayed) }
+        (audio + videosLues).sortedWith(
+            compareByDescending<EntreeHistorique> { it.horodatage }.thenBy { it.titre.lowercase(Locale.ROOT) }
+        )
     }
     val repartitionNotes = remember(songs) {
         (10 downTo 1).map { demiEtoiles ->
@@ -389,7 +450,7 @@ fun EcranNotes(
                         ) {
                             item {
                                 Text(
-                                    text = "Synchronisez ou corrigez les paroles : touchez « Paroles » puis collez le texte ou le format LRC ([mm:ss.xx] ligne).",
+                                    text = "Synchronisez ou corrigez les paroles : touchez « Paroles » pour coller le texte/LRC ou caler chaque ligne en écoutant le morceau (synchro pas à pas).",
                                     color = KintanaGrisTexte, fontSize = 12.sp,
                                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                                 )
@@ -418,45 +479,107 @@ fun EcranNotes(
                             contentPadding = PaddingValues(bottom = bottomListPadding)
                         ) {
                             item {
-                                Text(
-                                    text = "Écoutes récentes (audio)",
-                                    color = KintanaOr, fontSize = 15.sp, fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                                )
-                            }
-                            if (historiqueAudio.isEmpty()) {
-                                item { Text("Aucune écoute récente.", color = KintanaGrisTexte, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp)) }
-                            }
-                            items(historiqueAudio, key = { it.id }) { song ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().clickable { onSongClick(song) }.padding(horizontal = 16.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    SongArtwork(uri = song.albumArtUri, modifier = Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)))
-                                    Spacer(Modifier.width(10.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(song.displayTitle(), color = KintanaBlanc, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(song.displayArtist(), color = KintanaGrisTexte, fontSize = 12.sp, maxLines = 1)
-                                    }
-                                    Icon(Icons.Default.PlayArrow, contentDescription = "Relire", tint = KintanaOr, modifier = Modifier.size(20.dp))
+                                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                                    Text(
+                                        text = "Historique de lecture",
+                                        color = KintanaOr, fontSize = 15.sp, fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "Audio et vidéos récents, du plus récent au plus ancien ; touchez un élément pour le relire.",
+                                        color = KintanaGrisTexte, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp)
+                                    )
                                 }
                             }
-                            item {
-                                Text(
-                                    text = "Vidéos",
-                                    color = KintanaOr, fontSize = 15.sp, fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                                )
+                            if (entreesHistorique.isEmpty()) {
+                                item {
+                                    Text(
+                                        "Aucune lecture récente audio ou vidéo.",
+                                        color = KintanaGrisTexte, fontSize = 13.sp,
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                                    )
+                                }
                             }
-                            if (videos.isEmpty()) {
-                                item { Text("Aucune vidéo.", color = KintanaGrisTexte, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp)) }
-                            }
-                            items(videos, key = { it.id }) { video ->
-                                Text(
-                                    text = video.title,
-                                    color = KintanaBlanc, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.fillMaxWidth().clickable { onVideoClick(video) }.padding(horizontal = 16.dp, vertical = 8.dp)
-                                )
+                            items(
+                                entreesHistorique,
+                                key = { entree ->
+                                    when (entree) {
+                                        is EntreeHistorique.Audio -> "audio-${entree.song.id}"
+                                        is EntreeHistorique.VideoEntree -> "video-${entree.video.id}"
+                                    }
+                                }
+                            ) { entree ->
+                                when (entree) {
+                                    is EntreeHistorique.Audio -> {
+                                        val song = entree.song
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().clickable { onSongClick(song) }
+                                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            SongArtwork(uri = song.albumArtUri, modifier = Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)))
+                                            Spacer(Modifier.width(10.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(song.displayTitle(), color = KintanaBlanc, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(
+                                                    "Audio · ${song.displayArtist()} · ${formatHistoriqueDate(entree.horodatage)}",
+                                                    color = KintanaGrisTexte, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            Icon(Icons.Default.PlayArrow, contentDescription = "Relire", tint = KintanaOr, modifier = Modifier.size(20.dp))
+                                        }
+                                    }
+                                    is EntreeHistorique.VideoEntree -> {
+                                        val video = entree.video
+                                        val progression = entree.progression
+                                        val fraction = progression?.let { videoProgressFraction(it.positionMs, video.durationMs) } ?: 0f
+                                        Column(
+                                            modifier = Modifier.fillMaxWidth().clickable { onVideoClick(video) }
+                                                .padding(horizontal = 16.dp, vertical = 6.dp)
+                                        ) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(44.dp)
+                                                        .clip(RoundedCornerShape(8.dp))
+                                                        .background(KintanaNoirSurfaceElevee),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(Icons.Default.Videocam, contentDescription = null, tint = KintanaOr, modifier = Modifier.size(22.dp))
+                                                }
+                                                Spacer(Modifier.width(10.dp))
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(video.title, color = KintanaBlanc, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    val reprise = if (progression != null && progression.positionMs > 0L) {
+                                                        " · reprise à ${formatHistoriqueDuree(progression.positionMs)}"
+                                                    } else ""
+                                                    Text(
+                                                        "Vidéo$reprise · ${formatHistoriqueDate(entree.horodatage)}",
+                                                        color = KintanaGrisTexte, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                Icon(Icons.Default.PlayArrow, contentDescription = "Relire", tint = KintanaOr, modifier = Modifier.size(20.dp))
+                                            }
+                                            if (fraction > 0f) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(top = 6.dp)
+                                                        .height(3.dp)
+                                                        .clip(RoundedCornerShape(50))
+                                                        .background(KintanaNoirBordure)
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth(fraction)
+                                                            .height(3.dp)
+                                                            .clip(RoundedCornerShape(50))
+                                                            .background(KintanaOr)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -467,7 +590,7 @@ fun EcranNotes(
                         ) {
                             item {
                                 Text(
-                                    text = "Convertisseur audio : extrait la piste sonore d’une vidéo vers Musique/KINTANA.",
+                                    text = "Convertisseur MP3 : décode la piste sonore d’une vidéo et l’encode en vrai MP3 (encodeur LAME embarqué, 192 kbit/s) vers Musique/KINTANA.",
                                     color = KintanaGrisTexte, fontSize = 12.sp,
                                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                                 )

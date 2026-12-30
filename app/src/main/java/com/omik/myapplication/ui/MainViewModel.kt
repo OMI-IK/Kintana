@@ -358,6 +358,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val musicViewMode = preferences.musicViewMode
     val videoViewMode = preferences.videoViewMode
     val recentVideoIds = preferences.recentVideoIds
+    val videoOpenedAt = preferences.videoOpenedAt
     val favoriteVideoIds = preferences.favoriteVideoIds
     val videoModuleEnabled = preferences.videoModuleEnabled
     val videoResumes = videoResumeRepository.progress
@@ -3129,21 +3130,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** Studio → Outils : extrait l'audio d'une vidéo (conteneur .m4a, sans réencodage) vers Musique/KINTANA. */
+    /** Studio → Outils : convertit l'audio d'une vidéo en vrai MP3 (encodeur LAME embarqué) vers Musique/KINTANA. */
     fun convertirVideoEnAudio(video: Video) {
         viewModelScope.launch(Dispatchers.IO) {
-            _uiMessages.tryEmit("Extraction de l’audio de « ${video.title} »…")
+            _uiMessages.tryEmit("Conversion MP3 de « ${video.title} »…")
             val app = getApplication<Application>()
             val nomPropre = video.title.trim().replace(Regex("[\\\\/:*?\"<>|]"), "_").ifBlank { "audio" }
-            val temporaire = File(app.cacheDir, "converted-$nomPropre.m4a").apply { parentFile?.mkdirs() }
-            val ok = AudioExtractor.extractToM4a(app, video.contentUri, temporaire)
+            val temporaire = File(app.cacheDir, "converted-$nomPropre.mp3").apply { parentFile?.mkdirs() }
+            val ok = AudioExtractor.extractToMp3(
+                context = app,
+                videoUri = video.contentUri,
+                destination = temporaire,
+                title = video.title,
+                artist = null
+            )
             if (!ok) {
-                _uiMessages.tryEmit("Extraction impossible : aucune piste audio lisible.")
+                temporaire.delete()
+                _uiMessages.tryEmit("Conversion impossible : aucune piste audio MP3 n'a pu être produite.")
                 return@launch
             }
             val values = ContentValues().apply {
-                put(MediaStore.Audio.Media.DISPLAY_NAME, "$nomPropre.m4a")
-                put(MediaStore.Audio.Media.MIME_TYPE, "audio/mp4")
+                put(MediaStore.Audio.Media.DISPLAY_NAME, "$nomPropre.mp3")
+                put(MediaStore.Audio.Media.MIME_TYPE, "audio/mpeg")
                 put(MediaStore.Audio.Media.TITLE, video.title)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     put(MediaStore.Audio.Media.RELATIVE_PATH, "Music/KINTANA")
@@ -3156,8 +3164,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } == true
             temporaire.delete()
             _uiMessages.tryEmit(
-                if (copie) "Audio extrait : « $nomPropre » (Musique/KINTANA)."
-                else "Extraction terminée mais copie impossible dans Musique/KINTANA."
+                if (copie) "MP3 créé : « $nomPropre » (Musique/KINTANA)."
+                else "Conversion MP3 terminée mais copie impossible dans Musique/KINTANA."
             )
             if (copie) rechargerBibliotheque()
         }
@@ -3182,10 +3190,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _lyrics.value = LyricsUiState.Chargement
         _rawLyrics.value = ""
         lyricsJob = viewModelScope.launch(Dispatchers.IO) {
-            val contenuFichier = LyricsRepository.chargerContenuFichier(song)
-            val contenuManuel = db.getLyrics(song.id)
-            val contenu = contenuFichier ?: contenuManuel
-            val source = if (contenuFichier != null) {
+            val contenuManuel = db.getLyrics(song.id)?.takeIf { it.isNotBlank() }
+            val contenuFichier = if (contenuManuel == null) LyricsRepository.chargerContenuFichier(song) else null
+            val contenu = contenuManuel ?: contenuFichier
+            val source = if (contenuManuel != null) {
+                LyricsUiState.Source.MANUELLE
+            } else if (contenuFichier != null) {
                 LyricsUiState.Source.FICHIER
             } else {
                 LyricsUiState.Source.MANUELLE
@@ -3280,9 +3290,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun chargerParolesBrutes(songId: Long, onCharge: (String) -> Unit) {
+    fun chargerParolesBrutes(song: Song, onCharge: (String) -> Unit) {
         viewModelScope.launch(Dispatchers.IO) {
-            val contenu = db.getLyrics(songId) ?: ""
+            val contenuManuel = db.getLyrics(song.id)?.takeIf { it.isNotBlank() }
+            val contenu = contenuManuel ?: LyricsRepository.chargerContenuFichier(song) ?: ""
             launch(Dispatchers.Main) { onCharge(contenu) }
         }
     }

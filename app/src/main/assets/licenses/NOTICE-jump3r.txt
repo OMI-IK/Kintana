@@ -1,0 +1,43 @@
+jump3r - Java Unofficial MP3 EncodeR (portage Java de LAME)
+===========================================================
+
+Version utilisée : 1.0.5
+Projet amont : https://git.iem.at/sciss/jump3r
+Copie Maven Central : https://repo1.maven.org/maven2/de/sciss/jump3r/1.0.5/
+Code source correspondant : https://git.iem.at/sciss/jump3r (ou paquet source
+jump3r-1.0.5-sources.jar sur Maven Central)
+
+Licence : GNU Lesser General Public License (LGPL), version 2.1 ou, à votre
+choix, toute version ultérieure (LGPL-2.1-or-later). Le texte intégral de la
+LGPL 2.1 est fourni dans le fichier LGPL-2.1.txt de cet écran et dans
+app/src/main/assets/licenses/LGPL-2.1.txt.
+
+Auteurs / titulaires des droits (en-têtes des sources amont) :
+- Copyright (c) 1999-2000 Mark Taylor
+- Copyright (c) 2000-2005 Takehiro Tominaga
+- Copyright (c) 2000-2005 Robert Hegemann
+- Copyright (c) 2000-2005 Gabriel Bouvigne
+- Copyright (c) 2000-2004 Alexander Leidinger
+- Portage Java et adaptations jump3r : Ken Handel et contributeurs du projet
+  jump3r (Sciss).
+
+Intégration dans KINTANA :
+- Les paquets amont de.sciss.jump3r.mp3 et de.sciss.jump3r.mpg sont
+  embarqués sous forme de code source dans
+  app/src/main/java/de/sciss/jump3r/, avec leurs en-têtes de licence intacts.
+- Seuls l'encodeur et ses modules nécessaires sont repris ; le programme en
+  ligne de commande (Main.java) et le wrapper dépendant de javax.sound.sampled
+  (LameEncoder.java / LameDecoder.java) ne sont pas embarqués, car Android
+  n'expose pas javax.sound.sampled.
+- KINTANA adapte uniquement l'appel de l'encodeur dans
+  Jump3rMp3Encoder (conversion PCM 16 bits Android -> entiers LAME, écriture
+  des tags ID3 et du flux MP3). Le code de l'encodeur LAME/jump3r lui-même
+  n'est pas modifié sur le fond.
+- La bibliothèque peut être remplacée ou recompilée : il suffit de fournir une
+  autre implémentation de l'interface Mp3Encoder (data/media/Mp3Encoder.kt) et
+  de la déclarer dans AudioExtractor.mp3EncoderFactory, ou de mettre à jour les
+  paquets de.sciss.jump3r.* avec une version amont équivalente. Le code source
+  complet de KINTANA et les instructions de compilation sont disponibles sur
+  https://github.com/OMI-IK/Kintana.
+
+KINTANA n'altère aucune mention de copyright ni licence de jump3r.

@@ -386,6 +386,9 @@ class PreferencesKintana(context: Context) {
     private val _recentVideoIds = MutableStateFlow(readVideoHistory())
     val recentVideoIds: StateFlow<List<Long>> = _recentVideoIds.asStateFlow()
 
+    private val _videoOpenedAt = MutableStateFlow(readVideoHistoryTimes())
+    val videoOpenedAt: StateFlow<Map<Long, Long>> = _videoOpenedAt.asStateFlow()
+
     private fun readVideoHistory(): List<Long> = prefs.getString("video_history_ids", null)
         ?.split(',')
         ?.mapNotNull(String::toLongOrNull)
@@ -393,11 +396,32 @@ class PreferencesKintana(context: Context) {
         ?.take(30)
         .orEmpty()
 
-    fun recordVideoOpened(mediaId: Long) {
+    private fun readVideoHistoryTimes(): Map<Long, Long> = prefs.getString("video_history_times", null)
+        ?.split(',')
+        ?.mapNotNull { entry ->
+            val parts = entry.split(':', limit = 2)
+            val id = parts.getOrNull(0)?.toLongOrNull() ?: return@mapNotNull null
+            val time = parts.getOrNull(1)?.toLongOrNull() ?: return@mapNotNull null
+            if (id >= 0L && time > 0L) id to time else null
+        }
+        ?.toMap()
+        .orEmpty()
+
+    fun recordVideoOpened(mediaId: Long, openedAtMs: Long = System.currentTimeMillis()) {
         if (mediaId < 0L) return
         val updated = (listOf(mediaId) + _recentVideoIds.value.filterNot { it == mediaId }).take(30)
-        prefs.edit().putString("video_history_ids", updated.joinToString(",")).apply()
+        val updatedTimes = (_videoOpenedAt.value + (mediaId to openedAtMs))
+            .filterKeys { it in updated }
+            .toMap()
+        prefs.edit()
+            .putString("video_history_ids", updated.joinToString(","))
+            .putString(
+                "video_history_times",
+                updatedTimes.entries.joinToString(",") { (id, time) -> "$id:$time" }
+            )
+            .apply()
         _recentVideoIds.value = updated
+        _videoOpenedAt.value = updatedTimes
     }
 
     private fun readVideoIds(key: String): List<Long> = prefs.getString(key, null)

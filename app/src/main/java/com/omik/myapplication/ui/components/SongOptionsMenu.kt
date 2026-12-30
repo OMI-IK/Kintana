@@ -58,10 +58,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogWindowProvider
-import com.omik.myapplication.data.lyrics.LyricsRepository
 import com.omik.myapplication.data.metadata.MetadataNormalization
 import com.omik.myapplication.data.metadata.ReleaseType
-import com.omik.myapplication.ui.i18n.LocalKintanaStrings
 import com.omik.myapplication.ui.theme.KintanaBlanc
 import com.omik.myapplication.ui.theme.KintanaGrisTexte
 import com.omik.myapplication.ui.theme.KintanaNoirBordure
@@ -479,89 +477,3 @@ fun AddToPlaylistDialog(
     )
 }
 
-@Composable
-fun LyricsEditDialog(
-    titreMorceau: String,
-    contenuInitial: String,
-    onDismiss: () -> Unit,
-    onSave: (String) -> Unit
-) {
-    var contenu by remember(contenuInitial) { mutableStateOf(contenuInitial) }
-    val strings = LocalKintanaStrings.current
-    val estLrc = remember(contenu) { LyricsRepository.contientHorodatagesLrc(contenu) }
-
-    androidx.compose.material3.AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = KintanaNoirSurface,
-        title = {
-            Text(
-                text = "Paroles — $titreMorceau",
-                color = KintanaOr,
-                fontWeight = FontWeight.Bold,
-                fontSize = 17.sp
-            )
-        },
-        text = {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = "Collez les paroles. Le format LRC ([mm:ss.xx] ligne) est reconnu et synchronisé automatiquement.",
-                    color = KintanaGrisTexte,
-                    fontSize = 12.sp
-                )
-                if (contenu.isNotBlank()) {
-                    Spacer(modifier = Modifier.padding(top = 8.dp))
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(if (estLrc) KintanaOr.copy(alpha = 0.16f) else KintanaNoirSurfaceElevee)
-                            .border(
-                                width = 1.dp,
-                                color = if (estLrc) KintanaOr.copy(alpha = 0.7f) else KintanaNoirBordure,
-                                shape = RoundedCornerShape(50)
-                            )
-                            .padding(horizontal = 9.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = if (estLrc) Icons.Default.Schedule else Icons.Default.Description,
-                            contentDescription = null,
-                            tint = if (estLrc) KintanaOr else KintanaGrisTexte,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(
-                            text = if (estLrc) strings.lyricsEditSyncedDetected else strings.lyricsEditPlainDetected,
-                            color = if (estLrc) KintanaOr else KintanaBlanc.copy(alpha = 0.85f),
-                            fontSize = 11.sp,
-                            fontWeight = if (estLrc) FontWeight.Bold else FontWeight.Medium
-                        )
-                    }
-                }
-                androidx.compose.material3.OutlinedTextField(
-                    value = contenu,
-                    onValueChange = { contenu = it },
-                    minLines = 8,
-                    maxLines = 12,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 8.dp)
-                )
-            }
-        },
-        confirmButton = {
-            androidx.compose.material3.TextButton(
-                onClick = {
-                    onSave(contenu)
-                    onDismiss()
-                }
-            ) {
-                Text("Enregistrer", color = KintanaOr, fontWeight = FontWeight.Bold)
-            }
-        },
-        dismissButton = {
-            androidx.compose.material3.TextButton(onClick = onDismiss) {
-                Text("Annuler", color = KintanaGrisTexte)
-            }
-        }
-    )
-}

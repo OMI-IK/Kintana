@@ -15,6 +15,10 @@ import java.io.File
 object LyricsRepository {
 
     private val LRC_TIMESTAMP_REGEX = Regex("""\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?]""")
+    private val LRC_METADATA_REGEX = Regex(
+        """^\[(ar|ti|al|by|offset|re|ve|length|lang|tool):.*]$""",
+        RegexOption.IGNORE_CASE
+    )
 
     /** Indique si le contenu contient au moins un horodatage LRC exploitable. */
     fun contientHorodatagesLrc(contenu: String?): Boolean {
@@ -69,14 +73,8 @@ object LyricsRepository {
                 synchronisees = true
                 if (texte.isNotEmpty()) {
                     correspondances.forEach { m ->
-                        val minutes = m.groupValues[1].toIntOrNull() ?: 0
-                        val secondes = m.groupValues[2].toIntOrNull() ?: 0
-                        val fraction = m.groupValues[3]
-                        val millis = if (fraction.isNotEmpty()) {
-                            fraction.padEnd(3, '0').take(3).toIntOrNull() ?: 0
-                        } else 0
                         lignes += LyricsLine(
-                            timeMs = minutes * 60_000L + secondes * 1_000L + millis,
+                            timeMs = horodatageMs(m),
                             text = texte
                         )
                     }
@@ -94,5 +92,56 @@ object LyricsRepository {
             synchronisees = synchronisees,
             source = source
         )
+    }
+
+    /**
+     * Extrait les lignes éditables pour la synchronisation pas à pas.
+     * Les balises de métadonnées LRC ([ar:...], [offset:...]) sont ignorées ;
+     * une ligne sans horodatage reçoit timeMs = -1.
+     */
+    fun lignesEdition(contenu: String?): List<LyricsLine> {
+        if (contenu.isNullOrBlank()) return emptyList()
+        val lignes = mutableListOf<LyricsLine>()
+        contenu.lineSequence().forEach { brute ->
+            val trimmed = brute.trim()
+            if (trimmed.isEmpty() || LRC_METADATA_REGEX.matches(trimmed)) return@forEach
+            val correspondances = LRC_TIMESTAMP_REGEX.findAll(brute).toList()
+            val texte = LRC_TIMESTAMP_REGEX.replace(brute, "").trim()
+            if (texte.isEmpty()) return@forEach
+            if (correspondances.isEmpty()) {
+                lignes += LyricsLine(timeMs = -1L, text = texte)
+            } else {
+                correspondances.forEach { m ->
+                    lignes += LyricsLine(timeMs = horodatageMs(m), text = texte)
+                }
+            }
+        }
+        return lignes
+    }
+
+    /** Construit un contenu LRC à partir des lignes éditées (horodatées ou non). */
+    fun formaterLrc(lignes: List<LyricsLine>): String = lignes
+        .filter { it.text.isNotBlank() }
+        .joinToString("\n") { ligne ->
+            val texte = ligne.text.trim()
+            if (ligne.timeMs >= 0L) "[${formaterTempsLrc(ligne.timeMs)}] $texte" else texte
+        }
+
+    fun formaterTempsLrc(timeMs: Long): String {
+        val totalCentis = timeMs.coerceAtLeast(0L) / 10L
+        val minutes = totalCentis / 6000L
+        val secondes = (totalCentis % 6000L) / 100L
+        val centis = totalCentis % 100L
+        return String.format(java.util.Locale.US, "%02d:%02d.%02d", minutes, secondes, centis)
+    }
+
+    private fun horodatageMs(m: MatchResult): Long {
+        val minutes = m.groupValues[1].toIntOrNull() ?: 0
+        val secondes = m.groupValues[2].toIntOrNull() ?: 0
+        val fraction = m.groupValues[3]
+        val millis = if (fraction.isNotEmpty()) {
+            fraction.padEnd(3, '0').take(3).toIntOrNull() ?: 0
+        } else 0
+        return minutes * 60_000L + secondes * 1_000L + millis
     }
 }

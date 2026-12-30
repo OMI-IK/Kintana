@@ -469,6 +469,7 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
     val musicViewMode by viewModel.musicViewMode.collectAsState()
     val videoViewMode by viewModel.videoViewMode.collectAsState()
     val recentVideoIds by viewModel.recentVideoIds.collectAsState()
+    val videoOpenedAt by viewModel.videoOpenedAt.collectAsState()
     val favoriteVideoIds by viewModel.favoriteVideoIds.collectAsState()
     val videoQueue by viewModel.videoQueue.collectAsState()
 
@@ -701,7 +702,7 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
     fun ouvrirEditionParoles(song: Song) {
         songPourParoles = song
         parolesInitiales = ""
-        viewModel.chargerParolesBrutes(song.id) { contenu -> parolesInitiales = contenu }
+        viewModel.chargerParolesBrutes(song) { contenu -> parolesInitiales = contenu }
     }
 
     BackHandler(enabled = isNowPlayingExpanded) {
@@ -984,7 +985,10 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
                         onOpenSettings = ouvrirTiroirProfil,
                         profilePhotoUri = profilePhotoUri,
                         videos = videos,
-                        onVideoClick = { onOpenVideo(it, VideoOpenMode.RESTART, true) },
+                        recentVideoIds = recentVideoIds,
+                        videoOpenedAt = videoOpenedAt,
+                        videoResumes = videoResumes,
+                        onVideoClick = { onOpenVideo(it, VideoOpenMode.PLAY, true) },
                         onEditLyrics = { ouvrirEditionParoles(it) },
                         onConvertVideo = { viewModel.convertirVideoEnAudio(it) }
                     )
@@ -1454,12 +1458,27 @@ private fun KintanaApp(viewModel: MainViewModel, accountViewModel: AccountViewMo
     }
 
     songPourParoles?.let { song ->
+        val estCourante = currentSong?.id == song.id
         LyricsEditDialog(
             titreMorceau = song.title,
             contenuInitial = parolesInitiales,
             onDismiss = { songPourParoles = null },
             onSave = { contenu ->
                 viewModel.enregistrerParoles(song.id, contenu)
+            },
+            estChansonCourante = estCourante,
+            positionMs = if (estCourante) currentPositionMs else 0L,
+            dureeMs = if (estCourante) durationMs.takeIf { it > 0L } ?: song.durationMs else song.durationMs,
+            enLecture = estCourante && isPlaying,
+            onBasculerLecture = {
+                if (currentSong?.id == song.id) {
+                    viewModel.togglePlayPause()
+                } else {
+                    viewModel.playSong(song)
+                }
+            },
+            onSeek = { position ->
+                if (currentSong?.id == song.id) viewModel.seekTo(position)
             }
         )
     }

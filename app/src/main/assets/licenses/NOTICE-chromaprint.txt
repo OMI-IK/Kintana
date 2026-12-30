@@ -1,0 +1,25 @@
+Chromaprint (empreinte audio AcoustID)
+=====================================
+
+Version vendorisée : 1.6.2
+Projet amont / code source : https://github.com/acoustid/chromaprint
+Code source local : app/src/main/cpp/third_party/chromaprint/
+
+Licence appliquée à l'ensemble : GNU Lesser General Public License (LGPL),
+version 2.1 (le code propre de Chromaprint est sous licence MIT, mais il inclut
+des parties de FFmpeg sous LGPL 2.1 ; Chromaprint est donc traité globalement
+comme LGPL 2.1). Le texte intégral est fourni dans LGPL-2.1.txt et les notices
+amont (LICENSE.md, COPYING.LGPL-2.1, NOTICE-KINTANA.md) sont conservées dans le
+dossier source local.
+
+Copyright principal : Copyright (C) 2010-2016 Lukas Lalinsky et contributeurs
+AcoustID. KissFFT embarqué : BSD-3-Clause (voir src/3rdparty/kissfft/).
+
+Intégration dans KINTANA :
+- Chromaprint est compilé comme bibliothèque partagée distincte
+  libchromaprint.so via app/src/main/cpp/CMakeLists.txt ; le wrapper JNI
+  kintana_chromaprint ne fait que lui transmettre du PCM.
+- La bibliothèque peut être remplacée ou recompilée en fournissant un autre
+  libchromaprint.so / en modifiant les sources de app/src/main/cpp/third_party/
+  chromaprint puis en recompilant KINTANA. Le code source complet de KINTANA est
+  disponible sur https://github.com/OMI-IK/Kintana.

@@ -1,32 +1,27 @@
 {
-  "version": "1.4.25",
-  "title": "Nouveautés KINTANA 1.4.25",
-  "subtitle": "Nouveau logo, file de lecture repensée, Studio complet et métadonnées mieux rangées.",
+  "version": "1.4.26",
+  "title": "Nouveautés KINTANA 1.4.26",
+  "subtitle": "Vrai convertisseur MP3, synchro des paroles pas à pas et historique audio/vidéo réel.",
   "items": [
     {
-      "emoji": "🎨",
-      "title": "Nouveau logo KINTANA",
-      "text": "L'application et le bouton de lecture aléatoire de Musique affichent désormais le nouveau logo bleu nuit et cyan, avec son bouton lecture doré."
-    },
-    {
       "emoji": "🎵",
-      "title": "File de lecture et écran En cours",
-      "text": "Le compteur inclut la chanson en cours et reste juste en boucle ; le menu ⋮ de l'écran En cours propose « Permets-moi d'en douter »."
+      "title": "Convertisseur MP3 (LAME)",
+      "text": "Studio → Outils convertit désormais l'audio d'une vidéo en vrai fichier .mp3 (192 kbit/s, tags ID3) grâce à l'encodeur LAME embarqué (jump3r, LGPL), enregistré dans Musique/KINTANA."
     },
     {
       "emoji": "🎙️",
-      "title": "Studio et paroles",
-      "text": "Un quatrième onglet Studio réunit notes, étoiles, paroles, historique et outils. Les paroles défilent avec la ligne active centrée et un aperçu synchronisé est disponible dans Lecture."
+      "title": "Synchro des paroles pas à pas",
+      "text": "L'éditeur de paroles propose un mode « Synchro pas à pas » : écoutez le morceau et horodatez chaque ligne au bon moment, avec lecture/pause, recul et sélection de ligne. La sauvegarde produit un LRC relu par le lecteur."
     },
     {
-      "emoji": "✨",
-      "title": "Métadonnées et LLM simplifiés",
-      "text": "Genres, artistes et collaborations sont normalisés, Single et Album sont remplis séparément, et une seule clé LLM suffit avec un fournisseur reconnu automatiquement."
+      "emoji": "🕘",
+      "title": "Historique de lecture réel",
+      "text": "L'onglet Historique de Studio réunit les écoutes audio et les vidéos réellement regardées, datées, avec reprise et barre de progression ; touchez un élément pour le relire."
     },
     {
-      "emoji": "🧭",
-      "title": "Navigation et réglages",
-      "text": "La barre verticale de Musique descend jusqu'à la barre de lecture en cours, et les réglages tiennent en un nom de fonction et une phrase courte."
+      "emoji": "📄",
+      "title": "Licences open source",
+      "text": "À propos → Licences open source détaille Chromaprint et jump3r (auteurs, copyright, liens vers le code source, texte intégral LGPL 2.1) et explique comment remplacer les bibliothèques."
     }
   ]
 }

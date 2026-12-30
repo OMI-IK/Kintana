@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -50,6 +51,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -74,6 +76,7 @@ import com.omik.myapplication.ui.whatsnew.WhatsNewRepository
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalUriHandler
 import com.omik.myapplication.ui.components.LocalKintanaBottomPadding
 import com.omik.myapplication.ui.components.computeListBottomPadding
 import com.omik.myapplication.ui.theme.PaletteClair
@@ -144,9 +147,27 @@ fun EcranParametres(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val uriHandler = LocalUriHandler.current
     val strings = LocalKintanaStrings.current
     val whatsNew = remember { WhatsNewRepository.load(context) }
     var afficherNouveautes by remember { mutableStateOf(false) }
+    var afficherLicences by remember { mutableStateOf(false) }
+    var afficherLicenceLgpl by remember { mutableStateOf(false) }
+    val noticeJump3r = remember(context) {
+        runCatching {
+            context.assets.open("licenses/NOTICE-jump3r.txt").bufferedReader().use { it.readText() }
+        }.getOrDefault("Notice jump3r indisponible.")
+    }
+    val noticeChromaprint = remember(context) {
+        runCatching {
+            context.assets.open("licenses/NOTICE-chromaprint.txt").bufferedReader().use { it.readText() }
+        }.getOrDefault("Notice Chromaprint indisponible.")
+    }
+    val texteLicenceLgpl = remember(context) {
+        runCatching {
+            context.assets.open("licenses/LGPL-2.1.txt").bufferedReader().use { it.readText() }
+        }.getOrDefault("Texte de licence LGPL 2.1 indisponible.")
+    }
     var confirmerIdentification by remember { mutableStateOf(false) }
     var confirmerGroq by remember { mutableStateOf(false) }
     var confirmerGemini by remember { mutableStateOf(false) }
@@ -161,6 +182,117 @@ fun EcranParametres(
     var dialogCleGemini by remember { mutableStateOf(false) }
     var cleGeminiSaisie by remember { mutableStateOf("") }
     val scrollState = rememberScrollState()
+    if (afficherLicences) {
+        AlertDialog(
+            onDismissRequest = { afficherLicences = false },
+            containerColor = KintanaNoirSurface,
+            title = {
+                Text(
+                    text = "Licences open source",
+                    color = KintanaOr,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    Text(
+                        text = "KINTANA embarque ces bibliothèques libres ; chacune peut être remplacée en recompilant l'application depuis son code source public.",
+                        color = KintanaGrisTexte,
+                        fontSize = 11.sp
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "jump3r 1.0.5 — encodeur MP3 (portage Java de LAME) — LGPL-2.1+",
+                        color = KintanaBlanc,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = noticeJump3r,
+                        color = KintanaGrisTexte,
+                        fontSize = 10.sp
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(onClick = { runCatching { uriHandler.openUri("https://git.iem.at/sciss/jump3r") } }) {
+                            Text("Source jump3r", color = KintanaOr, fontSize = 11.sp)
+                        }
+                        TextButton(onClick = { runCatching { uriHandler.openUri("https://github.com/OMI-IK/Kintana") } }) {
+                            Text("Source KINTANA", color = KintanaOr, fontSize = 11.sp)
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Chromaprint 1.6.2 — empreinte audio AcoustID — LGPL-2.1",
+                        color = KintanaBlanc,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = noticeChromaprint,
+                        color = KintanaGrisTexte,
+                        fontSize = 10.sp
+                    )
+                    TextButton(onClick = { runCatching { uriHandler.openUri("https://github.com/acoustid/chromaprint") } }) {
+                        Text("Source Chromaprint", color = KintanaOr, fontSize = 11.sp)
+                    }
+                    TextButton(
+                        onClick = {
+                            afficherLicences = false
+                            afficherLicenceLgpl = true
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Lire le texte intégral de la LGPL 2.1", color = KintanaOr, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { afficherLicences = false }) {
+                    Text("Fermer", color = KintanaOr, fontWeight = FontWeight.Bold)
+                }
+            }
+        )
+    }
+    if (afficherLicenceLgpl) {
+        AlertDialog(
+            onDismissRequest = { afficherLicenceLgpl = false },
+            containerColor = KintanaNoirSurface,
+            title = {
+                Text(
+                    text = "GNU LGPL 2.1",
+                    color = KintanaOr,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 17.sp
+                )
+            },
+            text = {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    Text(
+                        text = texteLicenceLgpl,
+                        color = KintanaBlanc,
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { afficherLicenceLgpl = false }) {
+                    Text("Fermer", color = KintanaOr, fontWeight = FontWeight.Bold)
+                }
+            }
+        )
+    }
     if (confirmerIdentification) {
         AlertDialog(
             onDismissRequest = { confirmerIdentification = false },
@@ -917,10 +1049,16 @@ fun EcranParametres(
                 fontSize = 11.sp
             )
             Text(
-                text = "Licences open source : Chromaprint (AcoustID), voir les notices des bibliothèques embarquées.",
+                text = "Licences open source : Chromaprint (AcoustID) et jump3r, portage Java de LAME pour le convertisseur MP3. Les notices complètes, les auteurs, le texte LGPL 2.1 et l'accès au code source sont disponibles ci-dessous.",
                 color = KintanaGrisTexte,
                 fontSize = 11.sp
             )
+            TextButton(
+                onClick = { afficherLicences = true },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Licences open source", color = KintanaOr, fontWeight = FontWeight.SemiBold)
+            }
         }
 
         Spacer(modifier = Modifier.height(12.dp))
