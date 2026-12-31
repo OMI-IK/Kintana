@@ -4,6 +4,12 @@
   "main": "worker/groq-proxy.js",
   "workers_dev": true,
   "preview_urls": false,
+  "kv_namespaces": [
+    {
+      "binding": "RATE_LIMIT_KV",
+      "id": "6121b9550caa485aa500f402b79237fb"
+    }
+  ],
   "observability": {
     "logs": {
       "enabled": true,

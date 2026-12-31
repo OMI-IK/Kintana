@@ -20,6 +20,9 @@ dans le secret `GROQ_API_KEY`.
    - `FIREBASE_PROJECT_ID=kintana-c2d21`
    - `MIN_CLIENT_VERSION=10415`
    - `RATE_LIMIT_PER_MIN=30`
+   - quota partagé entre instances (recommandé) : créer un namespace KV et ajouter
+     son binding `RATE_LIMIT_KV` dans `wrangler.jsonc` (sans binding, la limite
+     reste en mémoire par isolate).
 5. Noter l'URL du Worker, par exemple `https://kintana-groq.<sous-domaine>.workers.dev`.
 
 ## Configuration du build Android
@@ -35,8 +38,10 @@ L'URL du proxy est injectée dans `BuildConfig.GROQ_PROXY_URL` :
 ## Sécurité
 
 - Le Worker exige un **jeton Firebase ID** valide du projet `kintana-c2d21`
-  (signature RS256 vérifiée via les clés publiques Google, `aud`/`iss` et `exp`).
-- Une limite par compte (`RATE_LIMIT_PER_MIN`, défaut `30/min`) et une taille
-  maximale (`18 Mio`) protègent le quota Groq.
+  (signature RS256 vérifiée via les clés publiques Google, `aud`/`iss` et `exp`),
+  avec **e-mail vérifié** et claim **`famille: true`**, comme les règles Firestore.
+- L'en-tête `X-Kintana-Version` est obligatoire et doit atteindre `MIN_CLIENT_VERSION`.
+- Une limite par compte (`RATE_LIMIT_PER_MIN`, défaut `30/min`, via `RATE_LIMIT_KV`
+  si configuré) et une taille maximale (`18 Mio`) protègent le quota Groq.
 - Si un utilisateur saisit sa propre clé Groq dans Réglages, les appels restent
   directs vers `api.groq.com` sans passer par le Worker.

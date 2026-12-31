@@ -3,19 +3,56 @@ package com.omik.myapplication.data.scanner
 import android.content.ContentUris
 import android.content.Context
 import android.net.Uri
+import android.os.SystemClock
 import android.provider.MediaStore
+import android.util.Log
+import com.omik.myapplication.BuildConfig
 import com.omik.myapplication.data.db.KintanaDb
+import com.omik.myapplication.data.metadata.MetadataNormalization
 import com.omik.myapplication.data.model.Song
 import com.omik.myapplication.data.model.Video
 import java.io.File
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.withContext
+
+/** Requêtes « membres d'un genre » simultanées : borné pour ne pas saturer MediaProvider. */
+private const val MAX_GENRE_QUERIES_PARALLELES = 4
 
 class MediaStoreScanner(private val context: Context) {
 
     private val db = KintanaDb.getInstance(context)
 
+    /**
+     * Empreinte légère de la bibliothèque MediaStore (identifiants + dates de
+     * modification), lue sans construire les morceaux ni interroger les genres.
+     * Si elle est identique à celle du dernier scan, le scan complet est inutile.
+     */
+    suspend fun empreinteBibliotheque(): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            fun empreinte(uri: Uri, selection: String?): String {
+                val entrees = mutableListOf<Pair<Long, Long>>()
+                val colonnes = arrayOf(
+                    MediaStore.MediaColumns._ID,
+                    MediaStore.MediaColumns.DATE_MODIFIED
+                )
+                context.contentResolver.query(uri, colonnes, selection, null, null)?.use { cursor ->
+                    while (cursor.moveToNext()) {
+                        entrees += cursor.getLong(0) to cursor.getLong(1)
+                    }
+                }
+                return empreinteMediaStore(entrees)
+            }
+            val selectionAudio =
+                "${MediaStore.Audio.Media.IS_MUSIC} != 0 OR ${MediaStore.Audio.Media.IS_PODCAST} != 0"
+            "a=" + empreinte(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, selectionAudio) +
+                ";v=" + empreinte(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, null)
+        }.getOrNull()
+    }
+
     suspend fun scanSongs(): List<Song> = withContext(Dispatchers.IO) {
+        val debutMs = SystemClock.elapsedRealtime()
         val ratings = db.getAllRatingRecords().associateBy { it.songId }
         val stats = db.getAllStats()
         val overrides = db.getAllMetadataOverrides()
@@ -23,7 +60,7 @@ class MediaStoreScanner(private val context: Context) {
         val genres = chargerGenres()
 
         val songs = mutableListOf<Song>()
-        val albumArtsByAlbumId = mutableMapOf<Long, Uri?>()
+        val artistNormalizer = MetadataNormalization.ArtistNormalizer()
         val uri = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
         val projection = arrayOf(
             MediaStore.Audio.Media._ID,
@@ -80,18 +117,9 @@ class MediaStoreScanner(private val context: Context) {
                         albumId
                     )
                     val coverPath = override?.coverPath?.takeIf { File(it).isFile }
-                    val albumArtUri = coverPath?.let { Uri.fromFile(File(it)) } ?: run {
-                        if (albumArtsByAlbumId.containsKey(albumId)) {
-                            albumArtsByAlbumId[albumId]
-                        } else {
-                            val availableArt = runCatching {
-                                context.contentResolver.openAssetFileDescriptor(mediaStoreAlbumArtUri, "r")
-                                    ?.use { mediaStoreAlbumArtUri }
-                            }.getOrNull()
-                            albumArtsByAlbumId[albumId] = availableArt
-                            availableArt
-                        }
-                    }
+                    // La pochette MediaStore n'est plus ouverte pendant le scan : on transmet
+                    // l'URI et Coil gère le chargement (et le repli visuel) à l'affichage.
+                    val albumArtUri = coverPath?.let { Uri.fromFile(File(it)) } ?: mediaStoreAlbumArtUri
 
                     val rating = ratings[id]
                     val stat = stats[id]
@@ -102,9 +130,9 @@ class MediaStoreScanner(private val context: Context) {
                         Song(
                             id = id,
                             title = title,
-                            artist = com.omik.myapplication.data.metadata.MetadataNormalization.normalizeArtist(artist, songs.map { it.artist }),
+                            artist = artistNormalizer.normalize(artist),
                             album = album,
-                            genre = com.omik.myapplication.data.metadata.MetadataNormalization.normalizeGenre(genre, emptyList()),
+                            genre = MetadataNormalization.normalizeGenre(genre, emptyList()),
                             releaseType = override?.releaseType,
                             durationMs = duration,
                             contentUri = contentUri,
@@ -126,10 +154,14 @@ class MediaStoreScanner(private val context: Context) {
         } catch (e: Exception) {
             e.printStackTrace()
         }
+        if (BuildConfig.DEBUG) {
+            Log.d("KintanaScan", "scanSongs: ${songs.size} morceaux en ${SystemClock.elapsedRealtime() - debutMs} ms")
+        }
         songs
     }
 
     suspend fun scanVideos(): List<Video> = withContext(Dispatchers.IO) {
+        val debutMs = SystemClock.elapsedRealtime()
         val videos = mutableListOf<Video>()
         val uri = MediaStore.Video.Media.EXTERNAL_CONTENT_URI
         val projection = arrayOf(
@@ -178,15 +210,24 @@ class MediaStoreScanner(private val context: Context) {
         } catch (e: Exception) {
             e.printStackTrace()
         }
+        if (BuildConfig.DEBUG) {
+            Log.d("KintanaScan", "scanVideos: ${videos.size} vidéos en ${SystemClock.elapsedRealtime() - debutMs} ms")
+        }
         videos
     }
 
     /**
      * Construit la correspondance morceau -> genre à partir de MediaStore.
      * Un morceau peut appartenir à plusieurs genres : on conserve le premier.
+     *
+     * MediaStore n'expose pas de requête globale pour les appartenances : il faut
+     * une requête « Members » par genre. Elles sont exécutées en parallèle borné
+     * puis fusionnées dans l'ordre des genres, ce qui conserve exactement le
+     * résultat « premier genre gagnant » tout en évitant N allers-retours en série.
      */
-    private fun chargerGenres(): Map<Long, String> {
-        val map = mutableMapOf<Long, String>()
+    private suspend fun chargerGenres(): Map<Long, String> = withContext(Dispatchers.IO) {
+        val debutMs = SystemClock.elapsedRealtime()
+        val genres = mutableListOf<Pair<Long, String>>()
         try {
             val genresUri = MediaStore.Audio.Genres.EXTERNAL_CONTENT_URI
             context.contentResolver.query(
@@ -197,25 +238,76 @@ class MediaStoreScanner(private val context: Context) {
                 val genreIdCol = genreCursor.getColumnIndexOrThrow(MediaStore.Audio.Genres._ID)
                 val genreNameCol = genreCursor.getColumnIndexOrThrow(MediaStore.Audio.Genres.NAME)
                 while (genreCursor.moveToNext()) {
-                    val genreId = genreCursor.getLong(genreIdCol)
                     val genreName = genreCursor.getString(genreNameCol)?.takeIf { it.isNotBlank() } ?: continue
-                    val membersUri = MediaStore.Audio.Genres.Members.getContentUri("external", genreId)
-                    context.contentResolver.query(
-                        membersUri,
-                        arrayOf(MediaStore.Audio.Media._ID),
-                        null, null, null
-                    )?.use { membersCursor ->
-                        val songIdCol = membersCursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
-                        while (membersCursor.moveToNext()) {
-                            val songId = membersCursor.getLong(songIdCol)
-                            if (!map.containsKey(songId)) map[songId] = genreName
-                        }
-                    }
+                    genres += genreCursor.getLong(genreIdCol) to genreName
                 }
             }
         } catch (e: Exception) {
             e.printStackTrace()
         }
-        return map
+        if (genres.isEmpty()) return@withContext emptyMap()
+
+        val parallelisme = minOf(MAX_GENRE_QUERIES_PARALLELES, genres.size)
+        val idsParGenre = arrayOfNulls<List<Long>>(genres.size)
+        withContext(Dispatchers.IO.limitedParallelism(parallelisme)) {
+            genres.mapIndexed { index, (genreId, _) ->
+                async {
+                    idsParGenre[index] = runCatching {
+                        val ids = mutableListOf<Long>()
+                        val membersUri = MediaStore.Audio.Genres.Members.getContentUri("external", genreId)
+                        context.contentResolver.query(
+                            membersUri,
+                            arrayOf(MediaStore.Audio.Media._ID),
+                            null, null, null
+                        )?.use { membersCursor ->
+                            val songIdCol = membersCursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
+                            while (membersCursor.moveToNext()) ids += membersCursor.getLong(songIdCol)
+                        }
+                        ids
+                    }.getOrDefault(emptyList())
+                }
+            }.awaitAll()
+        }
+        val map = fusionnerGenres(genres, idsParGenre.map { it.orEmpty() })
+        if (BuildConfig.DEBUG) {
+            Log.d(
+                "KintanaScan",
+                "genres: ${genres.size} genres, ${map.size} associations en ${SystemClock.elapsedRealtime() - debutMs} ms"
+            )
+        }
+        map
     }
+}
+
+/**
+ * Fusionne les identifiants de morceaux par genre en conservant le premier genre
+ * rencontré pour chaque morceau (même règle que l'ancien parcours séquentiel).
+ */
+internal fun fusionnerGenres(
+    genres: List<Pair<Long, String>>,
+    idsParGenre: List<List<Long>>
+): Map<Long, String> {
+    val map = HashMap<Long, String>()
+    genres.forEachIndexed { index, (_, genreName) ->
+        idsParGenre.getOrNull(index)?.forEach { songId ->
+            if (!map.containsKey(songId)) map[songId] = genreName
+        }
+    }
+    return map
+}
+
+/**
+ * Empreinte indépendante de l'ordre des lignes : toute addition, suppression
+ * ou modification de date change le résultat.
+ */
+internal fun empreinteMediaStore(entrees: List<Pair<Long, Long>>): String {
+    var sommeIds = 0L
+    var sommeModifs = 0L
+    var maxModif = 0L
+    entrees.forEach { (id, modifie) ->
+        sommeIds += id
+        sommeModifs += modifie
+        if (modifie > maxModif) maxModif = modifie
+    }
+    return "${entrees.size}:$sommeIds:$sommeModifs:$maxModif"
 }

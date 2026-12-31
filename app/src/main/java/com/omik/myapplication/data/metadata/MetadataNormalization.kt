@@ -2,6 +2,7 @@ package com.omik.myapplication.data.metadata
 
 import java.text.Normalizer
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 /** Type de sortie d'un morceau, indépendant du nom d'album (un single peut appartenir à un album). */
 enum class ReleaseType(val label: String) {
@@ -36,13 +37,39 @@ object MetadataNormalization {
         "Podcast", "Livre audio"
     )
 
+    // Regex compilées une seule fois : elles étaient auparavant reconstruites à chaque appel de key().
+    private val MARKS = Regex("\\p{Mn}+")
+    private val NON_ALPHANUMERIC = Regex("[^\\p{L}\\p{N}]+")
+    private val WHITESPACE = Regex("\\s+")
+    private val FEATURING_TOKEN = Regex("(?i)\\b(feat\\.?|ft\\.?|featuring|with|avec)\\b")
+    private val FEATURING_PREFIX = Regex("(?i)^[.\\s]*(feat\\.?|ft\\.?|featuring)\\b")
+    private val COLLAB_PREFIX = Regex("(?i)^[.\\s]*(feat\\.?|ft\\.?|featuring|with|avec)\\b")
+    private val AMPERSAND_SEPARATOR = Regex("\\s+(?:&|and)\\s+|\\s*&\\s*")
+
+    private const val KEY_CACHE_LIMIT = 10_000
+    private val keyCache = ConcurrentHashMap<String, String>()
+
+    private val canonicalGenreByKey: Map<String, String> by lazy {
+        val map = HashMap<String, String>()
+        for (genre in canonicalGenres) map.putIfAbsent(compactKey(genre), genre)
+        map
+    }
+
     fun key(value: String): String {
+        keyCache[value]?.let { return it }
+        val computed = computeKey(value)
+        if (keyCache.size >= KEY_CACHE_LIMIT) keyCache.clear()
+        keyCache[value] = computed
+        return computed
+    }
+
+    private fun computeKey(value: String): String {
         val withoutAccents = Normalizer.normalize(value, Normalizer.Form.NFD)
-            .replace(Regex("\\p{Mn}+"), "")
+            .replace(MARKS, "")
         return withoutAccents.lowercase(Locale.ROOT)
-            .replace(Regex("[^\\p{L}\\p{N}]+"), " ")
+            .replace(NON_ALPHANUMERIC, " ")
             .trim()
-            .replace(Regex("\\s+"), " ")
+            .replace(WHITESPACE, " ")
     }
 
     private fun compactKey(value: String): String = key(value).replace(" ", "")
@@ -62,12 +89,12 @@ object MetadataNormalization {
 
     /** Forme canonique d'un genre : bibliothèque d'abord, puis catalogue, sinon saisie nettoyée. */
     fun normalizeGenre(input: String, existingGenres: List<String>): String {
-        val trimmed = input.trim().replace(Regex("\\s+"), " ")
+        val trimmed = input.trim().replace(WHITESPACE, " ")
         if (trimmed.isBlank()) return trimmed
         val target = compactKey(trimmed)
         existingGenres.firstOrNull { it.isNotBlank() && it != "Genre inconnu" && compactKey(it) == target }
             ?.let { return it.trim() }
-        canonicalGenres.firstOrNull { compactKey(it) == target }?.let { return it }
+        canonicalGenreByKey[target]?.let { return it }
         return trimmed
     }
 
@@ -85,28 +112,31 @@ object MetadataNormalization {
      * convention (« feat. » / « with »). Le « & » est conservé tel quel : il fait
      * souvent partie du nom d'un groupe (Simon & Garfunkel…).
      */
-    fun normalizeArtist(input: String, existingArtists: List<String>): String {
-        val cleaned = input.trim().replace(Regex("\\s+"), " ")
+    fun normalizeArtist(input: String, existingArtists: List<String>): String =
+        normalizeArtistWith(input) { name -> canonicalArtistName(name, existingArtists) }
+
+    private fun normalizeArtistWith(input: String, canonicalize: (String) -> String): String {
+        val cleaned = input.trim().replace(WHITESPACE, " ")
         if (cleaned.isBlank()) return cleaned
         val mainPart = cleaned.substringBeforeFeaturingToken()
-        val canonicalMain = canonicalArtistName(mainPart, existingArtists)
+        val canonicalMain = canonicalize(mainPart)
         val rest = cleaned.substring(mainPart.length).trim()
         if (rest.isBlank()) return canonicalMain
-        val isFeat = rest.contains(Regex("(?i)^[.\\s]*(feat\\.?|ft\\.?|featuring)\\b"))
+        val isFeat = rest.contains(FEATURING_PREFIX)
         val separator = if (isFeat) " feat. " else " with "
         val collaborators = rest
-            .replace(Regex("(?i)^[.\\s]*(feat\\.?|ft\\.?|featuring|with|avec)\\b"), "")
+            .replace(COLLAB_PREFIX, "")
             .trim()
         val canonicalCollabs = collaborators.split(",").joinToString(", ") { part ->
-            part.split(Regex("\\s+(?:&|and)\\s+|\\s*&\\s*")).joinToString(" & ") { segment ->
-                canonicalArtistName(segment, existingArtists)
+            part.split(AMPERSAND_SEPARATOR).joinToString(" & ") { segment ->
+                canonicalize(segment)
             }.trim()
         }
         return (canonicalMain + separator + canonicalCollabs).trim()
     }
 
     fun canonicalArtistName(name: String, existingArtists: List<String>): String {
-        val trimmed = name.trim().replace(Regex("\\s+"), " ")
+        val trimmed = name.trim().replace(WHITESPACE, " ")
         if (trimmed.isBlank()) return trimmed
         val target = key(trimmed)
         val sameIdentity = existingArtists.filter { key(it.substringBeforeFeaturingToken()) == target }
@@ -118,7 +148,63 @@ object MetadataNormalization {
     }
 
     private fun String.substringBeforeFeaturingToken(): String {
-        val match = Regex("(?i)\\b(feat\\.?|ft\\.?|featuring|with|avec)\\b").find(this)
+        val match = FEATURING_TOKEN.find(this)
         return if (match != null) substring(0, match.range.first).trim() else this
+    }
+
+    /**
+     * Index incrémental des artistes pour un scan complet de bibliothèque.
+     *
+     * Produit exactement le même résultat que [normalizeArtist] appelé successivement
+     * avec la liste des artistes déjà normalisés, mais chaque morceau coûte O(1) au
+     * lieu de reparcourir toute la liste (O(n²) sur un scan, avec en plus des clés
+     * recalculées pour chaque comparaison).
+     *
+     * La forme de référence reste l'écriture la plus fréquente parmi les morceaux
+     * précédents ; à égalité, la première rencontrée gagne, comme avec `maxByOrNull`.
+     *
+     * Non thread-safe : une instance par scan.
+     */
+    class ArtistNormalizer {
+        private data class WritingStat(var count: Int, val firstSeen: Int)
+
+        private class KeyStat(
+            val writings: HashMap<String, WritingStat> = HashMap(),
+            var reference: String? = null,
+            var referenceCount: Int = 0,
+            var referenceFirstSeen: Int = Int.MAX_VALUE
+        )
+
+        private val byKey = HashMap<String, KeyStat>()
+        private var nextOrder = 0
+
+        /** Normalise un artiste puis l'intègre à l'index pour les morceaux suivants. */
+        fun normalize(input: String): String {
+            val result = normalizeArtistWith(input, ::canonical)
+            record(result)
+            return result
+        }
+
+        private fun canonical(name: String): String {
+            val trimmed = name.trim().replace(WHITESPACE, " ")
+            if (trimmed.isBlank()) return trimmed
+            return byKey[key(trimmed)]?.reference ?: trimmed
+        }
+
+        private fun record(artist: String) {
+            val trimmed = artist.trim()
+            val identity = key(trimmed.substringBeforeFeaturingToken())
+            val keyStat = byKey.getOrPut(identity) { KeyStat() }
+            val stat = keyStat.writings[trimmed]
+                ?: WritingStat(0, nextOrder++).also { keyStat.writings[trimmed] = it }
+            stat.count++
+            if (stat.count > keyStat.referenceCount ||
+                (stat.count == keyStat.referenceCount && stat.firstSeen < keyStat.referenceFirstSeen)
+            ) {
+                keyStat.reference = trimmed
+                keyStat.referenceCount = stat.count
+                keyStat.referenceFirstSeen = stat.firstSeen
+            }
+        }
     }
 }

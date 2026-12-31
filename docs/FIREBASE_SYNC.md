@@ -55,9 +55,12 @@ tracks/{trackKey}/communityRatings/{uid}      note + titre/artiste/album/durée 
 - **Identité de morceau** (`TrackKeys`) : SHA-256 de `titre|artiste|album|durée(s)` normalisés.
   L'id MediaStore ne quitte jamais l'appareil. Les morceaux aux métadonnées génériques
   (« inconnu »…) n'ont pas de clé et ne sont ni synchronisés ni partagés.
-- **Fusion** : notes/paroles/métadonnées par horodatage le plus récent ; statistiques par maximum ;
-  playlists/catégories par nom avec union des titres ; préférences restaurées seulement au premier
-  appareil (avant la première synchro réussie).
+- **Fusion** : la synchro **lit d'abord le cloud, fusionne localement, puis envoie**. Notes, paroles
+  et métadonnées : la date la plus récente gagne, suppressions comprises (tombstones locales
+  `sync_tombstones` et distantes via `deleted = true`). Statistiques : maximum dans les deux sens.
+  Playlists/catégories : par nom avec union des titres. Préférences : date `updatedAt` la plus
+  récente, restaurées avant envoi sur un nouvel appareil. Les paroles et métadonnées distantes
+  conservent leur date d'origine ; la pochette locale n'est pas écrasée par le pull.
 
 ## Recommandations entre utilisateurs (sur l'appareil, sans Blaze)
 
@@ -81,7 +84,10 @@ Le partage communautaire est un accord séparé ; sans lui, rien n'est écrit da
 - `users/{uid}/**` : lecture/écriture uniquement par ce compte **famille**.
 - `tracks/{trackKey}/communityRatings/{uid}` : lecture famille ; écriture limitée à son uid et aux
   seuls champs `rating, title, artist, album, durationMs, updatedAt` (validation des clés dans la règle).
+- `/{path=**}/communityRatings/{uid}` : lecture famille pour la requête `collectionGroup("communityRatings")`
+  des recommandations.
 - Tout le reste fermé. « Famille » = authentifié + `email_verified` + claim custom **`famille: true`**.
+  Le proxy Groq (`worker/groq-proxy.js`) applique exactement les mêmes conditions sur le jeton Firebase.
 
 Test prévu avec deux comptes (avant déploiement, ou en émulateur) :
 
@@ -99,8 +105,9 @@ Projet `kintana-c2d21`, forfait Spark (Cloud Functions/Blaze **non** requis par 
    (`lahiniriko10@gmail.com`, `djahvrinatolotriavo@gmail.com`, `michelenatolotriavo@gmail.com`),
    via une clé de service Admin SDK temporaire (copie supprimée).
 3. **Déployer les règles** — **fait** : testé en émulateur avec les 4 cas prévus (10/10 PASS),
-   puis déployé via l'éditeur Firestore (page Règles) le 2026-12-29 ; contenu identique au
-   `firestore.rules` du dépôt.
+   puis déployé via l'éditeur Firestore (page Règles) le 2026-12-29 ; **redéployé par CLI le
+   2026-12-31** (`firebase deploy --only firestore:rules --project kintana-c2d21`) avec la règle
+   `collectionGroup` ajoutée pour les recommandations ; contenu identique au `firestore.rules` du dépôt.
 4. **Google / conflit OAuth** — **résolu par l'option (a)** : client externe autorisé ; `google-services.json`
    téléchargé dans `app/` et secret GitHub `GOOGLE_SERVICES_JSON_BASE64` mis à jour ; tâche
    `:app:processDebugGoogleServices` vérifiée (BUILD SUCCESSFUL).

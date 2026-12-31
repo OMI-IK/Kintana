@@ -35,6 +35,11 @@ service cloud.firestore {
       allow delete: if isFamily() && request.auth.uid == uid;
     }
 
+    // Requête collectionGroup("communityRatings") utilisée pour les recommandations famille.
+    match /{path=**}/communityRatings/{uid} {
+      allow read: if isFamily();
+    }
+
     // Tout le reste : fermé.
     match /{document=**} {
       allow read, write: if false;

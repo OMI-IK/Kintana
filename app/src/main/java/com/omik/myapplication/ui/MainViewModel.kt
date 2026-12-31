@@ -17,6 +17,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.SystemClock
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.C
@@ -124,6 +125,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 data class PropositionIdentification(
     val songId: Long,
@@ -241,7 +244,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val bibliothequeEnActualisation = _bibliothequeEnActualisation.asStateFlow()
     private val _nouveauxIds = MutableStateFlow<Set<Long>>(emptySet())
     val nouveauxIds = _nouveauxIds.asStateFlow()
-    @Volatile private var actualisationEnCours = false
+
+    /** Vrai dès que la bibliothèque (cache puis scan) est disponible pour l'interface. */
+    private val _bibliothequePrete = MutableStateFlow(false)
+    val bibliothequePrete = _bibliothequePrete.asStateFlow()
+    private val bibliothequeMutex = Mutex()
 
     // Découverte en ligne (suggestions + extraits de 30 s) — persistées et renouvelées chaque jour
     private val _suggestionsEnLigne = MutableStateFlow<List<OnlineSuggestion>>(
@@ -707,7 +714,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     init {
         observerPersistanceFile()
         initialiserMediaController()
-        rechargerBibliotheque()
+        chargerBibliothequeAuDemarrage()
         rechargerPlaylists()
         try {
             connectivity?.registerDefaultNetworkCallback(wifiCallback)
@@ -1504,6 +1511,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _doubtProposal.value = null
     }
 
+    /**
+     * Vérification ponctuelle (hors scan) : le scan ne sonde plus les pochettes
+     * MediaStore, il fournit l'URI ; on vérifie ici qu'elle est réellement lisible.
+     */
+    private fun pochetteLocaleDisponible(song: Song): Boolean {
+        val coverPath = song.coverPath
+        if (coverPath != null && File(coverPath).isFile) return true
+        val uri = song.albumArtUri ?: return false
+        if (uri.scheme == "file") return uri.path?.let { File(it).isFile } == true
+        return runCatching {
+            getApplication<Application>().contentResolver
+                .openAssetFileDescriptor(uri, "r")?.use { true } ?: false
+        }.getOrDefault(false)
+    }
+
     fun accepterPropositionDoute(
         onRequestMediaStoreWrite: ((IdentifiedMetadataTagWrite) -> Unit)? = null
     ) {
@@ -1652,7 +1674,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 ?.takeIf { it != song.genre.trim() }
 
             val anciennePochetteExiste = ancien?.coverPath?.let { File(it).isFile } == true
-            val pochetteManquante = song.albumArtUri == null && !anciennePochetteExiste
+            val pochetteManquante = !anciennePochetteExiste && !pochetteLocaleDisponible(song)
 
             if (titre == null && artiste == null && album == null && genreUpdate == null &&
                 (!pochetteManquante || suggestion.releaseGroupMbid == null)
@@ -2022,9 +2044,58 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * BIBLIOTHÈQUE
      * ========================================================================= */
 
+    /**
+     * Au démarrage : affiche immédiatement la bibliothèque en cache (si elle existe),
+     * puis rafraîchit en arrière-plan depuis MediaStore sans bloquer l'interface.
+     */
+    private fun chargerBibliothequeAuDemarrage() {
+        viewModelScope.launch(Dispatchers.IO) {
+            bibliothequeMutex.withLock {
+                val debutMs = SystemClock.elapsedRealtime()
+                val cache = runCatching { db.getLibraryCache() }.getOrNull()
+                if (cache != null && (cache.songs.isNotEmpty() || cache.videos.isNotEmpty())) {
+                    appliquerBibliothequeEnCache(cache)
+                    if (BuildConfig.DEBUG) {
+                        Log.d(
+                            "KintanaScan",
+                            "cache bibliothèque: ${cache.songs.size} morceaux, ${cache.videos.size} vidéos en ${SystemClock.elapsedRealtime() - debutMs} ms"
+                        )
+                    }
+                }
+                _bibliothequePrete.value = true
+                rechargerBibliothequeInterne()
+            }
+            _bibliothequePrete.value = true
+        }
+    }
+
+    private suspend fun appliquerBibliothequeEnCache(cache: KintanaDb.LibraryCache) {
+        val chansonsTriees = sortSongs(cache.songs, preferences.musicSortOrder.value)
+        val videosTriees = sortVideos(cache.videos, preferences.videoSortOrder.value)
+        _songs.value = chansonsTriees
+        _videos.value = videosTriees
+        if (_recommandationsCommunaute.value.isEmpty()) {
+            val cachedIds = preferences.getCommunityRecIdsCache()
+            if (cachedIds.isNotEmpty()) {
+                val byId = chansonsTriees.associateBy { it.id }
+                val restored = cachedIds.mapNotNull(byId::get)
+                if (restored.isNotEmpty()) _recommandationsCommunaute.value = restored
+            }
+        }
+        restaurerFileDepuisPreferences(chansonsTriees)
+        _customCategories.value = db.getCustomCategories()
+        restaurerFileVideo(videosTriees)
+        verifierExamenMensuel(chansonsTriees)
+        withContext(Dispatchers.Main) {
+            demanderControleFileUI()
+            restaurerDernieresLectures(chansonsTriees)
+        }
+    }
+
     fun rechargerBibliotheque() {
-        if (actualisationEnCours) return
-        viewModelScope.launch(Dispatchers.IO) { rechargerBibliothequeInterne() }
+        viewModelScope.launch(Dispatchers.IO) {
+            bibliothequeMutex.withLock { rechargerBibliothequeInterne() }
+        }
     }
 
     /**
@@ -2033,9 +2104,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * ligne si ce consentement distinct est actif. Une seule à la fois, avec plafond de temps.
      */
     fun actualiserBibliothequeManuellement() {
-        if (actualisationEnCours) return
+        if (_bibliothequeEnActualisation.value) return
         viewModelScope.launch(Dispatchers.Main) {
-            val diff = withTimeoutOrNull(60_000L) { rechargerBibliothequeInterne() }
+            val diff = withTimeoutOrNull(60_000L) {
+                bibliothequeMutex.withLock { rechargerBibliothequeInterne(forceScan = true) }
+            }
             if (decouverteEnLigneActif.value && onlineCatalog.hasAllowedNetwork()) {
                 withTimeoutOrNull(90_000L) { actualiserSuggestionsEnLigneInterne() }
             } else if (decouverteEnLigneActif.value) {
@@ -2045,11 +2118,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private suspend fun rechargerBibliothequeInterne(): LibraryDiff = withContext(Dispatchers.IO) {
-        if (actualisationEnCours) return@withContext LibraryDiff()
-        actualisationEnCours = true
+    private suspend fun rechargerBibliothequeInterne(forceScan: Boolean = false): LibraryDiff = withContext(Dispatchers.IO) {
+        val debutMs = SystemClock.elapsedRealtime()
         _bibliothequeEnActualisation.value = true
         try {
+            val empreinte = scanner.empreinteBibliotheque()
+            val empreinteConnue = runCatching { db.getLibraryFingerprint() }.getOrNull()
+            if (!forceScan && empreinte != null && empreinte == empreinteConnue &&
+                (_songs.value.isNotEmpty() || _videos.value.isNotEmpty())
+            ) {
+                if (BuildConfig.DEBUG) {
+                    Log.d("KintanaScan", "scan ignoré : bibliothèque MediaStore inchangée (cache à jour)")
+                }
+                rechargerPlaylistsInterne()
+                rafraichirPlaylistSelectionnee()
+                return@withContext LibraryDiff()
+            }
             val anciennesSigs = _songs.value.associate { it.id to it.signature() }
             val anciensVideoIds = _videos.value.map { it.id }.toSet()
             val premiereCharge = anciennesSigs.isEmpty() && anciensVideoIds.isEmpty()
@@ -2077,6 +2161,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _customCategories.value = db.getCustomCategories()
             val videosTriees = sortVideos(scanner.scanVideos(), preferences.videoSortOrder.value)
             _videos.value = videosTriees
+            runCatching { db.replaceLibraryCache(chansonsTriees, videosTriees, empreinte) }
+            if (BuildConfig.DEBUG) {
+                Log.d(
+                    "KintanaScan",
+                    "rechargerBibliotheque: ${chansonsTriees.size} morceaux, ${videosTriees.size} vidéos en ${SystemClock.elapsedRealtime() - debutMs} ms"
+                )
+            }
             restaurerFileVideo(videosTriees)
             verifierExamenMensuel(chansonsTriees)
             withContext(Dispatchers.Main) {
@@ -2100,7 +2191,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 diff
             }
         } finally {
-            actualisationEnCours = false
             _bibliothequeEnActualisation.value = false
         }
     }
@@ -2684,10 +2774,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun setRating(songId: Long, rating: Float, ratingTimestampMs: Long? = null) {
         invaliderLectureNoteEnCours(songId)
+        val now = System.currentTimeMillis()
         val timestampMs = when {
-            rating <= 0f -> 0L
+            // Une suppression est horodatée pour être propagée sans faire revenir la note.
+            rating <= 0f -> now
             ratingTimestampMs != null -> ratingTimestampMs
-            else -> System.currentTimeMillis()
+            else -> now
         }
         viewModelScope.launch(Dispatchers.IO) {
             db.setRating(songId, rating, timestampMs)
@@ -3175,6 +3267,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             db.clearMetadataOverride(songId)
             val nouvelles = scanner.scanSongs()
+            runCatching { db.replaceLibraryCache(nouvelles, _videos.value, scanner.empreinteBibliotheque()) }
             val parId = nouvelles.associateBy { it.id }
             launch(Dispatchers.Main) {
                 _songs.value = nouvelles

@@ -146,8 +146,10 @@ import com.omik.myapplication.ui.components.OnboardingAssistantDialog
 import java.io.File
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 private data class PendingMetadataEdit(
     val songId: Long,
@@ -182,7 +184,7 @@ class MainActivity : ComponentActivity() {
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { permissions ->
-        if (audioPermissionAccordee() && !scanBibliothequeLancee) {
+        if (audioPermissionAccordee()) {
             scanBibliothequeLancee = true
             viewModel.rechargerBibliotheque()
         }
@@ -191,6 +193,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        scanBibliothequeLancee = audioPermissionAccordee()
 
         val ouvertureNotation = intent?.action == PlaybackService.ACTION_OPEN_NOTIFICATION_RATING
         val ouvertureDepuisNotification = intent?.action == PlaybackService.ACTION_OPEN_FROM_MEDIA_NOTIFICATION
@@ -215,19 +218,21 @@ class MainActivity : ComponentActivity() {
                     )
                 }
                 var permissionsDemandeesAuLancement by remember { mutableStateOf(false) }
-                LaunchedEffect(Unit) {
-                    if (audioPermissionAccordee() && !scanBibliothequeLancee) {
-                        scanBibliothequeLancee = true
-                        viewModel.rechargerBibliotheque()
-                    }
-                }
                 LaunchedEffect(afficherEcranDemarrage, notificationLaunchDetected) {
+                    if (!afficherEcranDemarrage) return@LaunchedEffect
                     if (notificationLaunchDetected) {
                         afficherEcranDemarrage = false
-                    } else if (afficherEcranDemarrage) {
-                        delay(2_650L)
-                        afficherEcranDemarrage = false
+                        return@LaunchedEffect
                     }
+                    // Laisse l'animation de marque se dérouler un court instant, puis
+                    // ferme le splash dès que la bibliothèque en cache est prête.
+                    delay(SPLASH_MIN_DISPLAY_MS)
+                    withTimeoutOrNull(SPLASH_MAX_DISPLAY_MS - SPLASH_MIN_DISPLAY_MS) {
+                        viewModel.bibliothequePrete.first { it }
+                    }
+                    afficherEcranDemarrage = false
+                }
+                LaunchedEffect(afficherEcranDemarrage) {
                     if (!afficherEcranDemarrage && !permissionsDemandeesAuLancement) {
                         permissionsDemandeesAuLancement = true
                         demanderPermissions()

@@ -4,8 +4,9 @@
  * La clé Groq reste uniquement dans le secret `GROQ_API_KEY` du Worker :
  * aucun APK ne la contient. Chaque requête est authentifiée par le jeton
  * Firebase ID du compte KINTANA connecté (projet `kintana-c2d21`), vérifié
- * avec les clés publiques de Google, puis limitée par compte et par version
- * minimale de l'application.
+ * avec les clés publiques de Google, et doit remplir les mêmes conditions que
+ * Firestore : e-mail vérifié et claim personnalisé `famille == true`. La
+ * version minimale de l'application et le quota par compte sont aussi contrôlés.
  *
  * Routes autorisées (POST) :
  *   /chat/completions
@@ -16,6 +17,7 @@
  *   FIREBASE_PROJECT_ID  (var, défaut "kintana-c2d21")
  *   MIN_CLIENT_VERSION   (var, défaut "10415") : versionCode minimal accepté
  *   RATE_LIMIT_PER_MIN   (var, défaut "30") : requêtes/min et par UID
+ *   RATE_LIMIT_KV        (binding KV facultatif) : quota partagé entre isolates
  */
 
 const JWKS_URL =
@@ -47,8 +49,8 @@ const CORS = {
 
 let cachedJwks = { keys: [], fetchedAt: 0 };
 
-// Limite en mémoire par isolate (suffisante pour un usage personnel/modéré ;
-// un KV ou Durable Object serait nécessaire pour une limite stricte multi-isolates).
+// Repli en mémoire par isolate quand aucun binding KV `RATE_LIMIT_KV` n'est configuré
+// (limite approximative multi-isolates ; le KV n'est pas strictement atomique non plus).
 const buckets = new Map();
 
 function json(data, status = 200, extraHeaders = {}) {
@@ -56,6 +58,23 @@ function json(data, status = 200, extraHeaders = {}) {
     status,
     headers: { ...CORS, "Content-Type": "application/json; charset=utf-8", ...extraHeaders },
   });
+}
+
+// Limite distribuée si le binding KV `RATE_LIMIT_KV` est configuré dans wrangler.jsonc ;
+// sinon repli sur la limite en mémoire par isolate (approximative).
+async function checkRateLimit(env, uid, maxPerMin) {
+  const kv = env.RATE_LIMIT_KV;
+  if (!kv) return checkMemoryRateLimit(uid, maxPerMin);
+  try {
+    const windowId = Math.floor(Date.now() / RATE_WINDOW_MS);
+    const key = `rate:${uid}:${windowId}`;
+    const current = Number((await kv.get(key)) || 0);
+    if (!Number.isFinite(current) || current >= maxPerMin) return false;
+    await kv.put(key, String(current + 1), { expirationTtl: 120 });
+    return true;
+  } catch {
+    return checkMemoryRateLimit(uid, maxPerMin);
+  }
 }
 
 function base64UrlToBytes(value) {
@@ -123,10 +142,17 @@ async function verifyFirebaseToken(token, projectId) {
   ) {
     throw new Error("Jeton expiré ou incorrect");
   }
+  // Mêmes conditions que les règles Firestore : e-mail vérifié et claim famille.
+  if (payload.email_verified !== true) {
+    throw new Error("Adresse e-mail non vérifiée");
+  }
+  if (payload.famille !== true) {
+    throw new Error("Compte non autorisé (accès famille requis)");
+  }
   return payload;
 }
 
-function checkRateLimit(uid, maxPerMin) {
+function checkMemoryRateLimit(uid, maxPerMin) {
   const now = Date.now();
   const entry = buckets.get(uid);
   if (!entry || now >= entry.reset) {
@@ -156,8 +182,9 @@ export default {
     }
 
     const minVersion = Number(env.MIN_CLIENT_VERSION || DEFAULT_MIN_VERSION);
-    const clientVersion = Number(request.headers.get("X-Kintana-Version") || 0);
-    if (clientVersion > 0 && clientVersion < minVersion) {
+    const clientVersionHeader = request.headers.get("X-Kintana-Version");
+    const clientVersion = Number(clientVersionHeader);
+    if (!clientVersionHeader || !Number.isFinite(clientVersion) || clientVersion < minVersion) {
       return json({ error: "Mets à jour KINTANA pour continuer à utiliser Groq." }, 426);
     }
 
@@ -180,7 +207,7 @@ export default {
     }
 
     const rateLimit = Number(env.RATE_LIMIT_PER_MIN || DEFAULT_RATE_LIMIT);
-    if (!checkRateLimit(payload.sub, rateLimit)) {
+    if (!(await checkRateLimit(env, payload.sub, rateLimit))) {
       return json({ error: "Trop de requêtes, réessaie dans une minute." }, 429);
     }
 
@@ -228,7 +255,9 @@ export default {
           bodyBuffer = new TextEncoder().encode(JSON.stringify(parsed)).buffer;
         }
       } else if (url.pathname === "/audio/transcriptions") {
-        const head = new TextDecoder("latin1").decode(bodyBuffer.subarray(0, 4096));
+        const head = new TextDecoder("latin1").decode(
+          new Uint8Array(bodyBuffer, 0, Math.min(4096, bodyBuffer.byteLength)),
+        );
         const modelMatch = head.match(/name="model"\r\n\r\n([^\r\n]+)/);
         if (!modelMatch || modelMatch[1].trim() !== ALLOWED_WHISPER_MODEL) {
           return json({ error: "Modèle de transcription non autorisé via le proxy KINTANA" }, 403);

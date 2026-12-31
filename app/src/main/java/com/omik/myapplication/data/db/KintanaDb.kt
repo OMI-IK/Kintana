@@ -4,11 +4,15 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import android.net.Uri
 import com.omik.myapplication.data.metadata.ReleaseType
 import com.omik.myapplication.data.model.Playlist
 import com.omik.myapplication.data.model.ContentClassification
 import com.omik.myapplication.data.model.ContentType
 import com.omik.myapplication.data.model.CustomCategory
+import com.omik.myapplication.data.model.Song
+import com.omik.myapplication.data.model.Video
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -36,9 +40,18 @@ class KintanaDb private constructor(context: Context) :
     /** Résultat d'une restauration additive de notes. */
     data class RatingImportCounts(val inserted: Int, val alreadyPresent: Int)
 
+    /** Instantané de la bibliothèque pour un affichage immédiat au prochain démarrage. */
+    data class LibraryCache(val songs: List<Song>, val videos: List<Video>)
+
     companion object {
         private const val DB_NAME = "kintana_player.db"
-        private const val DB_VERSION = 6
+        private const val DB_VERSION = 9
+        private const val CLE_CACHE_EMPREINTE = "empreinte_mediastore"
+
+        // Entités synchronisées pouvant être supprimées localement (tombstones).
+        const val TOMBSTONE_RATING = "rating"
+        const val TOMBSTONE_LYRICS = "lyrics"
+        const val TOMBSTONE_OVERRIDE = "override"
 
         @Volatile
         private var instance: KintanaDb? = null
@@ -115,14 +128,19 @@ class KintanaDb private constructor(context: Context) :
         creerTablesSupplementaires(db)
         creerTableClassifications(db)
         creerTablesCategoriesPersonnalisees(db)
+        creerTableTombstones(db)
+        creerTablesCacheBibliotheque(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) {
             creerTablesSupplementaires(db)
         }
-        if (oldVersion == 2) {
-            db.execSQL("ALTER TABLE metadata_overrides ADD COLUMN cover_path TEXT")
+        if (oldVersion <= 2) {
+            ajouterColonneSiAbsente(db, "metadata_overrides", "cover_path", "TEXT")
+        }
+        if (oldVersion < 6) {
+            ajouterColonneSiAbsente(db, "metadata_overrides", "release_type", "TEXT")
         }
         if (oldVersion < 4) {
             creerTableClassifications(db)
@@ -130,9 +148,65 @@ class KintanaDb private constructor(context: Context) :
         if (oldVersion < 5) {
             creerTablesCategoriesPersonnalisees(db)
         }
-        if (oldVersion < 6) {
-            db.execSQL("ALTER TABLE metadata_overrides ADD COLUMN release_type TEXT")
+        if (oldVersion < 7) {
+            creerTableTombstones(db)
         }
+        if (oldVersion < 9) {
+            creerTablesCacheBibliotheque(db)
+        }
+    }
+
+    /** Migration idempotente : ajoute la colonne seulement si elle n'existe pas déjà. */
+    private fun ajouterColonneSiAbsente(db: SQLiteDatabase, table: String, colonne: String, type: String) {
+        var existe = false
+        db.rawQuery("PRAGMA table_info($table)", null).use { cursor ->
+            val nameIndex = cursor.getColumnIndex("name")
+            while (cursor.moveToNext()) {
+                if (cursor.getString(nameIndex) == colonne) {
+                    existe = true
+                    break
+                }
+            }
+        }
+        if (!existe) db.execSQL("ALTER TABLE $table ADD COLUMN $colonne $type")
+    }
+
+    private fun creerTableTombstones(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS sync_tombstones (
+                entity TEXT NOT NULL,
+                song_id INTEGER NOT NULL,
+                deleted_at INTEGER NOT NULL,
+                PRIMARY KEY (entity, song_id)
+            )
+            """.trimIndent()
+        )
+    }
+
+    private fun enregistrerTombstone(db: SQLiteDatabase, entity: String, songId: Long, deletedAt: Long) {
+        val values = ContentValues().apply {
+            put("entity", entity)
+            put("song_id", songId)
+            put("deleted_at", deletedAt)
+        }
+        db.insertWithOnConflict("sync_tombstones", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    private fun effacerTombstone(db: SQLiteDatabase, entity: String, songId: Long) {
+        db.delete("sync_tombstones", "entity = ? AND song_id = ?", arrayOf(entity, songId.toString()))
+    }
+
+    /** Suppressions locales en attente de propagation : songId → date de suppression. */
+    suspend fun getTombstones(entity: String): Map<Long, Long> = withContext(Dispatchers.IO) {
+        val result = mutableMapOf<Long, Long>()
+        readableDatabase.rawQuery(
+            "SELECT song_id, deleted_at FROM sync_tombstones WHERE entity = ?",
+            arrayOf(entity)
+        ).use { cursor ->
+            while (cursor.moveToNext()) result[cursor.getLong(0)] = cursor.getLong(1)
+        }
+        result
     }
 
     private fun creerTableClassifications(db: SQLiteDatabase) {
@@ -174,6 +248,49 @@ class KintanaDb private constructor(context: Context) :
     private fun creerTablesSupplementaires(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE IF NOT EXISTS metadata_overrides (song_id INTEGER PRIMARY KEY, title TEXT, artist TEXT, album TEXT, genre TEXT, cover_path TEXT, release_type TEXT, updated_at INTEGER NOT NULL)")
         db.execSQL("CREATE TABLE IF NOT EXISTS lyrics (song_id INTEGER PRIMARY KEY, content TEXT NOT NULL, updated_at INTEGER NOT NULL)")
+    }
+
+    /**
+     * Cache de la bibliothèque scannée. Les notes, statistiques, classifications
+     * et surcharges de métadonnées restent lues dans leurs tables respectives :
+     * seules les données issues du dernier scan sont stockées ici.
+     */
+    private fun creerTablesCacheBibliotheque(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS library_songs (
+                song_id INTEGER PRIMARY KEY,
+                position INTEGER NOT NULL,
+                title TEXT NOT NULL,
+                artist TEXT NOT NULL,
+                album TEXT NOT NULL,
+                genre TEXT NOT NULL,
+                duration_ms INTEGER NOT NULL,
+                content_uri TEXT,
+                album_art_uri TEXT,
+                path TEXT,
+                date_added_ms INTEGER NOT NULL
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS library_videos (
+                video_id INTEGER PRIMARY KEY,
+                position INTEGER NOT NULL,
+                title TEXT NOT NULL,
+                duration_ms INTEGER NOT NULL,
+                content_uri TEXT NOT NULL,
+                path TEXT NOT NULL,
+                mime_type TEXT,
+                date_added_ms INTEGER NOT NULL,
+                resolution TEXT
+            )
+            """.trimIndent()
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS library_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
+        )
     }
 
     /** Classement local exporté lors d'un scan; absent signifie « à classer ». */
@@ -298,6 +415,8 @@ class KintanaDb private constructor(context: Context) :
         val db = writableDatabase
         if (rating <= 0.0f) {
             db.delete("notes", "song_id = ?", arrayOf(songId.toString()))
+            val deletedAt = if (timestampMs > 0L) timestampMs else System.currentTimeMillis()
+            enregistrerTombstone(db, TOMBSTONE_RATING, songId, deletedAt)
         } else {
             val cv = ContentValues().apply {
                 put("song_id", songId)
@@ -305,6 +424,7 @@ class KintanaDb private constructor(context: Context) :
                 put("timestamp", timestampMs)
             }
             db.insertWithOnConflict("notes", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+            effacerTombstone(db, TOMBSTONE_RATING, songId)
             // Si la chanson était en insistance, l'attribution d'une note la retire immédiatement.
             retirerInsistance(songId)
         }
@@ -361,7 +481,12 @@ class KintanaDb private constructor(context: Context) :
                     val result = db.insertWithOnConflict(
                         "notes", null, values, SQLiteDatabase.CONFLICT_IGNORE
                     )
-                    if (result == -1L) alreadyPresent++ else inserted++
+                    if (result == -1L) {
+                        alreadyPresent++
+                    } else {
+                        effacerTombstone(db, TOMBSTONE_RATING, record.songId)
+                        inserted++
+                    }
                 }
                 db.setTransactionSuccessful()
             } finally {
@@ -635,10 +760,12 @@ class KintanaDb private constructor(context: Context) :
         album: String?,
         genre: String?,
         coverPath: String? = null,
-        releaseType: ReleaseType? = null
+        releaseType: ReleaseType? = null,
+        timestampMs: Long = System.currentTimeMillis()
     ): Unit = withContext(Dispatchers.IO) {
+        val db = writableDatabase
         // Un appelant qui ne précise pas le type conserve celui déjà enregistré.
-        val typeEffectif = releaseType ?: readableDatabase.rawQuery(
+        val typeEffectif = releaseType ?: db.rawQuery(
             "SELECT release_type FROM metadata_overrides WHERE song_id = ?", arrayOf(songId.toString())
         ).use { cursor -> if (cursor.moveToFirst()) ReleaseType.fromStorage(cursor.getStringOrNull(0)) else null }
         val cv = ContentValues().apply {
@@ -649,15 +776,51 @@ class KintanaDb private constructor(context: Context) :
             put("genre", genre)
             put("cover_path", coverPath)
             put("release_type", typeEffectif?.name)
-            put("updated_at", System.currentTimeMillis())
+            put("updated_at", timestampMs)
         }
-        writableDatabase.insertWithOnConflict(
+        db.insertWithOnConflict(
             "metadata_overrides", null, cv, SQLiteDatabase.CONFLICT_REPLACE
         )
+        effacerTombstone(db, TOMBSTONE_OVERRIDE, songId)
     }
 
-    suspend fun clearMetadataOverride(songId: Long): Unit = withContext(Dispatchers.IO) {
-        writableDatabase.delete("metadata_overrides", "song_id = ?", arrayOf(songId.toString()))
+    /** Applique une métadonnée venue du cloud en conservant la pochette locale et sa date exacte. */
+    suspend fun applyRemoteMetadataOverride(
+        songId: Long,
+        title: String?,
+        artist: String?,
+        album: String?,
+        genre: String?,
+        releaseType: ReleaseType?,
+        timestampMs: Long
+    ): Unit = withContext(Dispatchers.IO) {
+        val db = writableDatabase
+        val coverPath = db.rawQuery(
+            "SELECT cover_path FROM metadata_overrides WHERE song_id = ?", arrayOf(songId.toString())
+        ).use { cursor -> if (cursor.moveToFirst()) cursor.getStringOrNull(0) else null }
+        val cv = ContentValues().apply {
+            put("song_id", songId)
+            put("title", title)
+            put("artist", artist)
+            put("album", album)
+            put("genre", genre)
+            put("cover_path", coverPath)
+            put("release_type", releaseType?.name)
+            put("updated_at", timestampMs)
+        }
+        db.insertWithOnConflict(
+            "metadata_overrides", null, cv, SQLiteDatabase.CONFLICT_REPLACE
+        )
+        effacerTombstone(db, TOMBSTONE_OVERRIDE, songId)
+    }
+
+    suspend fun clearMetadataOverride(
+        songId: Long,
+        timestampMs: Long = System.currentTimeMillis()
+    ): Unit = withContext(Dispatchers.IO) {
+        val db = writableDatabase
+        db.delete("metadata_overrides", "song_id = ?", arrayOf(songId.toString()))
+        enregistrerTombstone(db, TOMBSTONE_OVERRIDE, songId, timestampMs)
     }
 
     /* =========================================================================
@@ -735,17 +898,181 @@ class KintanaDb private constructor(context: Context) :
         }
     }
 
-    suspend fun setLyrics(songId: Long, contenu: String): Unit = withContext(Dispatchers.IO) {
+    suspend fun setLyrics(
+        songId: Long,
+        contenu: String,
+        timestampMs: Long = System.currentTimeMillis()
+    ): Unit = withContext(Dispatchers.IO) {
+        val db = writableDatabase
         val cv = ContentValues().apply {
             put("song_id", songId)
             put("content", contenu)
-            put("updated_at", System.currentTimeMillis())
+            put("updated_at", timestampMs)
         }
-        writableDatabase.insertWithOnConflict("lyrics", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+        db.insertWithOnConflict("lyrics", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+        effacerTombstone(db, TOMBSTONE_LYRICS, songId)
     }
 
-    suspend fun supprimerLyrics(songId: Long): Unit = withContext(Dispatchers.IO) {
-        writableDatabase.delete("lyrics", "song_id = ?", arrayOf(songId.toString()))
+    suspend fun supprimerLyrics(
+        songId: Long,
+        timestampMs: Long = System.currentTimeMillis()
+    ): Unit = withContext(Dispatchers.IO) {
+        val db = writableDatabase
+        db.delete("lyrics", "song_id = ?", arrayOf(songId.toString()))
+        enregistrerTombstone(db, TOMBSTONE_LYRICS, songId, timestampMs)
+    }
+
+    /* =========================================================================
+     * CACHE BIBLIOTHÈQUE (affichage immédiat au démarrage)
+     * ========================================================================= */
+
+    /**
+     * Remplace atomiquement le cache par le résultat d'un scan. Les champs
+     * dynamiques (notes, écoutes, classifications, surcharges) sont réappliqués
+     * à la lecture pour refléter les modifications faites hors scan.
+     */
+    suspend fun replaceLibraryCache(
+        songs: List<Song>,
+        videos: List<Video>,
+        empreinteMediaStore: String? = null
+    ): Unit =
+        withContext(Dispatchers.IO) {
+            val db = writableDatabase
+            db.beginTransaction()
+            try {
+                db.delete("library_songs", null, null)
+                db.delete("library_videos", null, null)
+                if (empreinteMediaStore != null) {
+                    db.insertWithOnConflict(
+                        "library_meta",
+                        null,
+                        ContentValues().apply {
+                            put("key", CLE_CACHE_EMPREINTE)
+                            put("value", empreinteMediaStore)
+                        },
+                        SQLiteDatabase.CONFLICT_REPLACE
+                    )
+                } else {
+                    db.delete("library_meta", "key = ?", arrayOf(CLE_CACHE_EMPREINTE))
+                }
+                songs.forEachIndexed { position, song ->
+                    val cv = ContentValues().apply {
+                        put("song_id", song.id)
+                        put("position", position)
+                        put("title", song.title)
+                        put("artist", song.artist)
+                        put("album", song.album)
+                        put("genre", song.genre)
+                        put("duration_ms", song.durationMs)
+                        put("content_uri", song.contentUri?.toString())
+                        put("album_art_uri", song.albumArtUri?.toString())
+                        put("path", song.path)
+                        put("date_added_ms", song.dateAddedMs)
+                    }
+                    db.insertWithOnConflict("library_songs", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+                }
+                videos.forEachIndexed { position, video ->
+                    val cv = ContentValues().apply {
+                        put("video_id", video.id)
+                        put("position", position)
+                        put("title", video.title)
+                        put("duration_ms", video.durationMs)
+                        put("content_uri", video.contentUri.toString())
+                        put("path", video.path)
+                        put("mime_type", video.mimeType)
+                        put("date_added_ms", video.dateAddedMs)
+                        put("resolution", video.resolution)
+                    }
+                    db.insertWithOnConflict("library_videos", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+                }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+        }
+
+    /** Empreinte MediaStore correspondant au dernier scan enregistré, si disponible. */
+    suspend fun getLibraryFingerprint(): String? = withContext(Dispatchers.IO) {
+        readableDatabase.rawQuery(
+            "SELECT value FROM library_meta WHERE key = ?",
+            arrayOf(CLE_CACHE_EMPREINTE)
+        ).use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+    }
+
+    /** Lecture complète du cache, avec superposition des tables dynamiques. */
+    suspend fun getLibraryCache(): LibraryCache = withContext(Dispatchers.IO) {
+        val db = readableDatabase
+        val ratings = getAllRatingRecords().associateBy { it.songId }
+        val stats = getAllStats()
+        val overrides = getAllMetadataOverrides()
+        val classifications = getAllContentClassifications()
+
+        val songs = mutableListOf<Song>()
+        db.rawQuery(
+            """
+            SELECT song_id, title, artist, album, genre, duration_ms,
+                   content_uri, album_art_uri, path, date_added_ms
+            FROM library_songs ORDER BY position ASC
+            """.trimIndent(),
+            null
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                val id = cursor.getLong(0)
+                val override = overrides[id]
+                val coverPath = override?.coverPath?.takeIf { File(it).isFile }
+                val cachedAlbumArt = cursor.getStringOrNull(7)?.let(Uri::parse)
+                val albumArtUri = coverPath?.let { Uri.fromFile(File(it)) } ?: cachedAlbumArt
+                val rating = ratings[id]
+                val stat = stats[id]
+                songs += Song(
+                    id = id,
+                    title = override?.title?.takeIf { it.isNotBlank() } ?: cursor.getString(1),
+                    artist = override?.artist?.takeIf { it.isNotBlank() } ?: cursor.getString(2),
+                    album = override?.album?.takeIf { it.isNotBlank() } ?: cursor.getString(3),
+                    genre = override?.genre?.takeIf { it.isNotBlank() } ?: cursor.getString(4),
+                    releaseType = override?.releaseType,
+                    durationMs = cursor.getLong(5),
+                    contentUri = cursor.getStringOrNull(6)?.let(Uri::parse),
+                    albumArtUri = albumArtUri,
+                    coverPath = coverPath,
+                    path = cursor.getStringOrNull(8),
+                    rating = rating?.rating ?: 0.0f,
+                    playCount = stat?.first ?: 0,
+                    lastPlayed = stat?.second ?: 0L,
+                    contentClassification = classifications[id],
+                    dateAddedMs = cursor.getLong(9),
+                    titleManuallyEdited = !override?.title.isNullOrBlank(),
+                    artistManuallyEdited = !override?.artist.isNullOrBlank(),
+                    ratingUpdatedAtMs = rating?.timestamp ?: 0L
+                )
+            }
+        }
+
+        val videos = mutableListOf<Video>()
+        db.rawQuery(
+            """
+            SELECT video_id, title, duration_ms, content_uri, path,
+                   mime_type, date_added_ms, resolution
+            FROM library_videos ORDER BY position ASC
+            """.trimIndent(),
+            null
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                videos += Video(
+                    id = cursor.getLong(0),
+                    title = cursor.getString(1),
+                    durationMs = cursor.getLong(2),
+                    contentUri = Uri.parse(cursor.getString(3)),
+                    path = cursor.getString(4),
+                    mimeType = cursor.getStringOrNull(5),
+                    dateAddedMs = cursor.getLong(6),
+                    resolution = cursor.getStringOrNull(7)
+                )
+            }
+        }
+        LibraryCache(songs, videos)
     }
 }
 

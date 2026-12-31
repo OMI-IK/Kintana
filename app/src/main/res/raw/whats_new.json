@@ -1,17 +1,22 @@
 {
-  "version": "1.4.27",
-  "title": "Nouveautés KINTANA 1.4.27",
-  "subtitle": "Correctifs d'interface sur la synchro des paroles et le Studio.",
+  "version": "1.4.28",
+  "title": "Nouveautés KINTANA 1.4.28",
+  "subtitle": "Démarrage plus rapide, bibliothèque en cache et pochettes à l'affichage.",
   "items": [
     {
-      "emoji": "🎙️",
-      "title": "Synchro pas à pas corrigée",
-      "text": "Le bouton « Horodater » est désormais toujours visible au-dessus de la liste des lignes, et le panneau de synchronisation défile proprement sur les petits écrans : plus aucun contrôle coupé ou superposé."
+      "emoji": "⚡",
+      "title": "Démarrage accéléré",
+      "text": "La bibliothèque s'affiche immédiatement depuis un cache local, puis se met à jour en arrière-plan sans bloquer l'interface. Le scan complet est évité quand rien n'a changé, et le splash se ferme dès que tout est prêt."
     },
     {
-      "emoji": "🕘",
-      "title": "Studio : en-tête nettoyé",
-      "text": "Les filtres de notation (« Toutes », « Non notés », « Répartition des notes ») n'apparaissent plus dans l'en-tête des onglets Paroles, Historique et Outils."
+      "emoji": "🎨",
+      "title": "Pochettes plus réactives",
+      "text": "Les pochettes ne sont plus ouvertes pendant le scan : elles sont chargées à l'affichage, ce qui réduit fortement le temps de démarrage."
+    },
+    {
+      "emoji": "🔎",
+      "title": "Scans et genres optimisés",
+      "text": "La normalisation des artistes et la récupération des genres par lots parallèles accélèrent nettement les scans et les actualisations de la bibliothèque."
     }
   ]
 }

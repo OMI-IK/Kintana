@@ -42,6 +42,35 @@ class MetadataNormalizationTest {
     }
 
     @Test
+    fun artistNormalizerMatchesIncrementalReference() {
+        val raw = listOf(
+            "YARRIS", "yarris", "Yarris", "YARRIS", "Yarris",
+            "Artiste A FEAT Artiste B", "Artiste A ft Artiste C", "artiste a",
+            "Simon & Garfunkel", "simon & garfunkel",
+            "Éléphant", "elephant", "ELEPHANT",
+            "X", "Y", "Y", "X", "Z", "X", "Y", "Z", "Z",
+            "A feat. B", "A", "A feat. B", "A with C", "B", "b FEAT c"
+        )
+        val normalizer = MetadataNormalization.ArtistNormalizer()
+        val incremental = mutableListOf<String>()
+        for (input in raw) {
+            val expected = MetadataNormalization.normalizeArtist(input, incremental)
+            val actual = normalizer.normalize(input)
+            assertEquals("input=$input", expected, actual)
+            incremental += expected
+        }
+    }
+
+    @Test
+    fun artistNormalizerStaysLinearOnLargeLibrary() {
+        val normalizer = MetadataNormalization.ArtistNormalizer()
+        val startedAt = System.nanoTime()
+        repeat(3_000) { i -> normalizer.normalize("Artiste ${i % 400} FEAT Invité ${i % 150}") }
+        val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000
+        assertTrue("Normalisation trop lente : ${elapsedMs} ms", elapsedMs < 5_000)
+    }
+
+    @Test
     fun llmProviderDetectedFromKeyPrefix() {
         assertEquals(LlmProvider.OPENROUTER, LlmRouter.detectProvider("sk-or-v1-abc"))
         assertEquals(LlmProvider.GROQ, LlmRouter.detectProvider("gsk_abc"))

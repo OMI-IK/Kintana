@@ -27,7 +27,10 @@ class PreferencesKintana(context: Context) {
         val crossfadeDureeSec: Int,
         val ponderationNotes: Float,
         val antiRepetition: Boolean,
-        val decouvertePrioritaire: Boolean
+        val decouvertePrioritaire: Boolean,
+        val language: LanguagePreference = LanguagePreference.FRANCAIS,
+        val equalizerEnabled: Boolean = false,
+        val equalizerBandsDb: List<Float> = List(PreferencesKintana.EQUALIZER_BAND_COUNT) { 0f }
     )
 
     private val prefs = context.applicationContext
@@ -49,6 +52,9 @@ class PreferencesKintana(context: Context) {
 
     private val _derniereSynchroMs = MutableStateFlow(prefs.getLong(CLE_DERNIERE_SYNCHRO, 0L))
     val derniereSynchroMs: StateFlow<Long> = _derniereSynchroMs.asStateFlow()
+
+    private val _prefsUpdatedAt = MutableStateFlow(prefs.getLong(CLE_PREFS_UPDATED_AT, 0L))
+    val prefsUpdatedAt: StateFlow<Long> = _prefsUpdatedAt.asStateFlow()
 
     private val _profileDisplayName = MutableStateFlow(prefs.getString(CLE_PROFILE_DISPLAY_NAME, "").orEmpty())
     val profileDisplayName: StateFlow<String> = _profileDisplayName.asStateFlow()
@@ -125,8 +131,23 @@ class PreferencesKintana(context: Context) {
         crossfadeDureeSec = _crossfadeDureeSec.value,
         ponderationNotes = _ponderationNotes.value,
         antiRepetition = _antiRepetition.value,
-        decouvertePrioritaire = _decouvertePrioritaire.value
+        decouvertePrioritaire = _decouvertePrioritaire.value,
+        language = _languagePreference.value,
+        equalizerEnabled = _equalizerEnabled.value,
+        equalizerBandsDb = _equalizerBandsDb.value
     )
+
+    /** Horodate une modification locale des préférences synchronisées. */
+    private fun marquerPreferencesModifiees(timestampMs: Long = System.currentTimeMillis()) {
+        prefs.edit().putLong(CLE_PREFS_UPDATED_AT, timestampMs).apply()
+        _prefsUpdatedAt.value = timestampMs
+    }
+
+    /** Aligne l'horodatage local sur celui qui vient d'être poussé dans le cloud. */
+    fun setPreferencesUpdatedAt(timestampMs: Long) {
+        prefs.edit().putLong(CLE_PREFS_UPDATED_AT, timestampMs).apply()
+        _prefsUpdatedAt.value = timestampMs
+    }
 
     fun setOnboardingSeenVersion(version: Int) {
         prefs.edit().putInt(CLE_ONBOARDING_SEEN, version).apply()
@@ -166,54 +187,73 @@ class PreferencesKintana(context: Context) {
      * Remplace toutes les préférences uniquement si l'appelant confirme explicitement
      * que l'utilisateur a demandé ce remplacement. Retourne false sans effet sinon.
      */
-    fun restore(snapshot: Snapshot, replaceCurrentWithUserApproval: Boolean): Boolean {
+    fun restore(
+        snapshot: Snapshot,
+        replaceCurrentWithUserApproval: Boolean,
+        updatedAtMs: Long = System.currentTimeMillis()
+    ): Boolean {
         if (!replaceCurrentWithUserApproval) return false
         require(snapshot.crossfadeDureeSec in DUREE_CROSSFADE_MIN..DUREE_CROSSFADE_MAX)
         require(snapshot.ponderationNotes.isFinite() && snapshot.ponderationNotes in 0f..2f)
+        require(snapshot.equalizerBandsDb.size == EQUALIZER_BAND_COUNT)
+        val bands = snapshot.equalizerBandsDb.map { it.coerceIn(EQUALIZER_MIN_DB, EQUALIZER_MAX_DB) }
 
         val committed = prefs.edit()
             .putString(CLE_THEME, snapshot.themeMode.name)
+            .putString(CLE_LANGUE, snapshot.language.name)
             .putBoolean(CLE_CROSSFADE, snapshot.crossfadeActif)
             .putInt(CLE_CROSSFADE_DUREE, snapshot.crossfadeDureeSec)
+            .putBoolean(CLE_EQUALIZER_ACTIF, snapshot.equalizerEnabled)
+            .putString(CLE_EQUALIZER_BANDES, bands.joinToString(","))
             .putFloat(CLE_PONDERATION, snapshot.ponderationNotes)
             .putBoolean(CLE_ANTI_REPETITION, snapshot.antiRepetition)
             .putBoolean(CLE_DECOUVERTE, snapshot.decouvertePrioritaire)
+            .putLong(CLE_PREFS_UPDATED_AT, updatedAtMs)
             .commit()
         if (!committed) return false
 
         _themeMode.value = snapshot.themeMode
+        _languagePreference.value = snapshot.language
         _crossfadeActif.value = snapshot.crossfadeActif
         _crossfadeDureeSec.value = snapshot.crossfadeDureeSec
+        _equalizerEnabled.value = snapshot.equalizerEnabled
+        _equalizerBandsDb.value = bands
         _ponderationNotes.value = snapshot.ponderationNotes
         _antiRepetition.value = snapshot.antiRepetition
         _decouvertePrioritaire.value = snapshot.decouvertePrioritaire
+        _prefsUpdatedAt.value = updatedAtMs
         return true
     }
 
     fun setThemeMode(mode: ThemeMode) {
         prefs.edit().putString(CLE_THEME, mode.name).apply()
         _themeMode.value = mode
+        marquerPreferencesModifiees()
     }
 
     fun setLanguagePreference(language: LanguagePreference) {
         prefs.edit().putString(CLE_LANGUE, language.name).apply()
         _languagePreference.value = language
+        marquerPreferencesModifiees()
     }
 
     fun setCrossfadeActif(actif: Boolean) {
         prefs.edit().putBoolean(CLE_CROSSFADE, actif).apply()
         _crossfadeActif.value = actif
+        marquerPreferencesModifiees()
     }
 
     fun setCrossfadeDureeSec(secondes: Int) {
         val borne = secondes.coerceIn(DUREE_CROSSFADE_MIN, DUREE_CROSSFADE_MAX)
         prefs.edit().putInt(CLE_CROSSFADE_DUREE, borne).apply()
         _crossfadeDureeSec.value = borne
+        marquerPreferencesModifiees()
     }
 
     fun setEqualizerEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(CLE_EQUALIZER_ACTIF, enabled).apply()
         _equalizerEnabled.value = enabled
+        marquerPreferencesModifiees()
     }
 
     fun setEqualizerBandsDb(values: List<Float>) {
@@ -221,6 +261,7 @@ class PreferencesKintana(context: Context) {
         val bounded = values.map { it.coerceIn(EQUALIZER_MIN_DB, EQUALIZER_MAX_DB) }
         prefs.edit().putString(CLE_EQUALIZER_BANDES, bounded.joinToString(",")).apply()
         _equalizerBandsDb.value = bounded
+        marquerPreferencesModifiees()
     }
 
     private fun readEqualizerBands(): List<Float> {
@@ -237,16 +278,19 @@ class PreferencesKintana(context: Context) {
         val borne = valeur.coerceIn(0f, 2f)
         prefs.edit().putFloat(CLE_PONDERATION, borne).apply()
         _ponderationNotes.value = borne
+        marquerPreferencesModifiees()
     }
 
     fun setAntiRepetition(actif: Boolean) {
         prefs.edit().putBoolean(CLE_ANTI_REPETITION, actif).apply()
         _antiRepetition.value = actif
+        marquerPreferencesModifiees()
     }
 
     fun setDecouvertePrioritaire(actif: Boolean) {
         prefs.edit().putBoolean(CLE_DECOUVERTE, actif).apply()
         _decouvertePrioritaire.value = actif
+        marquerPreferencesModifiees()
     }
 
     fun setIdentificationAuto(actif: Boolean) {
@@ -509,6 +553,7 @@ class PreferencesKintana(context: Context) {
         private const val CLE_CLOUD_SYNC = "cloud_sync_actif"
         private const val CLE_PARTAGE_COMMUNAUTE = "partage_communaute_actif"
         private const val CLE_DERNIERE_SYNCHRO = "derniere_synchro_ms"
+        private const val CLE_PREFS_UPDATED_AT = "prefs_updated_at_ms"
         const val ONBOARDING_VERSION = 2
         private const val CLE_PROFILE_DISPLAY_NAME = "profile_display_name"
         private const val CLE_PROFILE_PHOTO_URI = "profile_photo_uri"
